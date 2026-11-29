@@ -13,6 +13,22 @@
 #include <unistd.h>
 #endif
 
+static FILE *dm_paths_fopen_utf8(const char *path, const char *mode) {
+#ifdef _WIN32
+    wchar_t wpath[DM_MAX_PATH];
+    wchar_t wmode[16];
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, DM_MAX_PATH) <= 0) {
+        return NULL;
+    }
+    if (MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, 16) <= 0) {
+        return NULL;
+    }
+    return _wfopen(wpath, wmode);
+#else
+    return fopen(path, mode);
+#endif
+}
+
 void dm_copy_str(char *dst, size_t dst_cap, const char *src) {
     if (!dst || dst_cap == 0) {
         return;
@@ -46,6 +62,102 @@ int dm_strcasecmp_ascii(const char *a, const char *b) {
            (int)(unsigned char)tolower((unsigned char)*b);
 }
 
+bool dm_str_contains_ci(const char *haystack, const char *needle) {
+    if (!needle || !*needle) return true;
+    if (!haystack) return false;
+    size_t nlen = strlen(needle);
+    for (const char *p = haystack; *p; ++p) {
+        size_t i = 0;
+        while (i < nlen && p[i] &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+            ++i;
+        }
+        if (i == nlen) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool dm_is_video_candidate_ext(const char *path) {
+    if (!path || !*path) {
+        return false;
+    }
+    const char *dot = strrchr(path, '.');
+    if (!dot || dot[1] == '\0') {
+        return false;
+    }
+    const char *ext = dot + 1;
+    static const char *const kVideoExts[] = {
+        "mp4", "m4v", "mov", "mkv", "webm", "avi",
+        "mpg", "mpeg", "mpe", "mpv", "m2v",
+        "ts", "mts", "m2ts", "m2t",
+        "3gp", "3g2", "flv", "f4v",
+        "wmv", "asf", "ogv", "vob", "mxf", "divx", "rm", "rmvb",
+        "nut", "y4m"
+    };
+    for (size_t i = 0; i < sizeof(kVideoExts) / sizeof(kVideoExts[0]); ++i) {
+        if (dm_strcasecmp_ascii(ext, kVideoExts[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint32_t read_be32(const uint8_t b[4]) {
+    return ((uint32_t)b[0] << 24) |
+           ((uint32_t)b[1] << 16) |
+           ((uint32_t)b[2] << 8) |
+           (uint32_t)b[3];
+}
+
+bool dm_probe_png_is_apng(const char *path) {
+    if (!path || !*path) {
+        return false;
+    }
+    FILE *fp = dm_paths_fopen_utf8(path, "rb");
+    if (!fp) {
+        return false;
+    }
+    static const uint8_t kPngSig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+    uint8_t sig[8];
+    if (fread(sig, 1, 8, fp) != 8 || memcmp(sig, kPngSig, 8) != 0) {
+        fclose(fp);
+        return false;
+    }
+
+    bool is_apng = false;
+    uint8_t hdr[8];
+    while (fread(hdr, 1, 8, fp) == 8) {
+        uint32_t chunk_len = read_be32(hdr);
+        const uint8_t *tag = hdr + 4;
+        if (memcmp(tag, "acTL", 4) == 0) {
+            if (chunk_len >= 8) {
+                uint8_t actl[8];
+                if (fread(actl, 1, 8, fp) == 8) {
+                    uint32_t num_frames = read_be32(actl);
+                    if (num_frames > 1) {
+                        is_apng = true;
+                    }
+                }
+            }
+            break;
+        }
+        if (memcmp(tag, "IDAT", 4) == 0 || memcmp(tag, "IEND", 4) == 0) {
+            break;
+        }
+        if (chunk_len > 64u * 1024u * 1024u) {
+            break;
+        }
+        if (fseek(fp, (long)chunk_len + 4L, SEEK_CUR) != 0) {
+            break;
+        }
+    }
+
+    fclose(fp);
+    return is_apng;
+}
+
 DmMediaKind dm_detect_media_kind(const char *path) {
     if (!path || !*path) {
         return DM_MEDIA_UNKNOWN;
@@ -61,27 +173,34 @@ DmMediaKind dm_detect_media_kind(const char *path) {
     if (dm_strcasecmp_ascii(ext, "webp") == 0) {
         return DM_MEDIA_WEBP;
     }
+    if (dm_strcasecmp_ascii(ext, "apng") == 0) {
+        return DM_MEDIA_APNG;
+    }
     if (dm_strcasecmp_ascii(ext, "png") == 0) {
         return DM_MEDIA_PNG;
     }
-    if (dm_strcasecmp_ascii(ext, "mp4") == 0 ||
-        dm_strcasecmp_ascii(ext, "mov") == 0 ||
-        dm_strcasecmp_ascii(ext, "mkv") == 0 ||
-        dm_strcasecmp_ascii(ext, "webm") == 0 ||
-        dm_strcasecmp_ascii(ext, "avi") == 0 ||
-        dm_strcasecmp_ascii(ext, "m4v") == 0) {
+    if (dm_is_video_candidate_ext(path)) {
         return DM_MEDIA_VIDEO;
     }
     return DM_MEDIA_UNKNOWN;
 }
 
+bool dm_is_animatable_kind(DmMediaKind kind) {
+    return kind == DM_MEDIA_VIDEO ||
+           kind == DM_MEDIA_GIF ||
+           kind == DM_MEDIA_WEBP ||
+           kind == DM_MEDIA_APNG;
+}
+
 const char *dm_media_kind_label(DmMediaKind kind) {
     switch (kind) {
-        case DM_MEDIA_VIDEO: return "VIDEO";
-        case DM_MEDIA_GIF:   return "GIF";
-        case DM_MEDIA_WEBP:  return "WEBP";
-        case DM_MEDIA_PNG:   return "PNG";
-        default:             return "OTHER";
+        case DM_MEDIA_VIDEO:  return "VIDEO";
+        case DM_MEDIA_GIF:    return "GIF";
+        case DM_MEDIA_WEBP:   return "WEBP";
+        case DM_MEDIA_PNG:    return "PNG";
+        case DM_MEDIA_APNG:   return "APNG";
+        case DM_MEDIA_FOLDER: return "FOLDER";
+        default:              return "OTHER";
     }
 }
 
@@ -151,6 +270,62 @@ bool dm_path_basename(const char *path, char *out, size_t out_cap) {
     return true;
 }
 
+bool dm_path_parent(const char *path, char *out, size_t out_cap) {
+    if (!path || !*path || !out || out_cap == 0) {
+        return false;
+    }
+    char norm[DM_MAX_PATH];
+    if (!dm_normalize_path(path, norm, sizeof(norm))) {
+        return false;
+    }
+    size_t len = strlen(norm);
+#ifdef _WIN32
+    if (len == 3 && isalpha((unsigned char)norm[0]) && norm[1] == ':' && norm[2] == '\\') {
+        return false;
+    }
+    if (len > 2 && norm[0] == '\\' && norm[1] == '\\') {
+        char *sep = strrchr(norm, '\\');
+        if (!sep || sep <= norm + 1) {
+            return false;
+        }
+        /* Keep \\server\share root intact */
+        char *second_sep = strchr(norm + 2, '\\');
+        if (second_sep == sep) {
+            return false;
+        }
+        *sep = '\0';
+        dm_copy_str(out, out_cap, norm);
+        return true;
+    }
+    char *sep = strrchr(norm, '\\');
+    if (!sep) {
+        return false;
+    }
+    if (sep == norm + 2 && norm[1] == ':') {
+        norm[3] = '\0';
+    } else {
+        *sep = '\0';
+    }
+    dm_copy_str(out, out_cap, norm);
+    return true;
+#else
+    if (len == 1 && norm[0] == '/') {
+        return false;
+    }
+    char *sep = strrchr(norm, '/');
+    if (!sep) {
+        return false;
+    }
+    if (sep == norm) {
+        norm[1] = '\0';
+    } else {
+        *sep = '\0';
+    }
+    dm_copy_str(out, out_cap, norm);
+    return true;
+#endif
+}
+
 bool dm_path_join(const char *base, const char *leaf, char *out, size_t out_cap) {
     if (!base || !leaf || !out || out_cap == 0) {
         return false;
@@ -173,6 +348,22 @@ bool dm_path_join(const char *base, const char *leaf, char *out, size_t out_cap)
         ? snprintf(out, out_cap, "%s%s", base, leaf)
         : snprintf(out, out_cap, "%s%c%s", base, sep, leaf);
     return written > 0 && (size_t)written < out_cap;
+}
+
+bool dm_path_is_absolute(const char *path) {
+    if (!path || !*path) return false;
+    if (isalpha((unsigned char)path[0]) && path[1] == ':' &&
+        (path[2] == '\\' || path[2] == '/')) {
+        return true;
+    }
+    if ((path[0] == '\\' && path[1] == '\\') || (path[0] == '/' && path[1] == '/')) {
+        return true;
+    }
+#ifdef _WIN32
+    return false;
+#else
+    return path[0] == '/';
+#endif
 }
 
 uint64_t dm_fnv1a_64(const char *text) {
@@ -240,6 +431,31 @@ bool dm_ensure_directory_tree(const char *dir_path) {
             buf[i] = saved;
         }
     }
+    return true;
+}
+
+bool dm_resolve_defaults_ini_path(char *out_path, size_t out_cap) {
+    if (!out_path || out_cap < 32) {
+        return false;
+    }
+#ifdef _WIN32
+    wchar_t exe_w[DM_MAX_PATH];
+    DWORD exe_len = GetModuleFileNameW(NULL, exe_w, DM_MAX_PATH);
+    if (exe_len > 0 && exe_len < DM_MAX_PATH) {
+        char exe_utf8[DM_MAX_PATH];
+        if (WideCharToMultiByte(CP_UTF8, 0, exe_w, -1, exe_utf8, sizeof(exe_utf8), NULL, NULL) > 0) {
+            char *slash = strrchr(exe_utf8, '\\');
+            if (slash) {
+                *slash = '\0';
+                char res_dir[DM_MAX_PATH];
+                if (dm_path_join(exe_utf8, "resources", res_dir, sizeof(res_dir))) {
+                    return dm_path_join(res_dir, "defaults.ini", out_path, out_cap);
+                }
+            }
+        }
+    }
+#endif
+    dm_copy_str(out_path, out_cap, "resources/defaults.ini");
     return true;
 }
 

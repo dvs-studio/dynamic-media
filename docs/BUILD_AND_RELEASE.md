@@ -67,10 +67,14 @@ The workflow now selects Ninja and keeps the initialized MSVC compiler environme
 
 ## Desktop redesign tests and portable handoff documents
 
-For the planned native UI/media changes, read DESKTOP_REDESIGN_IMPLEMENTATION.md, SETTINGS_MENU_SPEC.md and WORKFLOW_UPDATE_REQUEST.md.
+All 5 CTest executables are registered in `CMakeLists.txt`:
+- `test_paths_and_formats`: 29 video candidate extensions, non-video exclusions, APNG (`acTL` `num_frames > 1`) vs still PNG probe, parent/absolute path helpers.
+- `test_navigation_quicklook`: bounded `DmNavHistory`, Windows/UNC/POSIX breadcrumb splitting, sorting/filtering, `CommandLineToArgvW`-safe QuickLook quoting, Auto -> `Bridge.exe` preference, relative-path rejection.
+- `test_settings_and_layout`: 3-tier settings precedence, forced 5s silent preview bounds (`gallery_preview_seconds=5`, `gallery_preview_muted=1`), category/all resets, toolbar CSV validation, DPI scaling (96/144/192 DPI), overflow, card hit-testing, and bounded preview scheduler limits/timing.
+- `test_db_and_xcache`: SQLite `app_settings` round-trip, reset isolation preserving bookmarks/thumbnails, cache purge preserving bookmarks/settings.
+- `test_decoder_smoke`: still PNG, synthetic 2-frame stored-deflate APNG fixture, `giflib`-generated 2-frame animated GIF89a fixture, and corrupt video rejection.
 
-Register new native tests through CMake add_test entries. The existing workflow CTest step already runs all registered tests; do not create a replacement workflow. Required coverage includes APNG versus still PNG, video probing and timestamps, five-second silent preview boundaries, stale worker rejection, folder navigation, QuickLook path quoting, settings persistence/reset and toolbar layout.
+`CMakeLists.txt` installs `resources/defaults.ini` and all 7 documentation files under `package/docs/` (`DESKTOP_REDESIGN_IMPLEMENTATION.md`, `SETTINGS_MENU_SPEC.md`, `WORKFLOW_UPDATE_REQUEST.md`, `GUI_RETOUCHING.md`, `AI_HANDOVER.md`, `BUILD_AND_RELEASE.md`, `DEPENDENCIES.md`). `.github/workflows/windows-build.yml` includes the narrow `Verify packaged docs and gallery preview defaults` check verifying those packaged files and `gallery_preview_seconds=5` / `gallery_preview_muted=1`.
 
-Update the CMake install rules to include the three new specifications and the relevant GUI/AI handover documents in package/docs. Continue installing resources/defaults.ini. Add only the focused package-content PowerShell check in WORKFLOW_UPDATE_REQUEST.md. Only assert new defaults values after the defaults loader and values are implemented together.
+QuickLook (`QuickLook.exe` / `Bridge.exe`) remains an optional external user-installed utility and is never bundled or required on CI. Existing MSVC x64 + Ninja + vcpkg settings, `--self-check`, ZIP packaging (`Dynamic-Media-Windows-x64.zip`), and artifact upload remain intact. Native Windows compilation and all 5 CTest targets remain pending a live Windows Actions run.
 
-QuickLook remains optional and must not be required on CI. Preserve MSVC x64 + Ninja + vcpkg, the native C17 checks, executable self-check, ZIP packaging and existing artifact upload. A web-console build is not proof that the native application passed.

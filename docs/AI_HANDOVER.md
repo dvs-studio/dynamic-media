@@ -20,46 +20,37 @@ The correction is committed in [`ec75d1d`](https://github.com/dvs-studio/dynamic
 
 ## GUI Architecture & Retouching
 
-See [GUI_RETOUCHING.md](GUI_RETOUCHING.md) for full Win32 C17 coordinates, color/font tokens, control IDs (`ID_BTN_HOME`, `ID_BTN_ADD_BOOKMARK`, `ID_BTN_TOGGLE_SHELL`, `ID_BTN_CLEAR_CACHE`, `ID_BTN_PLAY_PAUSE`, `ID_BTN_REFRESH_FOLDER`), hit-testing geometry, `WM_APP` threading rules, and recommended UI retouches (double-buffered `WM_PAINT`, dark `BS_OWNERDRAW` buttons, DPI scaling).
+See [GUI_RETOUCHING.md](GUI_RETOUCHING.md) for the implemented Win32 C17 unified layout geometry (`dm_ui_layout.c`), dark double-buffered rendering (`dm_main.c`), command registry (`101..114, 199`), native 11-category Settings window and Customize Toolbar dialog (`dm_dialogs.c`), independent 5-second muted gallery preview scheduler (`dm_preview_scheduler.c`), QuickLook Spacebar handoff (`dm_quicklook.c`), and `WM_APP` worker rules.
 
 ## Current verification status — 2026-11-29
 
-The first Windows CI run [#1](https://github.com/dvs-studio/dynamic-media/actions/runs/46256502329) failed during configuration because the Visual Studio 17 2022 generator could not find a Visual Studio instance. MSVC setup, compiler availability, CMake setup, vcpkg setup, and all declared dependency installations succeeded. The run did not reach C compilation; build, CTest, install, runtime self-check, release ZIP creation, and artifact upload were skipped.
+The original Windows CI run [#1](https://github.com/dvs-studio/dynamic-media/actions/runs/46256502329) failed during CMake configuration because the Visual Studio 17 2022 generator could not discover a Visual Studio IDE instance. No native C compilation occurred in that run.
 
-Follow-up pre-run hardening fixes implemented locally (awaiting Windows CI push/run):
-- Guarded `/W4 /utf-8 /std:c17` in `CMakeLists.txt` with `$<$<COMPILE_LANGUAGE:C>:...>` so Ninja does not pass C flags to `rc.exe` when compiling `resources/dynamic_media.rc`.
-- Replaced `assert()` in all three `tests/*.c` files with Release-safe `DM_CHECK()` so `CMAKE_BUILD_TYPE=Release` (`-DNDEBUG`) actually runs and verifies all CTest assertions.
-- Normalized double-backslash PowerShell paths in `.github/workflows/windows-build.yml` and synced `src/App.tsx` CI stage descriptions with Ninja + MSVC.
-- Added `active_workers` shutdown drain in `native/src/dm_main.c` before closing SQLite `xcache.db`.
+Subsequent implementation completed locally (awaiting fresh Windows GitHub Actions run):
+- Implemented the full desktop redesign across `native/include/` and `native/src/` (`dm_settings`, `dm_navigation`, `dm_quicklook`, `dm_preview_scheduler`, `dm_ui_layout`, `dm_dialogs`), expanded `dm_paths.c` (29 video candidate extensions + APNG `acTL` detection), timestamp-driven 5s silent FFmpeg + APNG decoding in `dm_decoder.c`, double-buffered dirty-rect Win32 UI + folder tree + breadcrumbs + Spacebar QuickLook in `dm_main.c`, and synchronized `resources/defaults.ini`.
+- Updated `CMakeLists.txt` (`comdlg32`, 5 CTest targets, 7 installed docs under `package/docs/`) and added the narrow `Verify packaged docs and gallery preview defaults` step to `.github/workflows/windows-build.yml`.
+- Verified pure-C17 modules locally with `gcc -std=c17 -O2 -DNDEBUG -Wall -Wextra -Werror`: `test_paths_and_formats`, `test_navigation_quicklook`, and `test_settings_and_layout` passed on Linux. Web console (`src/App.tsx`) build/lint verified separately.
 
-**These fixes are implemented but not yet CI-verified.** A fresh Actions run must complete every downstream stage before anyone reports the native application as built and packaged. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
+**These changes remain unverified on Windows CI** because the Linux sandbox lacks MSVC, Win32 SDK headers, FFmpeg, libwebp, giflib, libpng, and sqlite3. A fresh `windows-latest` GitHub Actions run must pass all compilation, CTest, packaging, self-check, and ZIP checks before claiming Windows success. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
 
 ## Required acceptance checks
-- CMake configures using Ninja and detects MSVC as the C compiler.
-- `dm_core`, `DynamicMedia.exe`, and all three test targets compile and link.
-- `test_paths_and_formats`, `test_db_and_xcache`, and `test_decoder_smoke` pass under CTest.
-- Install contains the executable, defaults resource, docs, MSVC runtime and required vcpkg DLLs.
-- `dumpbin /dependents` completes and packaged `DynamicMedia.exe --self-check` succeeds with PATH restricted to System32.
-- The portable ZIP is non-empty and is uploaded as `Dynamic-Media-Windows-x64`.
+- CMake configures using Ninja (`-DCMAKE_BUILD_TYPE=Release`, `-DBUILD_TESTING=ON`) and detects MSVC x64 (`cl.exe`).
+- `dm_core`, `DynamicMedia.exe`, and all 5 CTest executables compile and link as strict ISO C17.
+- `test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`, `test_db_and_xcache`, and `test_decoder_smoke` pass under CTest.
+- Install contains `DynamicMedia.exe`, `resources/defaults.ini`, all 7 docs under `docs/`, MSVC runtime DLLs, and required vcpkg DLLs (`avcodec`, `avformat`, `avutil`, `swscale`, `swresample`, `webp`, `gif`, `png16`, `sqlite3`).
+- `dumpbin /dependents` runs, packaged `DynamicMedia.exe --self-check` passes with PATH restricted to System32, and packaged `resources/defaults.ini` verifies `gallery_preview_seconds=5` and `gallery_preview_muted=1`.
+- Portable `Dynamic-Media-Windows-x64.zip` is non-empty and uploaded as `Dynamic-Media-Windows-x64`.
 
-Record actual results in `docs/AI_CHANGELOG.md` and `docs/BUILD_DIAGNOSTICS.md`. Never report a proposed or merely committed fix as CI-verified.
+Record actual results in `docs/AI_CHANGELOG.md` and `docs/BUILD_DIAGNOSTICS.md`. Never report a local-only or uncommitted fix as CI-verified.
 
+## Desktop redesign handoff status
 
-## Desktop application redesign handoff
+All requirements specified in `DESKTOP_REDESIGN_IMPLEMENTATION.md`, `SETTINGS_MENU_SPEC.md`, and `WORKFLOW_UPDATE_REQUEST.md` have now been implemented in strict C17 source and tests:
+- Double-buffered `WM_PAINT` + `WM_ERASEBKGND` returning `1` with dirty-rect invalidation for card/inspector preview ticks.
+- Responsive command bar (`DM_CMD_*`), collapsible/resizable left folder tree and right inspector, clickable breadcrumbs, editable address/search bar, `DM_MEDIA_FOLDER` navigation, and keyboard shortcuts (`Space`, `Alt+Left/Right/Up/Home`, `Ctrl+L`, `Ctrl+F`, `F5`, `Ctrl+,`).
+- Bounded 4-job / 128 MB preview scheduler enforcing silent 5-second first-segment video playback (`DM_GALLERY_PREVIEW_MAX_MS = 5000`) and loop-controlled animated GIF/WebP/APNG cards.
+- 3-tier `DmSettings` (`defaults.ini` + SQLite `app_settings`) + native 11-category Settings window + drag-reorderable Customize Toolbar dialog.
+- Optional external `QuickLook.exe` / `Bridge.exe` Spacebar handoff with safe `CommandLineToArgvW` quoting and zero CI bundling.
 
-Before native UI, navigation, toolbar, QuickLook, settings, or gallery-preview changes, Google AI Studio must read these three documents after the existing required documents:
+Future contributors must inspect actual source files and Windows CI logs rather than relying solely on documentation. Keep strict C17, `.xcache` invariants, and HKCU-only Explorer integration intact.
 
-1. DESKTOP_REDESIGN_IMPLEMENTATION.md — verified source findings, intended desktop layout, navigation, five-second muted gallery preview, QuickLook handoff, media-format requirements, phased implementation and acceptance checklist.
-2. SETTINGS_MENU_SPEC.md — complete native Settings categories, toolbar customization, defaults and SQLite persistence contract.
-3. WORKFLOW_UPDATE_REQUEST.md — exact minimal CI/package changes. Preserve the current workflow architecture.
-
-Important source-audited facts at the baseline:
-- The desktop is native Win32 C17. The React/Vite console is a separate project target.
-- The current paint path has no back buffer, and preview animation invalidates the entire window.
-- The gallery uses static thumbnails and one selected-item inspector preview.
-- Folder enumeration skips subfolders. There is no Spacebar shortcut handler or WM_SIZE layout handler.
-- GIF and WebP animation decoding exist. The PNG decoder returns one frame, so APNG animation is not implemented.
-- Current video discovery is a short extension whitelist. FFmpeg decoding is silent but uses an average frame delay instead of presentation timestamps.
-- SQLite settings helpers exist, but the native main window does not call them. Installed defaults.ini is not loaded by the current main window.
-
-These findings describe the recorded audit baseline, not proof of future behavior. Re-check latest source before changing it. Keep C17 strict, implement in small tested stages, preserve bookmarks/.xcache/HKCU Explorer integration and update this handover plus AI_CHANGELOG.md with actual status.

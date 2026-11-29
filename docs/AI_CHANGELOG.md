@@ -1,5 +1,25 @@
 # AI Changelog — Dynamic Media
 
+## 2026-11-29 — Desktop redesign, Settings/Toolbar UI, APNG & 5s preview scheduler, QuickLook, expanded CTest & CI checks
+- **Core modules (`native/include/` + `native/src/`)**:
+  - `dm_types.h`: Added `DM_MEDIA_APNG`, `DM_MEDIA_FOLDER`, `DmSortKey`, `DmTileSize`, `DmRect`, `DmFrame.pts_ms`, `DmDecodedMedia.{loop_count, is_animated, has_audio_stream}`, `DmCardPreviewState`, `DmMediaEntry.{thumb_failed, preview}`, and 5s/15fps/320px/4-job/128MB gallery bounds.
+  - `dm_paths.h` / `dm_paths.c`: Expanded `dm_is_video_candidate_ext` to 29 video candidate extensions (`mp4, m4v, mov, mkv, webm, avi, mpg, mpeg, mpe, mpv, m2v, ts, mts, m2ts, m2t, 3gp, 3g2, flv, f4v, wmv, asf, ogv, vob, mxf, divx, rm, rmvb, nut, y4m`), added `dm_probe_png_is_apng` (`acTL` `num_frames > 1` before `IDAT`), `dm_is_animatable_kind`, `dm_path_parent`, `dm_path_is_absolute`, `dm_str_contains_ci`, and `dm_resolve_defaults_ini_path`.
+  - `dm_settings.h` / `dm_settings.c` + `resources/defaults.ini`: Implemented 3-tier settings precedence (built-in -> `resources/defaults.ini` -> SQLite `app_settings`), forced `gallery_preview_seconds=5` and `gallery_preview_muted=1`, command registry (`101..114, 199`), CSV toolbar serialization/validation, and category/all resets that preserve bookmarks and thumbnails.
+  - `dm_decoder.h` / `dm_decoder.c`: Added `dm_probe_video_file`, `dm_decode_gallery_preview`, timestamp-driven silent FFmpeg decoding (using `AVRational ms_tb = { 1, 1000 }`), FFmpeg `apng` animated PNG decoding with still PNG `libpng` fallback, WebP/GIF loop and PTS timing, and `dm_decoder_format_versions`.
+  - `dm_navigation.h` / `dm_navigation.c`: Added bounded `DmNavHistory`, drive/UNC/POSIX breadcrumb splitting, folder-first sorting, filtering, and path lookup.
+  - `dm_quicklook.h` / `dm_quicklook.c`: Added `CommandLineToArgvW`-safe argument quoting, Auto -> `Bridge.exe` / `QuickLook.exe` resolution, absolute-path enforcement, auto-detection, and throttled `CreateProcessW` Spacebar invocation.
+  - `dm_preview_scheduler.h` / `dm_preview_scheduler.c`: Implemented bounded job queue (4 jobs, 128 MB budget), selection-priority pop, 3-token stale worker rejection, and `dm_scheduler_step_card_playback` (videos hold final frame and never loop; fixed final-frame timing bug so last frame of a 5s preview renders its full duration before stopping at 5000ms).
+  - `dm_ui_layout.h` / `dm_ui_layout.c`: Implemented unified DPI-aware geometry solver for title/command/location bars, toolbar overflow, collapsible/resizable nav & inspector panes, responsive gallery cards + `cards_top_offset`, status bar, and hit-testing.
+  - `dm_dialogs.h` / `dm_dialogs.c`: Implemented native dark Win32 Settings window (11 categories) and drag-reorderable Customize Toolbar dialog (`GetOpenFileNameW` via `comdlg32`).
+  - `dm_main.c`: Switched to double-buffered `WM_PAINT` + `WM_ERASEBKGND=1` with dirty-rect invalidation, handled `WM_SIZE` / `WM_DPICHANGED` / `WM_ACTIVATE` / `WM_SYSKEYDOWN` / `WM_KEYDOWN` (`Space`, `Alt+Left/Right/Up/Home`, `Ctrl+L`, `Ctrl+F`, `F5`, `Ctrl+,`), added folder tree + clickable breadcrumbs + editable address/search boxes + gallery folders + independent 5s silent previews.
+- **CMake, CTest & Workflow (`CMakeLists.txt`, `tests/*.c`, `.github/workflows/windows-build.yml`)**:
+  - Linked `comdlg32` to `dm_core`, registered `test_navigation_quicklook` and `test_settings_and_layout` alongside expanded `test_paths_and_formats`, `test_db_and_xcache`, and `test_decoder_smoke` (including synthetic stored-deflate APNG + `giflib` animated GIF89a fixtures).
+  - Installed all 7 required docs under `package/docs/` and added the narrow `Verify packaged docs and gallery preview defaults` step in `.github/workflows/windows-build.yml` asserting `gallery_preview_seconds=5` and `gallery_preview_muted=1`.
+- **Verification**:
+  - Local Linux `gcc -std=c17 -Wall -Wextra -Werror`: `test_paths_and_formats`, `test_navigation_quicklook`, and `test_settings_and_layout` compiled and passed.
+  - Python `json` / `configparser` validated `vcpkg.json` and `resources/defaults.ini`.
+  - **Status:** Implemented locally and pure-C17 tests passed on Linux; Windows Win32/FFmpeg/SQLite compilation, `test_db_and_xcache`, `test_decoder_smoke`, `--self-check`, and ZIP packaging remain unverified until a fresh Windows GitHub Actions run completes.
+
 ## 2026-11-29 — Source-audited desktop redesign and Google AI Studio handoff specification
 - Audited the native C17/Win32 source after reading AGENTS.md and the existing docs/*.md files.
 - Recorded verified implementation gaps in docs/DESKTOP_REDESIGN_IMPLEMENTATION.md: full-window invalidation during preview animation, unbuffered direct painting, static gallery thumbnails with one inspector preview, one-level media-only directory enumeration, hard-coded toolbar geometry, missing Spacebar/resize handlers, stale preview-worker risk, restricted video extension recognition, still-only PNG decoding, and unused native settings persistence helpers.

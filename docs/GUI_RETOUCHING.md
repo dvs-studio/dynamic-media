@@ -4,63 +4,68 @@ This document describes the exact layout geometry, visual tokens, Win32 controls
 
 ---
 
-## 1. Native Win32 C17 GUI (`native/src/dm_main.c` + `resources/app.manifest`)
+## 1. Native Win32 C17 GUI (`native/src/dm_main.c`, `dm_ui_layout.c`, `dm_dialogs.c`, `resources/app.manifest`)
 
 ### Window, Manifest, & DPI Awareness
-- **Window Class**: `DynamicMediaMainWindowClass` (`WS_OVERLAPPEDWINDOW`, initial dimensions `1200x780`).
+- **Window Class**: `DynamicMediaMainWindowClass` (`WS_OVERLAPPEDWINDOW`, `WS_CLIPCHILDREN`, default dimensions `1280x820`, persisted in `app_settings` when `restore_window_geometry=1`).
 - **DPI Manifest**: `resources/app.manifest` declares `PerMonitorV2` DPI awareness and Common Controls v6.
-- **Retouching Note (DPI Scaling)**: Current layout coordinates in `dm_main.c` use fixed pixel constants (`58px` header, `340x96` bookmark cards, `180x172` media cards, `400px` inspector pane). When retouching for 150%–200% high-DPI displays, scale pixel constants using `MulDiv(px, GetDpiForWindow(hwnd), 96)` and handle `WM_DPICHANGED` to recreate `font_ui`, `font_title`, and `font_mono`.
+- **Dynamic DPI Scaling (`dm_ui_layout.c`)**: All chrome, splitter, card, and font heights scale through `dm_ui_scale_px(dip, dpi, ui_scale_pct)`. `WM_DPICHANGED` updates `app->dpi`, recreates ClearType fonts, updates child edit/tree bounds, and invalidates cleanly. `WM_SIZE` enforces `DM_SIZE` minimum widths (collapsing left nav below narrow thresholds and computing toolbar overflow into `overflow_commands[]`).
 
 ### Visual Tokens & Typography
 - **Canvas Background (`brush_bg`)**: `RGB(17, 19, 24)` (`#111318`)
-- **Card / Header / Footer Surface (`brush_card`)**: `RGB(25, 28, 36)` (`#191C24`)
+- **Card / Chrome Surface (`brush_card`)**: `RGB(25, 28, 36)` (`#191C24`)
+- **Control / Toolbar Hover (`brush_elevated`)**: `RGB(34, 38, 49)` (`#222631`)
 - **Hairline Border Pen**: `RGB(42, 48, 60)` (`#2A303C`, `PS_SOLID`, `1px`)
-- **Primary Selection Accent (`brush_accent`)**: `RGB(59, 130, 246)` (`#3B82F6`, `2px` border on selected media card)
+- **Primary Selection Accent (`brush_accent`)**: configurable accent token (`blue`, `emerald`, `amber`, `violet`), default `RGB(59, 130, 246)` (`#3B82F6`)
 - **Semantic Text Colors**:
-  - Primary Title Text: `RGB(241, 245, 249)` / `RGB(248, 250, 252)`
+  - Primary Text: `RGB(241, 245, 249)` / `RGB(248, 250, 252)`
   - Secondary / Path / `.xcache` Telemetry: `RGB(148, 163, 184)`
-  - Bookmark Item Count Link: `RGB(96, 165, 250)`
+  - Bookmark Item Count / Breadcrumb Accent: `RGB(96, 165, 250)`
   - Live-Updated (`ReadDirectoryChangesW`) Badge: `RGB(52, 211, 153)`
-  - Unpin Action Label: `RGB(248, 113, 113)`
-- **Fonts (`CLEARTYPE_QUALITY`)**:
-  - `font_ui`: `Segoe UI`, `-14`, `FW_NORMAL`
-  - `font_title`: `Segoe UI`, `-16`, `FW_SEMIBOLD`
-  - `font_mono`: `Consolas`, `-12`, `FW_NORMAL`, `FIXED_PITCH`
+  - Error / Unpin Action Label: `RGB(248, 113, 113)`
+- **Fonts (`CLEARTYPE_QUALITY`)**: Scaled dynamically with effective DPI (`Segoe UI` for UI/titles/small labels, `Consolas` for monospace paths/telemetry).
 
-### Top Header Controls (`y = 0..58`)
-Created as child `BUTTON` windows in `WM_CREATE`:
+### Command Bar Registry (`DmCommandId` in `dm_settings.h`)
+All top-bar actions use unified owner-drawn rectangles solved in `dm_ui_compute_layout` and hit-tested via `dm_ui_hit_test_toolbar` (plus dynamic overflow menu `>>` when space is constrained):
 
-| Control ID | Constant | Bounds (`x, y, w, h`) | Behavior |
+| Command ID | Enum | Token | Action |
 | :--- | :--- | :--- | :--- |
-| `1001` | `ID_BTN_HOME` | `170, 14, 92, 30` | Stops `DmWatcher`, increments `folder_generation`, returns to `DM_VIEW_HOME`. |
-| `1002` | `ID_BTN_ADD_BOOKMARK` | `270, 14, 110, 30` | Opens `SHBrowseForFolderW`, adds bookmark to `xcache.db`, opens folder. |
-| `1004` | `ID_BTN_TOGGLE_SHELL` | `388, 14, 136, 30` | Toggles user-scoped `HKCU` Windows Explorer context menu (`Explorer Menu: ON/OFF`). |
-| `1003` | `ID_BTN_CLEAR_CACHE` | `532, 14, 110, 30` | Calls `dm_db_clear_all_thumbnails` and clears in-memory thumbnail bitmaps. |
+| `101` | `DM_CMD_BACK` | `back` | Navigate backward in `DmNavHistory`. |
+| `102` | `DM_CMD_FORWARD` | `forward` | Navigate forward in `DmNavHistory`. |
+| `103` | `DM_CMD_UP` | `up` | Navigate to `dm_path_parent(current_folder)` or `DM_VIEW_HOME`. |
+| `104` | `DM_CMD_HOME` | `home` | Return to Quick Access / Bookmarks homepage (`DM_VIEW_HOME`). |
+| `105` | `DM_CMD_BOOKMARK` | `bookmark` | Pin/unpin current folder or prompt via `SHBrowseForFolderW`. |
+| `106` | `DM_CMD_REFRESH` | `refresh` | Rescan active folder and preserve selection if enabled. |
+| `107` | `DM_CMD_SORT` | `sort` | Popup menu for Name/Type/Modified/Size/Duration + Ascending + Folders First. |
+| `108` | `DM_CMD_FILTER` | `filter` | Popup menu for All/Folders/Images/Videos/Animated/APNG. |
+| `109` | `DM_CMD_TILE_SIZE` | `tile_size` | Cycle or choose Small / Medium / Large gallery tiles. |
+| `110` | `DM_CMD_TOGGLE_NAV` | `toggle_nav` | Toggle collapsible left folder tree (`nav_rect`). |
+| `111` | `DM_CMD_TOGGLE_INSPECTOR` | `toggle_inspector` | Toggle independently resizable right inspector (`inspector_rect`). |
+| `112` | `DM_CMD_QUICKLOOK` | `quicklook` | Launch configured external `Bridge.exe` / `QuickLook.exe` (`Space` shortcut). |
+| `113` | `DM_CMD_CUSTOMIZE_TOOLBAR` | `customize_toolbar` | Open native drag-reorderable Customize Toolbar dialog (`dm_dialogs.c`). |
+| `114` | `DM_CMD_SETTINGS` | `settings` | Open native 11-category Settings window (`dm_dialogs.c`, `Ctrl+,`). |
+| `199` | `DM_CMD_SEPARATOR` | `separator` | Vertical separator in toolbar layout. |
 
-Right-aligned `.xcache` telemetry renders in `draw_header` at `x = 620 .. width - 16`.
+### Shell Layout & Views (`dm_ui_layout.c` + `dm_main.c`)
+1. **Top Chrome**:
+   - Title/Context strip (`title_bar`), customizable command bar (`command_bar`), and location/search bar (`location_bar` holding clickable breadcrumb pills in `breadcrumb_rect`, toggleable inline edit `EDIT` control via click/`Ctrl+L`, and live search `EDIT` box in `search_rect` via `Ctrl+F`).
+2. **Collapsible Left Navigation Tree (`nav_rect` + `nav_splitter_rect`)**:
+   - Hosts Win32 `SysTreeView32` styled dark showing Quick Access bookmarks, logical Drives (`GetLogicalDrives`), optional Network entries, and lazy-expanded subdirectories. Dragging `nav_splitter_rect` resizes `settings.nav_width`.
+3. **Central Gallery (`gallery_rect`)**:
+   - **Bookmarks Homepage (`DM_VIEW_HOME`)**: Displays pinned Quick Access cards (with item count + unpin hit zone) plus available drive cards.
+   - **Active Folder (`DM_VIEW_FOLDER`)**: Displays subfolders (`DM_MEDIA_FOLDER`) and media items sorted/filtered via `dm_navigation.c`. Eligible visible animated cards (`DM_MEDIA_WEBP`, `DM_MEDIA_GIF`, `DM_MEDIA_APNG`, `DM_MEDIA_VIDEO`) animate silently for the **first 5 seconds** (`DM_GALLERY_PREVIEW_MAX_MS = 5000`) under `dm_preview_scheduler.c` (capped at 4 concurrent decode jobs and 128 MB live buffer budget). Videos stop and hold their final frame cleanly rather than looping.
+   - Scroll calculations and hit testing share `layout.cards_top_offset` and `dm_ui_card_rect` / `dm_ui_hit_test_card` so click and hover targets stay locked at any DPI, density, or tile size.
+4. **Optional Right Inspector (`inspector_rect` + `inspector_splitter_rect`) & Status Bar (`status_bar_rect`)**:
+   - Shows selected item metadata, muted stage preview (`StretchDIBits`), codec/resolution/frame summary, and QuickLook/Refresh/Open actions. Dragging `inspector_splitter_rect` resizes `settings.inspector_width`.
 
-### Views & Hit-Testing Sync Rules
-1. **Bookmarks Homepage (`DM_VIEW_HOME`)**:
-   - Renders `340x96` cards (`gap = 16`, starting `x = 20`, `y = 74 + 42 - scroll_y`).
-   - `handle_mouse_click` MUST stay aligned with `paint_home_view` coordinates:
-     - Top-right region (`mx >= x + card_w - 72 && my <= y + 36`) triggers `dm_db_remove_bookmark` (`Unpin`).
-     - Remainder of card triggers `open_folder`.
-2. **Active Folder Gallery & Live Preview (`DM_VIEW_FOLDER`)**:
-   - Left thumbnail grid occupies `x = 18 .. split_x` (`split_x = client.right - 400`, clamped `>= client.right / 2`), using `180x172` cards (`gap = 14`, `y = 72 - scroll_y`).
-   - Right preview inspector occupies `split_x + 8 .. client.right - 16`, `y = 70 .. client.bottom - 34`.
-   - Video, animated WebP, animated GIF, and PNG frames blit via `StretchDIBits(..., HALFTONE, SRCCOPY)` from 32-bit top-down BGRA buffers (`biHeight = -h`).
-   - Animated frames advance via `WM_TIMER` (`ID_TIMER_ANIM = 2001`) using each frame's decoded `delay_ms` (clamped `>= 16ms`).
+### Double-Buffered Painting, Dirty Rects & Threading Contract
+- `WM_ERASEBKGND` returns `1` and `WM_PAINT` draws everything into a persistent off-screen memory DC (`CreateCompatibleDC` / `CreateCompatibleBitmap`) resized only when client dimensions grow or change, blitting once per paint pass.
+- Animation timer ticks (`ID_TIMER_ANIM = 2001`, 16ms–30ms cadence while visible/focused) call `InvalidateRect(hwnd, &rc, FALSE)` ONLY for visible gallery card rectangles whose decoded frame index actually advanced plus the inspector stage rect when active — avoiding full-window repaints.
+- Background thumbnail workers (`thumb_worker_proc`) and gallery preview workers (`preview_worker_proc`) validate a 3-token generation/epoch/request tuple (`folder_generation`, `view_epoch`, `request_id`) before committing bitmaps or frames, and drain `active_workers` cleanly on shutdown before closing SQLite.
 
-### Worker Threading & Shutdown Contract
-- Background workers (`thumb_worker_proc`, `preview_worker_proc`) NEVER touch Win32 GDI handles or UI controls directly; they post `WM_DM_THUMB_READY` (`WM_APP + 1`) and `WM_DM_PREVIEW_READY` (`WM_APP + 3`).
-- `ReadDirectoryChangesW` (`dm_watcher.c`) posts `WM_DM_FILE_CHANGED` (`WM_APP + 2`) on media creation/modification/removal.
-- Workers increment/decrement `app->active_workers` (`InterlockedIncrement`/`InterlockedDecrement`) and check `folder_generation`; `wWinMain` drains `active_workers` before calling `free_entries` and `dm_db_close`.
-
-### Recommended GUI Retouching Tasks
-1. **Double-Buffered `WM_PAINT`**: Paint into an off-screen `CreateCompatibleDC` / `CreateCompatibleBitmap` backbuffer before `BitBlt` to eliminate flicker during scrolling and high-FPS video playback.
-2. **Dark Owner-Drawn Toolbar Buttons**: Replace standard light Win32 `BS_PUSHBUTTON` buttons with `BS_OWNERDRAW` (`WM_DRAWITEM`) matching `#191C24` / `#2A303C` / `#3B82F6` dark studio styling.
-3. **Inspector Playback Controls**: Wire `ID_BTN_PLAY_PAUSE` (`1005`) and `ID_BTN_REFRESH_FOLDER` (`1006`) (already reserved in `dm_main.c`) inside the bottom bar of the right inspector pane.
-4. **Per-Monitor DPI Scaling**: Add `WM_DPICHANGED` handling and scale card/font dimensions dynamically.
+### Native Settings & Toolbar Dialogs (`native/src/dm_dialogs.c`)
+- **Settings Window (`dm_open_settings_dialog`)**: Dark Win32 modal-owner window covering all 11 categories (`General`, `Appearance`, `Navigation`, `Gallery Preview`, `QuickLook`, `Toolbar`, `Cache`, `Explorer`, `Shortcuts`, `Diagnostics`, `About`), category reset + full reset, browse dialogs (`SHBrowseForFolderW` / `GetOpenFileNameW`), instant `.xcache` purge (`dm_db_clear_all_thumbnails`), `HKCU` shell verb toggle (`dm_shell.c`), and `Apply` / `OK` / `Cancel` persistence to SQLite `app_settings`.
+- **Customize Toolbar Dialog (`dm_open_toolbar_dialog`)**: Side-by-side available vs active commands with Add, Remove, Add Separator, Move Up/Down, pointer drag-reorder, and Reset Defaults.
 
 ---
 
@@ -69,27 +74,9 @@ Right-aligned `.xcache` telemetry renders in `draw_header` at `x = 620 .. width 
 - Separate React 19 + Tailwind CSS v4 target (`Plus Jakarta Sans` + `JetBrains Mono` with `tabular-nums`, dark slate `bg-slate-950` / `bg-slate-900` / `bg-blue-600`).
 - Keep `npm run build` and `npm run lint` passing independently of native Windows builds.
 
-
 ---
 
-## 3. Source-audited redesign target
+## 3. Redesign implementation notes & source status
 
-The geometry and control table above document the current implementation at the audit baseline. They are not the target final layout. The authoritative design is DESKTOP_REDESIGN_IMPLEMENTATION.md.
+The baseline redesign specification in `DESKTOP_REDESIGN_IMPLEMENTATION.md` and `SETTINGS_MENU_SPEC.md` has been implemented in the native C17 codebase (`native/include/*.h`, `native/src/*.c`) and tested across 5 CTest executables (`tests/*.c`). Because development runs inside a Linux environment without MSVC/Windows SDK/vcpkg libraries, pure-C17 tests (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) are verified locally via `gcc -std=c17`, while Win32 GDI rendering, FFmpeg/SQLite linking, and runtime UI interaction remain pending Windows GitHub Actions build and Windows verification.
 
-Core visual and interaction repairs:
-- Replace the fixed four-button header with a responsive command bar using stable command IDs, toolbar order/visibility preferences, separators and overflow.
-- Recalculate geometry on WM_SIZE and WM_DPICHANGED. Use one layout model for painting, hit-testing and keyboard focus.
-- Add drag-reorderable toolbar commands, show/hide, separators, overflow and reset-to-default, persisted through SQLite app_settings.
-- Introduce a collapsible left folder tree, breadcrumb/address bar, Back/Forward/Up/Home, central responsive gallery and independently resizable optional inspector.
-- Double-buffer WM_PAINT. Normal animation ticks invalidate only the card/inspector rectangles that actually changed. Do not erase or repaint the entire client area for each frame.
-- Add independent per-card preview state and a bounded scheduler. Gallery playback is restricted to the first five seconds and is always silent.
-- Add APNG support separately from still PNG. Verify actual FFmpeg demuxer/decoder support before promising any candidate video format.
-- Integrate optional QuickLook with a configured QuickLook.exe or Bridge.exe path; Spacebar passes the selected file's complete absolute path.
-- Implement the real Settings window from SETTINGS_MENU_SPEC.md. Reserved control IDs or database helpers do not count as implemented UI until wired and tested.
-
-Main source audit points:
-- native/src/dm_main.c:46-70 app state; :186-232 preview workers; :332-422 folder enumeration; :559-652 gallery/inspector paint; :656-718 mouse selection; :720-744 fixed buttons; :882-892 timer invalidation; :912-942 direct painting.
-- native/src/dm_paths.c:49-69 current extension whitelist.
-- native/src/dm_decoder.c:129-221 PNG; :223-315 WebP; :316-453 GIF; :454-575 FFmpeg video; :576-617 decoder dispatch/thumbnail.
-- native/include/dm_types.h:10-17 media-kind enum and frame/result data.
-- native/src/dm_db.c:534-574 SQLite settings helpers.

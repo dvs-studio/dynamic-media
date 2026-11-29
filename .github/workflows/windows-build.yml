@@ -199,6 +199,37 @@ jobs:
           Get-ChildItem "package" -Recurse -File |
             Select-Object FullName, Length
 
+      - name: Verify packaged docs and gallery preview defaults
+        shell: pwsh
+        run: |
+          $pkgRoot = Join-Path "${{ github.workspace }}" "package"
+          $requiredFiles = @(
+            "resources\defaults.ini",
+            "docs\DESKTOP_REDESIGN_IMPLEMENTATION.md",
+            "docs\SETTINGS_MENU_SPEC.md",
+            "docs\WORKFLOW_UPDATE_REQUEST.md",
+            "docs\GUI_RETOUCHING.md",
+            "docs\AI_HANDOVER.md",
+            "docs\BUILD_AND_RELEASE.md",
+            "docs\DEPENDENCIES.md"
+          )
+
+          foreach ($rel in $requiredFiles) {
+            $full = Join-Path $pkgRoot $rel
+            if (-not (Test-Path $full)) {
+              throw "Required package file missing: $rel"
+            }
+          }
+
+          $defaultsIni = Join-Path $pkgRoot "resources\defaults.ini"
+          $iniRaw = Get-Content $defaultsIni -Raw
+          if ($iniRaw -notmatch "(?m)^gallery_preview_seconds=5\s*$") {
+            throw "resources\defaults.ini missing gallery_preview_seconds=5"
+          }
+          if ($iniRaw -notmatch "(?m)^gallery_preview_muted=1\s*$") {
+            throw "resources\defaults.ini missing gallery_preview_muted=1"
+          }
+
       - name: Create portable release archive
         shell: pwsh
         run: |

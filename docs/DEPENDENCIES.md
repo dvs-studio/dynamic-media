@@ -23,18 +23,19 @@ The first CI run confirms that vcpkg completed installation of the declared depe
 ## Windows system libraries
 These are Windows SDK libraries and should remain system dependencies, not be copied into the portable package:
 - user32 — Win32 windowing, messaging, timers, IPC
-- gdi32 — GDI rendering and font management
-- comctl32 — Common Controls
-- shell32 — shell dialogs, notifications, command-line parsing
+- gdi32 — GDI double-buffered rendering, DIB blitting, and font management
+- comctl32 — Common Controls (`SysTreeView32`, DPI/Visual Styles)
+- comdlg32 — File selection dialogs (`GetOpenFileNameW` for external QuickLook binary)
+- shell32 — shell dialogs, notifications, `SHBrowseForFolderW`, command-line parsing
 - ole32 — COM initialization
 - advapi32 — HKCU registry operations
 
 ## Runtime packaging strategy
-1. InstallRequiredSystemLibraries installs MSVC runtime redistributables into the package root.
-2. CMake installs third-party Release DLLs from the vcpkg installed triplet bin directory beside DynamicMedia.exe, without copying unrelated Windows system DLLs.
-3. `resources/defaults.ini` is installed under `package/resources/`.
-4. `docs/BUILD_AND_RELEASE.md` and `docs/DEPENDENCIES.md` are installed under `package/docs/`.
-5. CI verifies required DLLs and runs the packaged executable self-check with PATH restricted to System32.
+1. `InstallRequiredSystemLibraries` installs MSVC runtime redistributables into the package root.
+2. CMake installs third-party Release DLLs from the vcpkg installed triplet bin directory beside `DynamicMedia.exe`, without copying unrelated Windows system DLLs.
+3. `resources/defaults.ini` is installed under `package/resources/` with verified `gallery_preview_seconds=5` and `gallery_preview_muted=1`.
+4. All 7 docs (`DESKTOP_REDESIGN_IMPLEMENTATION.md`, `SETTINGS_MENU_SPEC.md`, `WORKFLOW_UPDATE_REQUEST.md`, `GUI_RETOUCHING.md`, `AI_HANDOVER.md`, `BUILD_AND_RELEASE.md`, `DEPENDENCIES.md`) are installed under `package/docs/`.
+5. CI verifies required DLLs, packaged docs, `defaults.ini` gallery preview defaults, and runs the packaged executable `--self-check` with PATH restricted to System32.
 
 ## Generator and cache compatibility
 
@@ -47,19 +48,14 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-Delete an existing build directory before changing generators; a CMake cache cannot be reused across different generators. The workflow correction is committed, but the new configuration and downstream stages still require successful Windows CI verification. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
-
+Delete an existing build directory before changing generators; a CMake cache cannot be reused across different generators. The workflow correction and package verification step are committed, while full Windows compilation and CTest results remain pending Windows CI verification. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
 
 ## APNG, expanded video discovery and optional QuickLook
 
-The existing dependency stack contains FFmpeg demux/decode and libpng. Current libpng code returns one still frame; this is not APNG animation support. First test whether the shipped FFmpeg build exposes a working APNG demuxer and decoder. Only add a dedicated APNG dependency if a multi-frame fixture proves the existing stack cannot support the required behavior.
+- **APNG (`DM_MEDIA_APNG`)**: `dm_probe_png_is_apng` inspects PNG chunks for `acTL` (`num_frames > 1`) before `IDAT`. Animated APNG streams decode through the FFmpeg `apng` demuxer/decoder (`dm_decoder.c`) with presentation timestamps (`pts_ms`), while still PNGs use `libpng` (`DM_MEDIA_PNG`). `test_decoder_smoke` generates an in-test stored-deflate APNG fixture to exercise this path on Windows CI without adding an external APNG port.
+- **Expanded Video Discovery & Probing**: `dm_paths.c` recognizes 29 candidate video extensions and `dm_probe_video_file` (`dm_decoder.c`) probes actual stream metadata via `avformat_open_input` / `avformat_find_stream_info` so audio-only or unsupported containers are never misclassified as video. Gallery previews decode silently up to `DM_GALLERY_PREVIEW_MAX_MS` (`5000` ms) with presentation-timestamp frame pacing (`AVRational ms_tb = { 1, 1000 }`).
+- **Optional QuickLook (`dm_quicklook.c`)**: QuickLook is an optional external application, not a Dynamic Media build dependency and is never bundled or fetched in CI. Follows the official QuickLook file-manager integration specification:
+  - https://github.com/QL-Win/QuickLook
+  - https://github.com/QL-Win/QuickLook/wiki/Develop,-build-and-integrate#integrating-with-file-managers
+  `dm_quicklook.c` supports configurable `Bridge.exe` / `QuickLook.exe` paths, prefers `Bridge.exe` under `Auto`, quotes file paths strictly for Windows `CommandLineToArgvW`, and passes only full absolute paths on Spacebar or toolbar invocation.
 
-The product requirement is support for all video formats that the actual shipped FFmpeg build can demux/decode and that contain a decodable video stream. Current extension recognition in native/src/dm_paths.c is substantially narrower. Expand candidate discovery and verify actual stream content with FFmpeg probing. Do not classify audio-only files as video or promise codecs excluded from the shipped FFmpeg build.
-
-Gallery preview is silent. Current video decoding selects the video stream and creates BGRA frames without an audio output path; retain that property while adding timestamp-correct first-five-second scheduling.
-
-QuickLook is an optional external application, not a Dynamic Media build dependency. Do not bundle QuickLook.exe or Bridge.exe and do not add either to vcpkg. Follow the official project and file-manager integration guide:
-- https://github.com/QL-Win/QuickLook
-- https://github.com/QL-Win/QuickLook/wiki/Develop,-build-and-integrate#integrating-with-file-managers
-
-Use configured full QuickLook/Bridge paths and pass the selected file's full absolute path safely. Details belong in DESKTOP_REDESIGN_IMPLEMENTATION.md and SETTINGS_MENU_SPEC.md.

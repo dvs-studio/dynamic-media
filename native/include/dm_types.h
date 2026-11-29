@@ -10,15 +10,44 @@
 #define DM_MAX_PATH 1024
 #define DM_MAX_NAME 256
 #define DM_THUMB_MAX_DIM 256
+#define DM_GALLERY_PREVIEW_SECONDS 5
+#define DM_GALLERY_PREVIEW_MAX_MS 5000
+#define DM_GALLERY_DEFAULT_FPS 15
+#define DM_GALLERY_DEFAULT_MAX_DIM 320
+#define DM_GALLERY_DEFAULT_JOBS 4
 #define DM_MAX_ANIM_FRAMES 240
+#define DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES (128ULL * 1024ULL * 1024ULL)
 
 typedef enum DmMediaKind {
     DM_MEDIA_UNKNOWN = 0,
     DM_MEDIA_VIDEO = 1,
     DM_MEDIA_GIF = 2,
     DM_MEDIA_WEBP = 3,
-    DM_MEDIA_PNG = 4
+    DM_MEDIA_PNG = 4,
+    DM_MEDIA_APNG = 5,
+    DM_MEDIA_FOLDER = 6
 } DmMediaKind;
+
+typedef enum DmSortKey {
+    DM_SORT_NAME = 0,
+    DM_SORT_TYPE = 1,
+    DM_SORT_DATE = 2,
+    DM_SORT_SIZE = 3
+} DmSortKey;
+
+typedef enum DmTileSize {
+    DM_TILE_SMALL = 0,
+    DM_TILE_MEDIUM = 1,
+    DM_TILE_LARGE = 2,
+    DM_TILE_AUTO = 3
+} DmTileSize;
+
+typedef struct DmRect {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+} DmRect;
 
 typedef struct DmBookmark {
     int64_t id;
@@ -52,6 +81,7 @@ typedef struct DmFrame {
     int32_t width;
     int32_t height;
     int32_t delay_ms;
+    int64_t pts_ms;
 } DmFrame;
 
 typedef struct DmDecodedMedia {
@@ -59,10 +89,26 @@ typedef struct DmDecodedMedia {
     int32_t source_width;
     int32_t source_height;
     int64_t duration_ms;
+    int32_t loop_count; /* 0 = infinite, >0 = explicit count, -1 = no loop (video/still) */
+    bool is_animated;
+    bool has_audio_stream;
     size_t frame_count;
     DmFrame *frames;
     char codec_label[64];
 } DmDecodedMedia;
+
+typedef struct DmCardPreviewState {
+    uint64_t active_request_id;
+    bool loading;
+    bool failed;
+    bool ready;
+    bool finished_segment;
+    DmDecodedMedia media;
+    size_t current_frame_idx;
+    int64_t elapsed_ms;
+    int64_t last_tick_ms;
+    int32_t loops_completed;
+} DmCardPreviewState;
 
 typedef struct DmMediaEntry {
     char file_path[DM_MAX_PATH];
@@ -74,7 +120,9 @@ typedef struct DmMediaEntry {
     int32_t thumb_height;
     uint8_t *thumb_bgra;
     bool thumb_ready;
+    bool thumb_failed;
     bool live_updated;
+    DmCardPreviewState preview;
 } DmMediaEntry;
 
 #endif /* DM_TYPES_H */

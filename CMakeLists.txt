@@ -19,10 +19,16 @@ find_package(unofficial-sqlite3 CONFIG REQUIRED)
 # Shared core library (C17)
 add_library(dm_core STATIC
     native/src/dm_paths.c
+    native/src/dm_settings.c
+    native/src/dm_navigation.c
+    native/src/dm_quicklook.c
+    native/src/dm_preview_scheduler.c
+    native/src/dm_ui_layout.c
     native/src/dm_db.c
     native/src/dm_decoder.c
     native/src/dm_watcher.c
     native/src/dm_shell.c
+    native/src/dm_dialogs.c
 )
 
 target_compile_features(dm_core PUBLIC c_std_17)
@@ -48,6 +54,7 @@ if(WIN32)
             user32
             gdi32
             comctl32
+            comdlg32
             shell32
             ole32
             advapi32
@@ -101,6 +108,44 @@ if(BUILD_TESTING)
     set_target_properties(test_paths_and_formats PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME test_paths_and_formats COMMAND test_paths_and_formats)
 
+    add_executable(test_navigation_quicklook
+        tests/test_navigation_quicklook.c
+        native/src/dm_paths.c
+        native/src/dm_settings.c
+        native/src/dm_navigation.c
+        native/src/dm_quicklook.c
+    )
+    target_include_directories(test_navigation_quicklook PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native/include")
+    set_target_properties(test_navigation_quicklook PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    if(WIN32)
+        target_compile_definitions(test_navigation_quicklook PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    if(MSVC)
+        target_compile_options(test_navigation_quicklook PRIVATE $<$<COMPILE_LANGUAGE:C>:/W4 /utf-8 /std:c17>)
+    else()
+        target_compile_options(test_navigation_quicklook PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
+    endif()
+    add_test(NAME test_navigation_quicklook COMMAND test_navigation_quicklook)
+
+    add_executable(test_settings_and_layout
+        tests/test_settings_and_layout.c
+        native/src/dm_paths.c
+        native/src/dm_settings.c
+        native/src/dm_ui_layout.c
+        native/src/dm_preview_scheduler.c
+    )
+    target_include_directories(test_settings_and_layout PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native/include")
+    set_target_properties(test_settings_and_layout PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    if(WIN32)
+        target_compile_definitions(test_settings_and_layout PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    if(MSVC)
+        target_compile_options(test_settings_and_layout PRIVATE $<$<COMPILE_LANGUAGE:C>:/W4 /utf-8 /std:c17>)
+    else()
+        target_compile_options(test_settings_and_layout PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
+    endif()
+    add_test(NAME test_settings_and_layout COMMAND test_settings_and_layout)
+
     add_executable(test_db_and_xcache tests/test_db_and_xcache.c)
     target_link_libraries(test_db_and_xcache PRIVATE dm_core)
     set_target_properties(test_db_and_xcache PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -123,6 +168,11 @@ install(FILES
 )
 
 install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/DESKTOP_REDESIGN_IMPLEMENTATION.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/SETTINGS_MENU_SPEC.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/WORKFLOW_UPDATE_REQUEST.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/GUI_RETOUCHING.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/AI_HANDOVER.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/BUILD_AND_RELEASE.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/DEPENDENCIES.md"
     DESTINATION docs

@@ -65,7 +65,7 @@ const PIPELINE_STAGES: PipelineStage[] = [
     title: '04. Release Parallel Compile',
     command: 'cmake --build build --parallel',
     detail:
-      'Compiles dm_core static library, Win32 DynamicMedia.exe GUI with PerMonitorV2 manifest, and three Release-safe CTest binaries.',
+      'Compiles dm_core static library, Win32 DynamicMedia.exe GUI with PerMonitorV2 manifest, and five Release-safe CTest binaries.',
   },
   {
     id: 'ctest',
@@ -73,7 +73,7 @@ const PIPELINE_STAGES: PipelineStage[] = [
     title: '05. Automated CTest Verification',
     command: 'ctest --test-dir build --output-on-failure',
     detail:
-      'Executes test_paths_and_formats, test_db_and_xcache, and test_decoder_smoke with vcpkg x64-windows runtime DLLs on PATH.',
+      'Executes test_paths_and_formats, test_navigation_quicklook, test_settings_and_layout, test_db_and_xcache, and test_decoder_smoke with vcpkg x64-windows runtime DLLs on PATH.',
   },
   {
     id: 'install-verify',

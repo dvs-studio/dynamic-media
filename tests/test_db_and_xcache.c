@@ -1,6 +1,7 @@
 #include "dm_db.h"
 #include "dm_decoder.h"
 #include "dm_paths.h"
+#include "dm_settings.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,14 @@ static bool make_temp_xcache_dir(char *out, size_t cap) {
     snprintf(out, cap, "/tmp/dm_test_xcache_%d", (int)0x1234);
     return true;
 #endif
+}
+
+static bool sqlite_get_cb(void *ctx, const char *key, char *out_val, size_t out_cap) {
+    return dm_db_get_setting((DmDatabase *)ctx, key, out_val, out_cap);
+}
+
+static bool sqlite_set_cb(void *ctx, const char *key, const char *val) {
+    return dm_db_set_setting((DmDatabase *)ctx, key, val);
 }
 
 int main(void) {
@@ -93,6 +102,30 @@ int main(void) {
     DM_CHECK(memcmp(loaded_bgra, dummy_bgra, sizeof(dummy_bgra)) == 0);
     free(loaded_bgra);
 
+    /* SQLite settings persistence + reset isolation */
+    DmSettings saved_s;
+    dm_settings_init_defaults(&saved_s);
+    saved_s.ui_scale_pct = 125;
+    saved_s.tile_size = DM_TILE_LARGE;
+    saved_s.target_fps = 24;
+    dm_copy_str(saved_s.quicklook_exe_path, sizeof(saved_s.quicklook_exe_path), "C:\\Tools\\QuickLook\\QuickLook.exe");
+    DM_CHECK(dm_toolbar_parse_layout("back,forward,sep,quicklook,settings", saved_s.toolbar_items, &saved_s.toolbar_count, DM_MAX_TOOLBAR_ITEMS));
+    DM_CHECK(dm_settings_save_store(&saved_s, sqlite_set_cb, db));
+
+    DmSettings reloaded_s;
+    DM_CHECK(dm_settings_load_all(&reloaded_s, NULL, sqlite_get_cb, db));
+    DM_CHECK(reloaded_s.ui_scale_pct == 125);
+    DM_CHECK(reloaded_s.tile_size == DM_TILE_LARGE);
+    DM_CHECK(reloaded_s.target_fps == 24);
+    DM_CHECK(reloaded_s.gallery_preview_seconds == 5);
+    DM_CHECK(reloaded_s.gallery_preview_muted == true);
+    DM_CHECK(strcmp(reloaded_s.quicklook_exe_path, "C:\\Tools\\QuickLook\\QuickLook.exe") == 0);
+    DM_CHECK(reloaded_s.toolbar_count == 5);
+
+    /* Resetting settings must preserve bookmarks and cached thumbnails */
+    dm_settings_reset_all(&reloaded_s);
+    DM_CHECK(dm_settings_save_store(&reloaded_s, sqlite_set_cb, db));
+
     DmCacheStats stats;
     DM_CHECK(dm_db_get_cache_stats(db, &stats));
     DM_CHECK(stats.entry_count == 1);
@@ -106,7 +139,9 @@ int main(void) {
     DM_CHECK(dm_db_get_cache_stats(db, &stats));
     DM_CHECK(stats.entry_count == 0);
     DM_CHECK(stats.total_bytes == 0);
+    DM_CHECK(stats.bookmark_count == 1);
 
+    /* Clearing thumbnails must preserve app_settings */
     DM_CHECK(dm_db_set_setting(db, "last_view", "home"));
     char setting_val[64];
     DM_CHECK(dm_db_get_setting(db, "last_view", setting_val, sizeof(setting_val)));

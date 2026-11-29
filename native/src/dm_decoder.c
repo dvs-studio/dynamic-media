@@ -4,9 +4,11 @@
 #include <gif_lib.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/avutil.h>
 #include <libavutil/imgutils.h>
 #include <libswscale/swscale.h>
 #include <png.h>
+#include <sqlite3.h>
 #include <webp/decode.h>
 #include <webp/demux.h>
 
@@ -65,6 +67,50 @@ static bool dm_read_entire_file(const char *path, uint8_t **out_data, size_t *ou
     *out_data = buf;
     *out_size = (size_t)sz;
     return true;
+}
+
+static uint32_t read_be32_local(const uint8_t b[4]) {
+    return ((uint32_t)b[0] << 24) |
+           ((uint32_t)b[1] << 16) |
+           ((uint32_t)b[2] << 8) |
+           (uint32_t)b[3];
+}
+
+static bool read_apng_actl(const char *path, uint32_t *out_num_frames, uint32_t *out_num_plays) {
+    if (out_num_frames) *out_num_frames = 0;
+    if (out_num_plays) *out_num_plays = 0;
+    FILE *fp = dm_fopen_utf8(path, "rb");
+    if (!fp) return false;
+    static const uint8_t kPngSig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+    uint8_t sig[8];
+    if (fread(sig, 1, 8, fp) != 8 || memcmp(sig, kPngSig, 8) != 0) {
+        fclose(fp);
+        return false;
+    }
+    bool found = false;
+    uint8_t hdr[8];
+    while (fread(hdr, 1, 8, fp) == 8) {
+        uint32_t len = read_be32_local(hdr);
+        if (memcmp(hdr + 4, "acTL", 4) == 0) {
+            if (len >= 8) {
+                uint8_t actl[8];
+                if (fread(actl, 1, 8, fp) == 8) {
+                    if (out_num_frames) *out_num_frames = read_be32_local(actl);
+                    if (out_num_plays) *out_num_plays = read_be32_local(actl + 4);
+                    found = true;
+                }
+            }
+            break;
+        }
+        if (memcmp(hdr + 4, "IDAT", 4) == 0 || memcmp(hdr + 4, "IEND", 4) == 0) {
+            break;
+        }
+        if (len > 64u * 1024u * 1024u || fseek(fp, (long)len + 4L, SEEK_CUR) != 0) {
+            break;
+        }
+    }
+    fclose(fp);
+    return found;
 }
 
 static void compute_scaled_dims(int32_t src_w, int32_t src_h, int32_t max_dim, int32_t *out_w, int32_t *out_h) {
@@ -163,6 +209,12 @@ static bool decode_png_file(const char *path, int32_t max_dim, DmDecodedMedia *o
     png_byte color_type = png_get_color_type(png_ptr, info_ptr);
     png_byte bit_depth = png_get_bit_depth(png_ptr, info_ptr);
 
+    if (width == 0 || height == 0 || width > 16384 || height > 16384) {
+        png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+        fclose(fp);
+        return false;
+    }
+
     if (bit_depth == 16) png_set_strip_16(png_ptr);
     if (color_type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png_ptr);
     if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8) png_set_expand_gray_1_2_4_to_8(png_ptr);
@@ -211,16 +263,20 @@ static bool decode_png_file(const char *path, int32_t max_dim, DmDecodedMedia *o
     out->source_width = (int32_t)width;
     out->source_height = (int32_t)height;
     out->duration_ms = 0;
+    out->loop_count = -1;
+    out->is_animated = false;
+    out->has_audio_stream = false;
     out->frame_count = 1;
     out->frames[0].bgra = scaled;
     out->frames[0].width = dw;
     out->frames[0].height = dh;
     out->frames[0].delay_ms = 0;
+    out->frames[0].pts_ms = 0;
     dm_copy_str(out->codec_label, sizeof(out->codec_label), "libpng");
     return true;
 }
 
-static bool decode_webp_file(const char *path, int32_t max_dim, size_t max_frames, DmDecodedMedia *out) {
+static bool decode_webp_file(const char *path, int32_t max_dim, size_t max_frames, int32_t max_duration_ms, DmDecodedMedia *out) {
     uint8_t *file_bytes = NULL;
     size_t file_size = 0;
     if (!dm_read_entire_file(path, &file_bytes, &file_size)) {
@@ -250,9 +306,10 @@ static bool decode_webp_file(const char *path, int32_t max_dim, size_t max_frame
     }
 
     size_t limit = max_frames > 0 ? max_frames : DM_MAX_ANIM_FRAMES;
-    if (info.frame_count < limit) {
-        limit = info.frame_count > 0 ? info.frame_count : 1;
+    if (info.frame_count > 0 && info.frame_count < limit) {
+        limit = info.frame_count;
     }
+    if (limit == 0) limit = 1;
 
     DmFrame *frames = (DmFrame *)calloc(limit, sizeof(DmFrame));
     if (!frames) {
@@ -267,23 +324,27 @@ static bool decode_webp_file(const char *path, int32_t max_dim, size_t max_frame
     int prev_ts = 0;
     size_t idx = 0;
     while (WebPAnimDecoderHasMoreFrames(dec) && idx < limit) {
-        uint8_t *rgba_buf = NULL;
+        uint8_t *bgra_buf = NULL;
         int timestamp_ms = 0;
-        if (!WebPAnimDecoderGetNext(dec, &rgba_buf, &timestamp_ms)) {
-            break;
-        }
-        uint8_t *scaled = scale_bgra_bilinear(rgba_buf, (int32_t)info.canvas_width, (int32_t)info.canvas_height, dw, dh);
-        if (!scaled) {
+        if (!WebPAnimDecoderGetNext(dec, &bgra_buf, &timestamp_ms)) {
             break;
         }
         int32_t delay = timestamp_ms - prev_ts;
         if (delay <= 0) delay = 80;
-        prev_ts = timestamp_ms;
+        if (max_duration_ms > 0 && idx > 0 && prev_ts >= max_duration_ms) {
+            break;
+        }
 
+        uint8_t *scaled = scale_bgra_bilinear(bgra_buf, (int32_t)info.canvas_width, (int32_t)info.canvas_height, dw, dh);
+        if (!scaled) {
+            break;
+        }
         frames[idx].bgra = scaled;
         frames[idx].width = dw;
         frames[idx].height = dh;
         frames[idx].delay_ms = delay;
+        frames[idx].pts_ms = (int64_t)prev_ts;
+        prev_ts = timestamp_ms;
         ++idx;
     }
 
@@ -299,6 +360,9 @@ static bool decode_webp_file(const char *path, int32_t max_dim, size_t max_frame
     out->source_width = (int32_t)info.canvas_width;
     out->source_height = (int32_t)info.canvas_height;
     out->duration_ms = prev_ts;
+    out->is_animated = (info.frame_count > 1 && idx > 1);
+    out->loop_count = out->is_animated ? (int32_t)info.loop_count : -1;
+    out->has_audio_stream = false;
     out->frame_count = idx;
     out->frames = frames;
     dm_copy_str(out->codec_label, sizeof(out->codec_label), "libwebp");
@@ -313,7 +377,39 @@ static int dm_gif_read_cb(GifFileType *gif, GifByteType *buf, int count) {
     return (int)fread(buf, 1, (size_t)count, fp);
 }
 
-static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames, DmDecodedMedia *out) {
+static int32_t extract_gif_loop_count(const GifFileType *gif) {
+    if (!gif) return 1;
+    for (int i = 0; i < gif->ExtensionBlockCount; ++i) {
+        const ExtensionBlock *eb = &gif->ExtensionBlocks[i];
+        if (eb->Function == APPLICATION_EXT_FUNC_CODE && eb->ByteCount >= 11 &&
+            (memcmp(eb->Bytes, "NETSCAPE2.0", 11) == 0 || memcmp(eb->Bytes, "ANIMEXTS1.0", 11) == 0)) {
+            if (i + 1 < gif->ExtensionBlockCount) {
+                const ExtensionBlock *sub = &gif->ExtensionBlocks[i + 1];
+                if (sub->ByteCount >= 3 && sub->Bytes[0] == 1) {
+                    return (int32_t)(sub->Bytes[1] | (sub->Bytes[2] << 8));
+                }
+            }
+        }
+    }
+    for (int f = 0; f < gif->ImageCount; ++f) {
+        const SavedImage *img = &gif->SavedImages[f];
+        for (int i = 0; i < img->ExtensionBlockCount; ++i) {
+            const ExtensionBlock *eb = &img->ExtensionBlocks[i];
+            if (eb->Function == APPLICATION_EXT_FUNC_CODE && eb->ByteCount >= 11 &&
+                (memcmp(eb->Bytes, "NETSCAPE2.0", 11) == 0 || memcmp(eb->Bytes, "ANIMEXTS1.0", 11) == 0)) {
+                if (i + 1 < img->ExtensionBlockCount) {
+                    const ExtensionBlock *sub = &img->ExtensionBlocks[i + 1];
+                    if (sub->ByteCount >= 3 && sub->Bytes[0] == 1) {
+                        return (int32_t)(sub->Bytes[1] | (sub->Bytes[2] << 8));
+                    }
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames, int32_t max_duration_ms, DmDecodedMedia *out) {
     FILE *fp = dm_fopen_utf8(path, "rb");
     if (!fp) {
         return false;
@@ -364,6 +460,9 @@ static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames
     size_t decoded_count = 0;
 
     for (size_t i = 0; i < limit; ++i) {
+        if (max_duration_ms > 0 && decoded_count > 0 && total_ms >= max_duration_ms) {
+            break;
+        }
         const SavedImage *img = &gif->SavedImages[i];
         const GifImageDesc *desc = &img->ImageDesc;
         const ColorMapObject *cmap = desc->ColorMap ? desc->ColorMap : gif->SColorMap;
@@ -407,12 +506,13 @@ static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames
             break;
         }
         int32_t delay_ms = gcb.DelayTime > 0 ? gcb.DelayTime * 10 : 80;
-        total_ms += delay_ms;
 
         frames[decoded_count].bgra = scaled;
         frames[decoded_count].width = dw;
         frames[decoded_count].height = dh;
         frames[decoded_count].delay_ms = delay_ms;
+        frames[decoded_count].pts_ms = total_ms;
+        total_ms += delay_ms;
         ++decoded_count;
 
         if (gcb.DisposalMode == DISPOSE_BACKGROUND) {
@@ -431,6 +531,7 @@ static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames
         }
     }
 
+    int32_t loop_count = extract_gif_loop_count(gif);
     free(canvas);
     free(prev_canvas);
     DGifCloseFile(gif, &gif_err);
@@ -445,15 +546,63 @@ static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames
     out->source_width = cw;
     out->source_height = ch;
     out->duration_ms = total_ms;
+    out->is_animated = (gif->ImageCount > 1 && decoded_count > 1);
+    out->loop_count = out->is_animated ? loop_count : -1;
+    out->has_audio_stream = false;
     out->frame_count = decoded_count;
     out->frames = frames;
     dm_copy_str(out->codec_label, sizeof(out->codec_label), "giflib");
     return true;
 }
 
-static bool decode_ffmpeg_video(const char *path, int32_t max_dim, size_t max_frames, DmDecodedMedia *out) {
+static int find_real_video_stream(AVFormatContext *fmt, const AVCodec **out_codec, bool *out_has_audio) {
+    if (out_codec) *out_codec = NULL;
+    if (out_has_audio) *out_has_audio = false;
+    if (!fmt) return -1;
+
+    int best_idx = -1;
+    const AVCodec *best_codec = NULL;
+
+    for (unsigned i = 0; i < fmt->nb_streams; ++i) {
+        AVStream *st = fmt->streams[i];
+        if (!st || !st->codecpar) continue;
+        if (st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+            if (out_has_audio) *out_has_audio = true;
+            continue;
+        }
+        if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
+            (st->disposition & AV_DISPOSITION_ATTACHED_PIC) == 0 &&
+            best_idx < 0) {
+            const AVCodec *c = avcodec_find_decoder(st->codecpar->codec_id);
+            if (c) {
+                best_idx = (int)i;
+                best_codec = c;
+            }
+        }
+    }
+
+    if (best_idx < 0) {
+        const AVCodec *fallback_c = NULL;
+        int idx = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &fallback_c, 0);
+        if (idx >= 0 && fallback_c &&
+            (fmt->streams[idx]->disposition & AV_DISPOSITION_ATTACHED_PIC) == 0) {
+            best_idx = idx;
+            best_codec = fallback_c;
+        }
+    }
+
+    if (out_codec) *out_codec = best_codec;
+    return best_idx;
+}
+
+bool dm_probe_video_file(const char *file_path, DmVideoProbeInfo *out_info) {
+    if (!file_path || !*file_path || !out_info) {
+        return false;
+    }
+    memset(out_info, 0, sizeof(*out_info));
+
     AVFormatContext *fmt = NULL;
-    if (avformat_open_input(&fmt, path, NULL, NULL) < 0) {
+    if (avformat_open_input(&fmt, file_path, NULL, NULL) < 0) {
         return false;
     }
     if (avformat_find_stream_info(fmt, NULL) < 0) {
@@ -462,7 +611,10 @@ static bool decode_ffmpeg_video(const char *path, int32_t max_dim, size_t max_fr
     }
 
     const AVCodec *codec = NULL;
-    int stream_idx = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
+    bool has_audio = false;
+    int stream_idx = find_real_video_stream(fmt, &codec, &has_audio);
+    out_info->has_audio_stream = has_audio;
+
     if (stream_idx < 0 || !codec) {
         avformat_close_input(&fmt);
         return false;
@@ -474,15 +626,72 @@ static bool decode_ffmpeg_video(const char *path, int32_t max_dim, size_t max_fr
         avformat_close_input(&fmt);
         return false;
     }
+    bool opened = (avcodec_parameters_to_context(ctx, stream->codecpar) >= 0 &&
+                   avcodec_open2(ctx, codec, NULL) >= 0 &&
+                   ctx->width > 0 && ctx->height > 0);
+    if (opened) {
+        out_info->is_decodable_video = true;
+        out_info->width = ctx->width;
+        out_info->height = ctx->height;
+        out_info->duration_ms = fmt->duration > 0 ? (fmt->duration / 1000) : 0;
+        dm_copy_str(out_info->codec_label, sizeof(out_info->codec_label), codec->name ? codec->name : "ffmpeg");
+    }
+
+    avcodec_free_context(&ctx);
+    avformat_close_input(&fmt);
+    return opened;
+}
+
+static bool decode_ffmpeg_stream(
+    const char *path,
+    DmMediaKind target_kind,
+    int32_t max_dim,
+    size_t max_frames,
+    int32_t target_fps,
+    int32_t max_duration_ms,
+    int32_t loop_count_hint,
+    DmDecodedMedia *out
+) {
+    AVFormatContext *fmt = NULL;
+    if (avformat_open_input(&fmt, path, NULL, NULL) < 0) {
+        return false;
+    }
+    if (avformat_find_stream_info(fmt, NULL) < 0) {
+        avformat_close_input(&fmt);
+        return false;
+    }
+
+    const AVCodec *codec = NULL;
+    bool has_audio = false;
+    int stream_idx = find_real_video_stream(fmt, &codec, &has_audio);
+    if (stream_idx < 0 || !codec) {
+        avformat_close_input(&fmt);
+        return false;
+    }
+
+    /* Strictly silent video path: discard audio and every unrelated stream */
+    for (unsigned i = 0; i < fmt->nb_streams; ++i) {
+        if ((int)i != stream_idx) {
+            fmt->streams[i]->discard = AVDISCARD_ALL;
+        }
+    }
+
+    AVStream *stream = fmt->streams[stream_idx];
+    AVCodecContext *ctx = avcodec_alloc_context3(codec);
+    if (!ctx) {
+        avformat_close_input(&fmt);
+        return false;
+    }
     if (avcodec_parameters_to_context(ctx, stream->codecpar) < 0 ||
-        avcodec_open2(ctx, codec, NULL) < 0) {
+        avcodec_open2(ctx, codec, NULL) < 0 ||
+        ctx->width <= 0 || ctx->height <= 0) {
         avcodec_free_context(&ctx);
         avformat_close_input(&fmt);
         return false;
     }
 
-    int32_t sw = ctx->width > 0 ? ctx->width : 1;
-    int32_t sh = ctx->height > 0 ? ctx->height : 1;
+    int32_t sw = ctx->width;
+    int32_t sh = ctx->height;
     int32_t dw = 0, dh = 0;
     compute_scaled_dims(sw, sh, max_dim, &dw, &dh);
 
@@ -497,7 +706,15 @@ static bool decode_ffmpeg_video(const char *path, int32_t max_dim, size_t max_fr
         return false;
     }
 
-    size_t limit = max_frames > 0 ? max_frames : 120;
+    size_t limit = max_frames > 0 ? max_frames : 160;
+    if (max_duration_ms > 0 && target_fps > 0) {
+        size_t fps_cap = (size_t)((max_duration_ms * target_fps) / 1000) + 4u;
+        if (fps_cap < limit) {
+            limit = fps_cap;
+        }
+    }
+    if (limit == 0) limit = 1;
+
     DmFrame *frames = (DmFrame *)calloc(limit, sizeof(DmFrame));
     AVPacket *pkt = av_packet_alloc();
     AVFrame *frm = av_frame_alloc();
@@ -511,54 +728,121 @@ static bool decode_ffmpeg_video(const char *path, int32_t max_dim, size_t max_fr
         return false;
     }
 
-    int32_t default_delay_ms = 33;
+    int32_t fallback_delay_ms = 33;
     if (stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0) {
         double fps = av_q2d(stream->avg_frame_rate);
-        if (fps > 1.0 && fps <= 120.0) {
-            default_delay_ms = (int32_t)(1000.0 / fps);
+        if (fps >= 1.0 && fps <= 120.0) {
+            fallback_delay_ms = (int32_t)(1000.0 / fps);
         }
     }
+    int64_t min_step_ms = (target_fps > 0) ? (1000 / target_fps) : 0;
 
     size_t count = 0;
-    while (count < limit && av_read_frame(fmt, pkt) >= 0) {
-        if (pkt->stream_index == stream_idx) {
-            if (avcodec_send_packet(ctx, pkt) >= 0) {
-                while (count < limit && avcodec_receive_frame(ctx, frm) >= 0) {
-                    size_t bytes = (size_t)dw * (size_t)dh * 4u;
-                    uint8_t *bgra = (uint8_t *)malloc(bytes);
-                    if (!bgra) {
-                        break;
+    bool has_base_pts = false;
+    int64_t base_pts_ms = 0;
+    int64_t last_kept_pts_ms = -1;
+    bool stop_decoding = false;
+
+    for (int pass = 0; pass < 2 && !stop_decoding && count < limit; ++pass) {
+        while (!stop_decoding && count < limit) {
+            int r = (pass == 0) ? av_read_frame(fmt, pkt) : AVERROR_EOF;
+            if (pass == 0 && r < 0) {
+                break;
+            }
+            if (pass == 0 && pkt->stream_index != stream_idx) {
+                av_packet_unref(pkt);
+                continue;
+            }
+            int send_rc = avcodec_send_packet(ctx, (pass == 0) ? pkt : NULL);
+            if (pass == 0) {
+                av_packet_unref(pkt);
+            }
+            if (send_rc < 0 && pass == 1) {
+                break;
+            }
+
+            while (!stop_decoding && count < limit && avcodec_receive_frame(ctx, frm) >= 0) {
+                int64_t raw_pts = (frm->best_effort_timestamp != AV_NOPTS_VALUE)
+                    ? frm->best_effort_timestamp
+                    : frm->pts;
+                int64_t pts_ms = 0;
+                if (raw_pts != AV_NOPTS_VALUE && stream->time_base.den > 0) {
+                    AVRational ms_tb = { 1, 1000 };
+                    pts_ms = av_rescale_q(raw_pts, stream->time_base, ms_tb);
+                    if (!has_base_pts) {
+                        base_pts_ms = pts_ms;
+                        has_base_pts = true;
                     }
-                    uint8_t *dst_slices[4] = { bgra, NULL, NULL, NULL };
-                    int dst_stride[4] = { dw * 4, 0, 0, 0 };
-                    sws_scale(
-                        sws,
-                        (const uint8_t *const *)frm->data,
-                        frm->linesize,
-                        0,
-                        sh,
-                        dst_slices,
-                        dst_stride
-                    );
-                    frames[count].bgra = bgra;
-                    frames[count].width = dw;
-                    frames[count].height = dh;
-                    frames[count].delay_ms = default_delay_ms;
-                    ++count;
+                    pts_ms -= base_pts_ms;
+                    if (pts_ms < 0) pts_ms = 0;
+                } else {
+                    pts_ms = (int64_t)count * fallback_delay_ms;
                 }
+
+                if (max_duration_ms > 0 && count > 0 && pts_ms > (int64_t)max_duration_ms) {
+                    stop_decoding = true;
+                    break;
+                }
+
+                if (count > 0 && min_step_ms > 0 && (pts_ms - last_kept_pts_ms) < min_step_ms) {
+                    continue;
+                }
+
+                size_t bytes = (size_t)dw * (size_t)dh * 4u;
+                uint8_t *bgra = (uint8_t *)malloc(bytes);
+                if (!bgra) {
+                    stop_decoding = true;
+                    break;
+                }
+                uint8_t *dst_slices[4] = { bgra, NULL, NULL, NULL };
+                int dst_stride[4] = { dw * 4, 0, 0, 0 };
+                sws_scale(
+                    sws,
+                    (const uint8_t *const *)frm->data,
+                    frm->linesize,
+                    0,
+                    sh,
+                    dst_slices,
+                    dst_stride
+                );
+                frames[count].bgra = bgra;
+                frames[count].width = dw;
+                frames[count].height = dh;
+                frames[count].pts_ms = pts_ms;
+                frames[count].delay_ms = fallback_delay_ms;
+                last_kept_pts_ms = pts_ms;
+                ++count;
+            }
+            if (pass == 1) {
+                break;
             }
         }
-        av_packet_unref(pkt);
     }
 
     av_packet_free(&pkt);
     av_frame_free(&frm);
     sws_freeContext(sws);
 
-    out->kind = DM_MEDIA_VIDEO;
+    /* Derive per-frame durations from exact presentation timestamps */
+    for (size_t i = 0; i < count; ++i) {
+        if (i + 1 < count) {
+            int64_t delta = frames[i + 1].pts_ms - frames[i].pts_ms;
+            if (delta < 10) delta = fallback_delay_ms > 10 ? fallback_delay_ms : 16;
+            if (delta > 2000) delta = 2000;
+            frames[i].delay_ms = (int32_t)delta;
+        } else if (count > 1) {
+            frames[i].delay_ms = frames[i - 1].delay_ms;
+        }
+    }
+
+    out->kind = target_kind;
     out->source_width = sw;
     out->source_height = sh;
-    out->duration_ms = fmt->duration > 0 ? (fmt->duration / 1000) : (int64_t)count * default_delay_ms;
+    out->duration_ms = fmt->duration > 0 ? (fmt->duration / 1000)
+        : (count > 0 ? frames[count - 1].pts_ms + frames[count - 1].delay_ms : 0);
+    out->is_animated = (count > 1);
+    out->loop_count = (target_kind == DM_MEDIA_APNG && out->is_animated) ? loop_count_hint : -1;
+    out->has_audio_stream = (target_kind == DM_MEDIA_VIDEO) ? has_audio : false;
     out->frame_count = count;
     out->frames = frames;
     dm_copy_str(out->codec_label, sizeof(out->codec_label), codec->name ? codec->name : "ffmpeg");
@@ -573,6 +857,34 @@ static bool decode_ffmpeg_video(const char *path, int32_t max_dim, size_t max_fr
     return true;
 }
 
+static bool decode_apng_or_png(
+    const char *file_path,
+    int32_t max_dim,
+    size_t max_frames,
+    int32_t max_duration_ms,
+    DmDecodedMedia *out_media
+) {
+    uint32_t num_frames = 0;
+    uint32_t num_plays = 0;
+    bool has_actl = read_apng_actl(file_path, &num_frames, &num_plays);
+    if ((has_actl && num_frames > 1) && max_frames != 1) {
+        if (decode_ffmpeg_stream(file_path, DM_MEDIA_APNG, max_dim, max_frames, 0, max_duration_ms, (int32_t)num_plays, out_media)) {
+            if (out_media->frame_count > 1) {
+                return true;
+            }
+            dm_decoded_media_free(out_media);
+        }
+    }
+    if (!decode_png_file(file_path, max_dim, out_media)) {
+        return false;
+    }
+    if (has_actl && num_frames > 1) {
+        out_media->kind = DM_MEDIA_APNG;
+        out_media->is_animated = false; /* single poster requested */
+    }
+    return true;
+}
+
 bool dm_decode_media_file(const char *file_path, int32_t max_dim, size_t max_frames, DmDecodedMedia *out_media) {
     if (!file_path || !*file_path || !out_media) {
         return false;
@@ -581,13 +893,48 @@ bool dm_decode_media_file(const char *file_path, int32_t max_dim, size_t max_fra
     DmMediaKind kind = dm_detect_media_kind(file_path);
     switch (kind) {
         case DM_MEDIA_PNG:
-            return decode_png_file(file_path, max_dim, out_media);
+        case DM_MEDIA_APNG:
+            return decode_apng_or_png(file_path, max_dim, max_frames, 0, out_media);
         case DM_MEDIA_WEBP:
-            return decode_webp_file(file_path, max_dim, max_frames, out_media);
+            return decode_webp_file(file_path, max_dim, max_frames, 0, out_media);
         case DM_MEDIA_GIF:
-            return decode_gif_file(file_path, max_dim, max_frames, out_media);
+            return decode_gif_file(file_path, max_dim, max_frames, 0, out_media);
         case DM_MEDIA_VIDEO:
-            return decode_ffmpeg_video(file_path, max_dim, max_frames, out_media);
+            return decode_ffmpeg_stream(file_path, DM_MEDIA_VIDEO, max_dim, max_frames, 0, 0, -1, out_media);
+        default:
+            return false;
+    }
+}
+
+bool dm_decode_gallery_preview(
+    const char *file_path,
+    int32_t max_dim,
+    int32_t target_fps,
+    int32_t max_duration_ms,
+    DmDecodedMedia *out_media
+) {
+    if (!file_path || !*file_path || !out_media) {
+        return false;
+    }
+    memset(out_media, 0, sizeof(*out_media));
+    int32_t clamped_max_ms = max_duration_ms > 0 ? max_duration_ms : DM_GALLERY_PREVIEW_MAX_MS;
+    if (clamped_max_ms > DM_GALLERY_PREVIEW_MAX_MS) {
+        clamped_max_ms = DM_GALLERY_PREVIEW_MAX_MS;
+    }
+    if (max_dim <= 0) max_dim = DM_GALLERY_DEFAULT_MAX_DIM;
+    if (target_fps <= 0) target_fps = DM_GALLERY_DEFAULT_FPS;
+
+    DmMediaKind kind = dm_detect_media_kind(file_path);
+    switch (kind) {
+        case DM_MEDIA_PNG:
+        case DM_MEDIA_APNG:
+            return decode_apng_or_png(file_path, max_dim, DM_MAX_ANIM_FRAMES, clamped_max_ms, out_media);
+        case DM_MEDIA_WEBP:
+            return decode_webp_file(file_path, max_dim, DM_MAX_ANIM_FRAMES, clamped_max_ms, out_media);
+        case DM_MEDIA_GIF:
+            return decode_gif_file(file_path, max_dim, DM_MAX_ANIM_FRAMES, clamped_max_ms, out_media);
+        case DM_MEDIA_VIDEO:
+            return decode_ffmpeg_stream(file_path, DM_MEDIA_VIDEO, max_dim, 160, target_fps, clamped_max_ms, -1, out_media);
         default:
             return false;
     }
@@ -681,4 +1028,23 @@ bool dm_load_thumb_cache_file(const char *cache_file_path, uint8_t **out_bgra, i
     *out_w = hdr.width;
     *out_h = hdr.height;
     return true;
+}
+
+void dm_decoder_format_versions(char *out_buf, size_t out_cap) {
+    if (!out_buf || out_cap == 0) return;
+    unsigned avc = avcodec_version();
+    unsigned avf = avformat_version();
+    int wv = WebPGetDecoderVersion();
+    png_uint_32 pv = png_access_version_number();
+    snprintf(
+        out_buf,
+        out_cap,
+        "libavcodec %u.%u.%u  |  libavformat %u.%u.%u  |  libwebp %d.%d.%d  |  giflib %d.%d  |  libpng %lu.%lu.%lu  |  sqlite %s",
+        (avc >> 16) & 0xFFu, (avc >> 8) & 0xFFu, avc & 0xFFu,
+        (avf >> 16) & 0xFFu, (avf >> 8) & 0xFFu, avf & 0xFFu,
+        (wv >> 16) & 0xFF, (wv >> 8) & 0xFF, wv & 0xFF,
+        GIFLIB_MAJOR, GIFLIB_MINOR,
+        (unsigned long)(pv / 10000), (unsigned long)((pv / 100) % 100), (unsigned long)(pv % 100),
+        sqlite3_libversion()
+    );
 }
