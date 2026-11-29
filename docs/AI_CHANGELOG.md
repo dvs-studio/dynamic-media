@@ -1,3 +1,13 @@
+## 2026-11-29 — Windows Run #17 compiled successfully; CTest exposed 3 failures
+- Audited commit [`05bd6080036ba9018039c33f998a6e7cb7a39f1b`](https://github.com/dvs-studio/dynamic-media/commit/05bd6080036ba9018039c33f998a6e7cb7a39f1b) and Windows Actions [Run #17](https://github.com/dvs-studio/dynamic-media/actions/runs/46271425321).
+- MSVC/Ninja compiled and linked `DynamicMedia.exe`, the native core/shared target and all five test executables.
+- CTest result: **2/5 passed**. `test_settings_and_layout` and `test_db_and_xcache` passed. `test_paths_and_formats` and `test_navigation_quicklook` failed on POSIX-style path/breadcrumb assumptions in a Windows test run. `test_decoder_smoke` failed because the multi-frame APNG fixture was not decoded/reported as animated.
+- Packaging and artifact upload were skipped after CTest failure. This run proves Windows compilation/linking, not release readiness.
+- Source audit also found a GIF use-after-free: `dm_decoder.c` reads `gif->ImageCount` after `DGifCloseFile()`. Fix this before relying on GIF preview stability.
+- Recorded missing audio waveform/VU visualization, JPEG/common still-image recognition, DJV, Everything Search, Browse Location, and the mismatch between current application-level cache placement and the requested folder-local hidden `.Xcache`.
+- Added `docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md` as the current authoritative feature matrix, diagnosis and prioritized handoff.
+- **Status:** source compiles on Windows; three test suites fail; no package/artifact verification. No source fixes were made in this audit.
+
 # AI Changelog — Dynamic Media
 
 ## 2026-11-29 — Desktop redesign, Settings/Toolbar UI, APNG & 5s preview scheduler, QuickLook, expanded CTest & CI checks
