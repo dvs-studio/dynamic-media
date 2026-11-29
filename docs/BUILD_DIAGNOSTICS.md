@@ -1,6 +1,6 @@
 # Windows CI Build Diagnostics — Dynamic Media
 
-**Current status:** Open — root cause confirmed; workflow correction proposed, not yet applied or CI-verified  
+**Current status:** Workflow correction committed; awaiting a fresh Windows CI run  
 **Last inspected:** 2026-11-29  
 **Branch:** `main`
 
@@ -9,16 +9,12 @@
 - **Workflow:** Dynamic Media - Windows Build
 - **Run:** [GitHub Actions run #1](https://github.com/dvs-studio/dynamic-media/actions/runs/46256502329)
 - **Run ID:** `46256502329`
-- **Commit:** `5ce048b9a79506292ea4855e10e0dba3882303ee` (`feat: scaffold Dynamic Media React application`)
+- **Commit under test:** `5ce048b9a79506292ea4855e10e0dba3882303ee`
 - **Job:** Build Dynamic Media (Windows x64)
 - **Job ID:** `141326202724`
 - **Failed step:** `Configure project` (step 8)
-- **Workflow file:** `.github/workflows/windows-build.yml`
-- **CMake file:** `CMakeLists.txt`, project declaration at line 3
 
 ## Exact failure
-
-The job log reports:
 
 ```text
 CMake Error at CMakeLists.txt:3 (project):
@@ -31,109 +27,64 @@ CMake Error at CMakeLists.txt:3 (project):
 -- Configuring incomplete, errors occurred!
 ```
 
-The workflow's configure command explicitly selects:
+The workflow had explicitly selected `-G "Visual Studio 17 2022" -A x64`.
 
-```powershell
--G "Visual Studio 17 2022"
--A x64
-```
+## Diagnosis
 
-## Root cause classification
+This was a CMake generator / Visual Studio instance discovery failure during configuration. It was not a C17 source compilation error or linker failure.
 
-This is a **CMake generator / Visual Studio instance discovery failure during CMake configuration**. It is not yet a C17 compiler error, linker error, or application-source compile failure.
+The run established that:
+- Checkout and MSVC developer environment initialization succeeded.
+- `cl.exe` was available and reported MSVC compiler version `19.52.37029` for x64.
+- CMake 4.5.1 and Ninja were installed.
+- vcpkg setup completed and all declared dependencies installed successfully (approximately 19 minutes).
+- CMake then failed because it could not discover a Visual Studio instance for the explicitly requested Visual Studio generator.
 
-The log establishes the following:
+Having `cl.exe` on PATH does not guarantee CMake can discover a Visual Studio IDE instance. The workflow only needs the MSVC command-line compiler environment, which is already initialized by `ilammy/msvc-dev-cmd@v1`.
 
-- The runner checked out the repository successfully.
-- The MSVC environment setup step completed successfully.
-- The compiler verification step invoked `cl.exe`, which reported Microsoft C/C++ Optimizing Compiler version `19.52.37029` for x64.
-- CMake 4.5.1 and Ninja were installed by the CMake setup action.
-- The vcpkg environment and pinned baseline handling completed.
-- vcpkg reports: `All requested installations completed successfully in: 19 min`.
-- CMake then rejected the requested `Visual Studio 17 2022` generator because it could not find a Visual Studio instance.
+## Decision and implemented correction
 
-The presence of `cl.exe` in PATH is not the same as CMake being able to discover a Visual Studio installation for the Visual Studio project generator. The current workflow initializes the compiler environment through `ilammy/msvc-dev-cmd@v1`, but then asks CMake to discover a Visual Studio IDE instance independently. That combination is brittle on this runner.
+**Decision:** Keep MSVC and the strict ISO C17 project, but use Ninja as the CMake generator in Windows CI. This is the smallest change that directly addresses the observed failure without changing the compiler or dependencies.
 
-## Proposed minimal correction
+**Implemented:** Commit [`ec75d1d`](https://github.com/dvs-studio/dynamic-media/commit/ec75d1d4fa1b99c80bad485e5d2dbf4a62749b5d) updates `.github/workflows/windows-build.yml`:
 
-Use the Ninja generator with the already-initialized MSVC compiler environment. The workflow's CMake setup step already installs Ninja and adds it to PATH, and the MSVC setup step makes the x64 compiler environment available. Ninja does not require CMake to discover a Visual Studio IDE instance.
+- Replaces the Visual Studio generator and `-A x64` with `-G Ninja`.
+- Explicitly selects `ninja` as the CMake make program.
+- Removes any existing `build/` directory before configuring, avoiding a cached generator mismatch.
+- Sets `CMAKE_BUILD_TYPE=Release`, because Ninja is single-configuration.
+- Verifies `ninja --version` before configuration.
+- Uses standard Ninja build and CTest commands without multi-configuration flags.
+- Preserves MSVC x64 initialization, vcpkg toolchain, x64-windows triplet, pinned manifest baseline, dependency declarations, C17 project settings, tests, install, runtime self-check, archive, and artifact upload.
 
-Replace the current configure command in `.github/workflows/windows-build.yml`:
+No C or CMake source code was changed as part of this generator correction.
 
-```powershell
-cmake -S . -B build `
-  -G "Visual Studio 17 2022" `
-  -A x64 `
-  -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
-  -DVCPKG_TARGET_TRIPLET=x64-windows `
-  -DCMAKE_BUILD_TYPE=Release `
-  -DBUILD_TESTING=ON `
-  -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}\\package"
-```
+## Verification still required
 
-with:
+The workflow change is committed, but it is **not considered fixed until a new GitHub Actions run completes**. Verify:
 
-```powershell
-if (Test-Path "build") {
-  Remove-Item "build" -Recurse -Force
-}
-
-cmake -S . -B build `
-  -G Ninja `
-  -DCMAKE_MAKE_PROGRAM=ninja `
-  -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
-  -DVCPKG_TARGET_TRIPLET=x64-windows `
-  -DCMAKE_BUILD_TYPE=Release `
-  -DBUILD_TESTING=ON `
-  -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}\\package"
-```
-
-Keep the existing MSVC environment setup, vcpkg manifest/baseline, triplet, CMake toolchain file, and strict C17 settings. Do not change `project(... LANGUAGES C)` to C++, and do not change the dependency versions to work around this generator error.
-
-### Why delete the build directory?
-
-CMake stores the selected generator in `CMakeCache.txt`. If an existing build tree was configured with the Visual Studio generator, attempting to reuse it with Ninja will produce a generator-mismatch error. Deleting `build/` before configuration guarantees a clean generator selection. This is safe for the CI workspace, where build outputs are disposable.
-
-### Ninja configuration notes
-
-Ninja is a single-configuration generator. Keep `-DCMAKE_BUILD_TYPE=Release` at configure time. Existing `cmake --build build --config Release` and `ctest -C Release` commands are accepted by CMake/CTest but the Release configuration is selected by `CMAKE_BUILD_TYPE` for Ninja. They may be simplified to `cmake --build build --parallel` and `ctest --test-dir build --output-on-failure`.
-
-## What did not run
-
-The workflow job's step summary shows:
-
-| Step | Result |
-|---|---|
-| Checkout, MSVC setup, CMake setup, vcpkg setup, configuration verification | Passed |
-| Configure project | Failed |
-| Build application | Skipped |
-| Run automated tests | Skipped |
-| Install application | Skipped |
-| Verify executable, DLLs, and self-check | Skipped |
-| Create portable release archive | Skipped |
-| Upload Windows build artifact | Skipped |
-
-Therefore this run provides no evidence that the C17 translation units compile, link, or pass tests. It also provides no release executable or ZIP artifact.
-
-## Follow-up verification after applying the workflow correction
-
-1. Trigger the Windows workflow on the updated commit.
-2. Confirm CMake identifies the C compiler as MSVC and successfully generates a Ninja build.
-3. Confirm `dm_core`, `DynamicMedia.exe`, and all three test executables compile and link.
-4. Confirm all CTest cases pass:
+1. CMake configures with Ninja and identifies MSVC as the C compiler.
+2. `dm_core`, `DynamicMedia.exe`, and all three test executables compile and link.
+3. These CTest cases pass:
    - `test_paths_and_formats`
    - `test_db_and_xcache`
    - `test_decoder_smoke`
-5. Confirm `cmake --install` creates `package/DynamicMedia.exe`, `package/resources/defaults.ini`, documentation, MSVC runtime files, and the required vcpkg runtime DLLs.
-6. Confirm `dumpbin /dependents` and packaged `DynamicMedia.exe --self-check` succeed with PATH restricted to `%SystemRoot%\\System32;%SystemRoot%`.
-7. Confirm `Dynamic-Media-Windows-x64.zip` is non-empty and the GitHub Actions artifact upload succeeds.
+4. `cmake --install` creates the expected package, including `DynamicMedia.exe`, `resources/defaults.ini`, documentation, and required runtime DLLs.
+5. `dumpbin /dependents` completes and packaged `DynamicMedia.exe --self-check` succeeds with PATH restricted to System32.
+6. `Dynamic-Media-Windows-x64.zip` is non-empty and the GitHub Actions artifact upload succeeds.
 
-If Ninja configuration then reveals a separate missing CMake package, target, compiler, or linker issue, record it as a new diagnostic. Do not assume the generator correction proves the entire application builds.
+If configuration now succeeds but a later stage fails, record that as a distinct failure. Do not assume the generator change proves compilation, tests, linking, or packaging.
+
+## Previous run: skipped stages
+
+The original run failed at configuration. Build, tests, install, executable/DLL verification, runtime self-check, archive creation, and artifact upload were skipped. It provides no evidence about whether the native C source compiles or links.
 
 ## Secondary observation: dependency installation duration
 
-The log reports approximately 19 minutes for vcpkg dependency installation on this first run. This is not the failure cause: all requested installations completed. The workflow's binary cache should help subsequent runs, but the first-run cost is expected when the cache is cold. Do not remove required FFmpeg/WebP/GIF/PNG/SQLite dependencies merely to shorten this run.
+The original run spent approximately 19 minutes installing vcpkg dependencies, and the installation completed successfully. This was not the cause of failure. Retain the declared FFmpeg, WebP, GIF, PNG, and SQLite dependencies; the existing binary cache should improve subsequent runs when warm.
 
-## Scope and truthfulness
+## Status language
 
-This report records the diagnosis and proposed workflow change. It does **not** change `.github/workflows/windows-build.yml` or application source code. Do not mark the issue resolved until the Ninja-based workflow completes compilation, tests, installation, runtime self-check, and artifact upload successfully.
+Use these exact distinctions in future updates:
+- **Diagnosed:** root cause is supported by the original log.
+- **Implemented:** Ninja generator correction is committed as `ec75d1d`.
+- **CI-verified:** only after the new run passes all required build, test, install, runtime, archive, and upload checks.
