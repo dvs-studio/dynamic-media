@@ -16,6 +16,7 @@ Read the documents relevant to the task before editing:
 - `docs/DESKTOP_REDESIGN_IMPLEMENTATION.md` — source-audited desktop redesign and phased implementation contract
 - `docs/SETTINGS_MENU_SPEC.md` — complete native Settings menu and persistence specification
 - `docs/WORKFLOW_UPDATE_REQUEST.md` — narrow CI/package changes; preserve the existing workflow
+- `docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md` — latest source audit, CI outcome, verified features, gaps and prioritized repairs
 
 Inspect the actual source, CMake configuration, manifest, and workflow for the affected subsystem. Do not treat documentation as proof that a feature or build has been verified.
 
@@ -79,11 +80,11 @@ Then verify the installed executable, required third-party DLLs, `resources/defa
 
 ## Current CI status
 
-The original failure and the committed Ninja correction are documented in [docs/BUILD_DIAGNOSTICS.md](docs/BUILD_DIAGNOSTICS.md). The workflow now uses Ninja with the existing MSVC environment. The correction is implemented but remains unverified until a fresh Windows Actions run passes every downstream check.
+The Ninja workflow has now reached native compilation. Windows Run [#17](https://github.com/dvs-studio/dynamic-media/actions/runs/46271425321) compiled and linked the native targets, but CTest passed only 2/5; three suites failed and packaging/artifact upload were skipped. Read [docs/BUILD_DIAGNOSTICS.md](docs/BUILD_DIAGNOSTICS.md) and [docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md) before further work.
 
 ## Desktop UI, navigation and media-preview changes
 
-- Before changing the native desktop UI or decoder, read `docs/DESKTOP_REDESIGN_IMPLEMENTATION.md`, `docs/SETTINGS_MENU_SPEC.md` and `docs/GUI_RETOUCHING.md` after the general required documents.
+- Before changing the native desktop UI or decoder, read `docs/DESKTOP_REDESIGN_IMPLEMENTATION.md`, `docs/SETTINGS_MENU_SPEC.md`, `docs/GUI_RETOUCHING.md` and the latest `docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md` after the general required documents.
 - Treat the redesign brief as a source-audited target specification, not evidence that requested features already exist.
 - Keep the native product strict C17/Win32. `src/App.tsx` is a separate React/Vite setup console, not a replacement desktop UI.
 - Gallery previews must show only the first five seconds and remain muted. QuickLook is optional and receives the selected item's full absolute path through a verified compatible integration.
@@ -97,3 +98,7 @@ The original failure and the committed Ninja correction are documented in [docs/
 - Keep `docs/AI_CHANGELOG.md` chronological and factual.
 - Never claim successful compilation, tests, packaging, or runtime checks without corresponding logs.
 - Preserve full, reproducible commands and exact paths; avoid vague instructions such as "fix the CMake setup."
+
+## Latest implementation status
+
+Do not describe the redesign as fully complete. Run #17 compiled successfully but failed CTest 3/5; APNG remains broken/unverified and the GIF path has a use-after-free. Audio visualization, DJV, Everything Search, Browse Location, expanded still-image coverage and the requested folder-local `.Xcache` behavior remain open. Follow the prioritized plan in `docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md`.
