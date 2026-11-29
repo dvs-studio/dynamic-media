@@ -1,0 +1,28 @@
+#ifndef DM_DB_H
+#define DM_DB_H
+
+#include "dm_types.h"
+
+typedef struct DmDatabase DmDatabase;
+
+bool dm_db_open(const char *xcache_root, DmDatabase **out_db);
+void dm_db_close(DmDatabase *db);
+const char *dm_db_xcache_root(const DmDatabase *db);
+const char *dm_db_thumbs_dir(const DmDatabase *db);
+
+bool dm_db_add_bookmark(DmDatabase *db, const char *folder_path, const char *display_name);
+bool dm_db_remove_bookmark(DmDatabase *db, const char *folder_path);
+bool dm_db_touch_bookmark(DmDatabase *db, const char *folder_path, int32_t media_count);
+bool dm_db_list_bookmarks(DmDatabase *db, DmBookmark **out_items, size_t *out_count);
+void dm_db_free_bookmarks(DmBookmark *items);
+
+bool dm_db_get_thumbnail(DmDatabase *db, const char *source_path, DmThumbnailRecord *out_rec, bool *out_found);
+bool dm_db_upsert_thumbnail(DmDatabase *db, const DmThumbnailRecord *rec);
+bool dm_db_invalidate_thumbnail(DmDatabase *db, const char *source_path);
+bool dm_db_get_cache_stats(DmDatabase *db, DmCacheStats *out_stats);
+bool dm_db_clear_all_thumbnails(DmDatabase *db, int64_t *out_removed_files);
+
+bool dm_db_set_setting(DmDatabase *db, const char *key, const char *value);
+bool dm_db_get_setting(DmDatabase *db, const char *key, char *out_val, size_t out_cap);
+
+#endif /* DM_DB_H */

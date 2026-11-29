@@ -1,0 +1,6 @@
+{
+  "name": "Dynamic Media",
+  "description": "Low-lag C17 Windows x64 media workspace with live in-place reload, SQLite .xcache thumbnail database, bookmarks homepage, Windows Explorer context menu, and GitHub Actions CI/CD release pipeline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

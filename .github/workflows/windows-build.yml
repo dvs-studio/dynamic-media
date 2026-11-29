@@ -1,0 +1,227 @@
+name: Dynamic Media - Windows Build
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - develop
+
+  pull_request:
+    branches:
+      - main
+      - master
+      - develop
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dynamic-media-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-build:
+    name: Build Dynamic Media (Windows x64)
+
+    runs-on: windows-latest
+
+    timeout-minutes: 60
+
+    env:
+      BUILD_CONFIGURATION: Release
+      BUILD_PLATFORM: x64
+      VCPKG_DEFAULT_TRIPLET: x64-windows
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}\\.vcpkg-cache,readwrite"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure CMake
+        uses: lukka/get-cmake@latest
+
+      - name: Configure vcpkg environment
+        shell: pwsh
+        run: |
+          if (-not $env:VCPKG_INSTALLATION_ROOT) {
+            throw "The GitHub Windows runner does not provide VCPKG_INSTALLATION_ROOT."
+          }
+
+          $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
+
+          if (-not (Test-Path "$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake")) {
+            throw "The vcpkg CMake toolchain was not found."
+          }
+
+          # Ensure pinned builtin-baseline commit in vcpkg.json is reachable even on shallow runner clones
+          $baseline = (Get-Content "vcpkg.json" -Raw | ConvertFrom-Json)."builtin-baseline"
+          if ($baseline) {
+            $hasCommit = git -C "$env:VCPKG_ROOT" cat-file -e "$baseline^{commit}" 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "Fetching vcpkg history for baseline $baseline..."
+              git -C "$env:VCPKG_ROOT" fetch --unshallow origin 2>$null
+              if ($LASTEXITCODE -ne 0) {
+                git -C "$env:VCPKG_ROOT" fetch origin --depth=500
+              }
+            }
+          }
+
+          New-Item -ItemType Directory -Force -Path "${{ github.workspace }}\.vcpkg-cache" | Out-Null
+          "VCPKG_ROOT=$env:VCPKG_ROOT" >> $env:GITHUB_ENV
+
+      - name: Cache vcpkg binary archives
+        uses: actions/cache@v4
+        with:
+          path: |
+            .vcpkg-cache
+          key: vcpkg-x64-windows-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-x64-windows-
+
+      - name: Verify project build configuration
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "CMakeLists.txt")) {
+            throw "CMakeLists.txt is missing from the repository root."
+          }
+
+          if (-not (Test-Path "vcpkg.json")) {
+            throw "vcpkg.json is missing from the repository root."
+          }
+
+          cmake --version
+          cl
+
+      - name: Configure project
+        shell: pwsh
+        run: |
+          cmake -S . -B build `
+            -G "Visual Studio 17 2022" `
+            -A x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_TESTING=ON `
+            -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}\package"
+
+      - name: Build application
+        shell: pwsh
+        run: |
+          cmake --build build `
+            --config Release `
+            --parallel
+
+      - name: Run automated tests
+        shell: pwsh
+        run: |
+          $vcpkgBin = "${{ github.workspace }}\build\vcpkg_installed\x64-windows\bin"
+          if (Test-Path $vcpkgBin) {
+            $env:PATH = "$vcpkgBin;$env:PATH"
+          }
+
+          ctest --test-dir build `
+            -C Release `
+            --output-on-failure
+
+      - name: Install application
+        shell: pwsh
+        run: |
+          cmake --install build --config Release --prefix package
+
+          if (-not (Test-Path "package")) {
+            throw "The application installation directory was not created."
+          }
+
+          $files = Get-ChildItem "package" -Recurse -File
+
+          if ($files.Count -eq 0) {
+            throw "The installation directory is empty."
+          }
+
+      - name: Verify executable, runtime dependencies, and self-check
+        shell: pwsh
+        run: |
+          $exe = Join-Path "${{ github.workspace }}\package" "DynamicMedia.exe"
+          if (-not (Test-Path $exe)) {
+            throw "DynamicMedia.exe was not found in the release package."
+          }
+
+          $defaultsIni = Join-Path "${{ github.workspace }}\package" "resources\defaults.ini"
+          if (-not (Test-Path $defaultsIni)) {
+            throw "resources\defaults.ini was not installed in the release package."
+          }
+
+          $requiredDllPatterns = @(
+            "avcodec-*.dll",
+            "avformat-*.dll",
+            "avutil-*.dll",
+            "swscale-*.dll",
+            "swresample-*.dll",
+            "*webp*.dll",
+            "*gif*.dll",
+            "*png16*.dll",
+            "*sqlite3*.dll"
+          )
+
+          foreach ($pattern in $requiredDllPatterns) {
+            $match = Get-ChildItem "package" -Filter $pattern -File
+            if (-not $match) {
+              throw "Required runtime DLL matching '$pattern' is missing from package."
+            }
+          }
+
+          Write-Host "Inspecting PE imports via dumpbin:"
+          dumpbin /dependents $exe
+
+          Write-Host "Running packaged DynamicMedia.exe --self-check with isolated System32 PATH..."
+          $origPath = $env:PATH
+          try {
+            $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+            & $exe --self-check
+            if ($LASTEXITCODE -ne 0) {
+              throw "Packaged DynamicMedia.exe --self-check failed with exit code $LASTEXITCODE"
+            }
+          } finally {
+            $env:PATH = $origPath
+          }
+
+          Write-Host "Packaged files:"
+          Get-ChildItem "package" -Recurse -File |
+            Select-Object FullName, Length
+
+      - name: Create portable release archive
+        shell: pwsh
+        run: |
+          if (Test-Path "Dynamic-Media-Windows-x64.zip") {
+            Remove-Item "Dynamic-Media-Windows-x64.zip" -Force
+          }
+
+          Compress-Archive `
+            -Path "package\*" `
+            -DestinationPath "Dynamic-Media-Windows-x64.zip" `
+            -CompressionLevel Optimal
+
+          if (-not (Test-Path "Dynamic-Media-Windows-x64.zip")) {
+            throw "Release archive creation failed."
+          }
+
+          if ((Get-Item "Dynamic-Media-Windows-x64.zip").Length -le 0) {
+            throw "Release archive is empty."
+          }
+
+      - name: Upload Windows build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dynamic-Media-Windows-x64
+          path: Dynamic-Media-Windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

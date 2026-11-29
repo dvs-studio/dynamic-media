@@ -1,0 +1,108 @@
+#include "dm_db.h"
+#include "dm_decoder.h"
+#include "dm_paths.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+static void make_temp_xcache_dir(char *out, size_t cap) {
+#ifdef _WIN32
+    char tmp[DM_MAX_PATH];
+    DWORD n = GetTempPathA(sizeof(tmp), tmp);
+    assert(n > 0 && n < sizeof(tmp));
+    snprintf(out, cap, "%sdm_test_xcache_%lu", tmp, (unsigned long)GetCurrentProcessId());
+#else
+    snprintf(out, cap, "/tmp/dm_test_xcache_%d", (int)0x1234);
+#endif
+}
+
+int main(void) {
+    char xcache_dir[DM_MAX_PATH];
+    make_temp_xcache_dir(xcache_dir, sizeof(xcache_dir));
+
+    DmDatabase *db = NULL;
+    assert(dm_db_open(xcache_dir, &db));
+    assert(db != NULL);
+
+    dm_db_clear_all_thumbnails(db, NULL);
+
+    assert(dm_db_add_bookmark(db, "C:\\Projects\\Renders", "Renders"));
+    assert(dm_db_add_bookmark(db, "C:\\Projects\\Sprites", NULL));
+    assert(dm_db_touch_bookmark(db, "C:\\Projects\\Renders", 42));
+
+    DmBookmark *bookmarks = NULL;
+    size_t bcount = 0;
+    assert(dm_db_list_bookmarks(db, &bookmarks, &bcount));
+    assert(bcount == 2);
+    dm_db_free_bookmarks(bookmarks);
+
+    assert(dm_db_remove_bookmark(db, "C:\\Projects\\Sprites"));
+    assert(dm_db_list_bookmarks(db, &bookmarks, &bcount));
+    assert(bcount == 1);
+    dm_db_free_bookmarks(bookmarks);
+
+    uint8_t dummy_bgra[16 * 16 * 4];
+    memset(dummy_bgra, 0xAB, sizeof(dummy_bgra));
+    char thumb_name[64];
+    assert(dm_make_thumb_filename("C:\\Projects\\Renders\\shot.mp4", thumb_name, sizeof(thumb_name)));
+
+    char full_thumb[DM_MAX_PATH];
+    assert(dm_path_join(dm_db_thumbs_dir(db), thumb_name, full_thumb, sizeof(full_thumb)));
+
+    int64_t bytes_written = 0;
+    assert(dm_save_thumb_cache_file(full_thumb, dummy_bgra, 16, 16, &bytes_written));
+    assert(bytes_written > 0);
+
+    DmThumbnailRecord rec;
+    memset(&rec, 0, sizeof(rec));
+    dm_copy_str(rec.source_path, sizeof(rec.source_path), "C:\\Projects\\Renders\\shot.mp4");
+    rec.source_mtime = 1000;
+    rec.source_size = 2048;
+    dm_copy_str(rec.cache_file, sizeof(rec.cache_file), thumb_name);
+    rec.width = 16;
+    rec.height = 16;
+    rec.cache_bytes = bytes_written;
+    assert(dm_db_upsert_thumbnail(db, &rec));
+
+    DmThumbnailRecord loaded;
+    bool found = false;
+    assert(dm_db_get_thumbnail(db, "C:\\Projects\\Renders\\shot.mp4", &loaded, &found));
+    assert(found);
+    assert(loaded.width == 16 && loaded.height == 16);
+
+    uint8_t *loaded_bgra = NULL;
+    int32_t lw = 0, lh = 0;
+    assert(dm_load_thumb_cache_file(full_thumb, &loaded_bgra, &lw, &lh));
+    assert(lw == 16 && lh == 16);
+    assert(memcmp(loaded_bgra, dummy_bgra, sizeof(dummy_bgra)) == 0);
+    free(loaded_bgra);
+
+    DmCacheStats stats;
+    assert(dm_db_get_cache_stats(db, &stats));
+    assert(stats.entry_count == 1);
+    assert(stats.total_bytes == bytes_written);
+    assert(stats.bookmark_count == 1);
+
+    int64_t removed_files = 0;
+    assert(dm_db_clear_all_thumbnails(db, &removed_files));
+    assert(removed_files >= 1);
+
+    assert(dm_db_get_cache_stats(db, &stats));
+    assert(stats.entry_count == 0);
+    assert(stats.total_bytes == 0);
+
+    assert(dm_db_set_setting(db, "last_view", "home"));
+    char setting_val[64];
+    assert(dm_db_get_setting(db, "last_view", setting_val, sizeof(setting_val)));
+    assert(strcmp(setting_val, "home") == 0);
+
+    dm_db_close(db);
+    printf("test_db_and_xcache: PASSED\n");
+    return 0;
+}

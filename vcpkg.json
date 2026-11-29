@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "dynamic-media",
+  "version-string": "1.0.0",
+  "description": "Low-lag C17 Windows x64 media workspace with FFmpeg, animated WebP/GIF/PNG decoders, live ReadDirectoryChangesW reload, SQLite .xcache thumbnail database, bookmarks homepage, and Explorer context menu.",
+  "builtin-baseline": "b4097dd14b05a86289e1eaa20387e09d16c7bb36",
+  "dependencies": [
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [
+        "avcodec",
+        "avformat",
+        "swscale",
+        "swresample"
+      ]
+    },
+    "libwebp",
+    "giflib",
+    "libpng",
+    "sqlite3"
+  ]
+}

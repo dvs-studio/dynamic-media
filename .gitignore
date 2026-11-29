@@ -1,0 +1,13 @@
+node_modules/
+build/
+dist/
+package/
+vcpkg_installed/
+.vcpkg-cache/
+.xcache/
+Dynamic-Media-Windows-x64.zip
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
