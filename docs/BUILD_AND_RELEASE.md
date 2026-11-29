@@ -1,74 +1,46 @@
 # Build and Release Guide — Dynamic Media (Windows x64)
 
-## 1. Exporting This Repository to GitHub (`.git` Setup)
+## Windows CI generator
 
-If your local download or workspace does not yet have a `.git` repository initialized, run these commands in the repository root to connect it to GitHub and trigger the Windows build workflow immediately:
+The Windows workflow initializes the MSVC x64 compiler environment through ilammy/msvc-dev-cmd@v1. It also installs CMake and Ninja. The native CI configuration should use Ninja rather than asking CMake to discover a Visual Studio IDE instance.
 
-```bash
-# 1. Initialize git and set default branch to main
-git init -b main
+From a clean build directory:
 
-# 2. Stage all project files (C17 sources, CMakeLists.txt, vcpkg.json, .github/, docs/)
-git add .
+    if (Test-Path build) { Remove-Item build -Recurse -Force }
+    cmake -S . -B build -G Ninja -DCMAKE_MAKE_PROGRAM=ninja -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_INSTALL_PREFIX="$PWD\package"
+    cmake --build build --parallel
+    $env:PATH = "$PWD\build\vcpkg_installed\x64-windows\bin;$env:PATH"
+    ctest --test-dir build --output-on-failure
+    cmake --install build --prefix package
 
-# 3. Create initial commit
-git commit -m "feat: initial Dynamic Media C17 Windows x64 build and CI pipeline"
+Ninja is single-configuration, so set CMAKE_BUILD_TYPE=Release at configure time. Delete the build directory when changing generators because CMake caches the generator selection.
 
-# 4. Create a new empty repository on GitHub, then link and push
-git remote add origin https://github.com/<your-username>/dynamic-media.git
-git push -u origin main
-```
+## Current CI blocker — 2026-11-29
 
-Every push or pull request targeting `main`, `master`, or `develop` (as well as manual `workflow_dispatch` runs) triggers `.github/workflows/windows-build.yml`.
+The first Windows workflow run [#1](https://github.com/dvs-studio/dynamic-media/actions/runs/46256502329) failed at Configure project. CMake reported:
 
----
+    CMake Error at CMakeLists.txt:3 (project):
+      Generator
+        Visual Studio 17 2022
+      could not find any instance of Visual Studio.
 
-## 2. GitHub Actions CI/CD Pipeline (`.github/workflows/windows-build.yml`)
+The log confirms MSVC setup succeeded and cl.exe reported version 19.52.37029 for x64. CMake 4.5.1 and Ninja were installed. vcpkg completed all requested dependency installations in approximately 19 minutes. CMake then failed because the workflow explicitly requested the Visual Studio 2022 generator, which it could not discover.
 
-The workflow runs on `windows-latest` (`x64`) and performs the following verified steps:
+This is a CMake generator-discovery/configuration failure, not a C17 compile failure. No C source compilation began. The proposed correction is -G Ninja using the existing MSVC environment. Keep the strict C17 project definition and current vcpkg manifest/triplet.
 
-1. **MSVC & CMake Setup**: Initializes Visual Studio 2022 (`x64`) via `ilammy/msvc-dev-cmd@v1` and installs modern CMake via `lukka/get-cmake@latest`.
-2. **vcpkg Manifest Resolution**: Uses `$env:VCPKG_INSTALLATION_ROOT`, verifies `builtin-baseline` reachability (unshallowing if needed), and caches `.vcpkg-cache` with `actions/cache@v4` keyed by `vcpkg.json`.
-3. **Strict C17 Configure & Build**: Configures `CMakeLists.txt` with `x64-windows`, `BUILD_TESTING=ON`, and builds `--config Release --parallel`.
-4. **Automated Tests**: Prepends `build\vcpkg_installed\x64-windows\bin` to `PATH` and executes `ctest --test-dir build -C Release --output-on-failure`.
-5. **Runtime Install & Verification**:
-   - Runs `cmake --install build --config Release --prefix package`.
-   - Verifies `DynamicMedia.exe`, `resources/defaults.ini`, and all required FFmpeg, WebP, GIF, PNG, and SQLite3 DLLs are present.
-   - Runs `dumpbin /dependents` and executes `package\DynamicMedia.exe --self-check` with `PATH` restricted to `System32` to prove zero missing DLLs on a clean Windows machine.
-6. **Artifact Upload**: Compresses `package\*` into `Dynamic-Media-Windows-x64.zip` and uploads the `Dynamic-Media-Windows-x64` artifact (retained for 14 days).
+**The workflow file has not yet been changed and this proposal has not been CI-verified.** Build, tests, installation, runtime self-check, archive creation, and artifact upload were skipped. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md) for the exact run/job identifiers and verification checklist.
 
----
+## Local prerequisites
 
-## 3. Local Windows x64 Build Instructions
+- MSVC x64 compiler environment
+- CMake 3.21+ and Ninja on PATH
+- Git and vcpkg with VCPKG_ROOT set
+- Dependencies declared in vcpkg.json
 
-### Prerequisites
-- Visual Studio 2022 (Desktop development with C++ workload, MSVC x64 toolset)
-- CMake 3.21+
-- Git and vcpkg (`VCPKG_ROOT` environment variable set)
+Initialize the MSVC x64 developer environment before invoking CMake/Ninja. Do not select the Visual Studio CMake generator unless CMake can discover the Visual Studio instance.
 
-### Configure, Build, Test, and Package
+## Runtime data and Explorer integration
 
-```powershell
-cmake -S . -B build `
-  -G "Visual Studio 17 2022" `
-  -A x64 `
-  -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
-  -DVCPKG_TARGET_TRIPLET=x64-windows `
-  -DBUILD_TESTING=ON `
-  -DCMAKE_INSTALL_PREFIX="$PWD\package"
-
-cmake --build build --config Release --parallel
-
-$env:PATH = "$PWD\build\vcpkg_installed\x64-windows\bin;$env:PATH"
-ctest --test-dir build -C Release --output-on-failure
-
-cmake --install build --config Release --prefix package
-```
-
----
-
-## 4. Runtime Data & Windows Explorer Context Menu
-
-- **`.xcache` Database**: Stored at `%LOCALAPPDATA%\DynamicMedia\.xcache\xcache.db` (or `./.xcache/` beside `DynamicMedia.exe` if a `portable.flag` file is placed next to the executable).
-- **Clear Thumbnail Cache**: Click **Clear .xcache** in the toolbar (or run `DynamicMedia.exe --clear-cache`) to remove all cached `.dmthumb` files and vacuum `xcache.db`.
-- **Explorer Context Menu**: Click **Explorer Menu: OFF** in the toolbar to write user-scoped `HKCU\Software\Classes\Directory\shell\DynamicMediaBookmark` keys (no UAC elevation required). Right-clicking any folder in `explorer.exe` then displays **Bookmark in Dynamic Media**.
+- .xcache database: %LOCALAPPDATA%\DynamicMedia\.xcache\xcache.db, or ./.xcache/ beside the executable when portable.flag is present.
+- Clear thumbnails with the Clear .xcache command or DynamicMedia.exe --clear-cache.
+- Explorer context-menu integration must remain scoped to HKCU.
