@@ -68,3 +68,28 @@ Right-aligned `.xcache` telemetry renders in `draw_header` at `x = 620 .. width 
 
 - Separate React 19 + Tailwind CSS v4 target (`Plus Jakarta Sans` + `JetBrains Mono` with `tabular-nums`, dark slate `bg-slate-950` / `bg-slate-900` / `bg-blue-600`).
 - Keep `npm run build` and `npm run lint` passing independently of native Windows builds.
+
+
+---
+
+## 3. Source-audited redesign target
+
+The geometry and control table above document the current implementation at the audit baseline. They are not the target final layout. The authoritative design is DESKTOP_REDESIGN_IMPLEMENTATION.md.
+
+Core visual and interaction repairs:
+- Replace the fixed four-button header with a responsive command bar using stable command IDs, toolbar order/visibility preferences, separators and overflow.
+- Recalculate geometry on WM_SIZE and WM_DPICHANGED. Use one layout model for painting, hit-testing and keyboard focus.
+- Add drag-reorderable toolbar commands, show/hide, separators, overflow and reset-to-default, persisted through SQLite app_settings.
+- Introduce a collapsible left folder tree, breadcrumb/address bar, Back/Forward/Up/Home, central responsive gallery and independently resizable optional inspector.
+- Double-buffer WM_PAINT. Normal animation ticks invalidate only the card/inspector rectangles that actually changed. Do not erase or repaint the entire client area for each frame.
+- Add independent per-card preview state and a bounded scheduler. Gallery playback is restricted to the first five seconds and is always silent.
+- Add APNG support separately from still PNG. Verify actual FFmpeg demuxer/decoder support before promising any candidate video format.
+- Integrate optional QuickLook with a configured QuickLook.exe or Bridge.exe path; Spacebar passes the selected file's complete absolute path.
+- Implement the real Settings window from SETTINGS_MENU_SPEC.md. Reserved control IDs or database helpers do not count as implemented UI until wired and tested.
+
+Main source audit points:
+- native/src/dm_main.c:46-70 app state; :186-232 preview workers; :332-422 folder enumeration; :559-652 gallery/inspector paint; :656-718 mouse selection; :720-744 fixed buttons; :882-892 timer invalidation; :912-942 direct painting.
+- native/src/dm_paths.c:49-69 current extension whitelist.
+- native/src/dm_decoder.c:129-221 PNG; :223-315 WebP; :316-453 GIF; :454-575 FFmpeg video; :576-617 decoder dispatch/thumbnail.
+- native/include/dm_types.h:10-17 media-kind enum and frame/result data.
+- native/src/dm_db.c:534-574 SQLite settings helpers.

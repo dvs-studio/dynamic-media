@@ -63,3 +63,14 @@ The workflow now selects Ninja and keeps the initialized MSVC compiler environme
 - .xcache database: `%LOCALAPPDATA%\DynamicMedia\.xcache\xcache.db`, or `./.xcache/` beside the executable when `portable.flag` is present.
 - Clear thumbnails with the Clear .xcache command or `DynamicMedia.exe --clear-cache`.
 - Explorer context-menu integration must remain scoped to HKCU.
+
+
+## Desktop redesign tests and portable handoff documents
+
+For the planned native UI/media changes, read DESKTOP_REDESIGN_IMPLEMENTATION.md, SETTINGS_MENU_SPEC.md and WORKFLOW_UPDATE_REQUEST.md.
+
+Register new native tests through CMake add_test entries. The existing workflow CTest step already runs all registered tests; do not create a replacement workflow. Required coverage includes APNG versus still PNG, video probing and timestamps, five-second silent preview boundaries, stale worker rejection, folder navigation, QuickLook path quoting, settings persistence/reset and toolbar layout.
+
+Update the CMake install rules to include the three new specifications and the relevant GUI/AI handover documents in package/docs. Continue installing resources/defaults.ini. Add only the focused package-content PowerShell check in WORKFLOW_UPDATE_REQUEST.md. Only assert new defaults values after the defaults loader and values are implemented together.
+
+QuickLook remains optional and must not be required on CI. Preserve MSVC x64 + Ninja + vcpkg, the native C17 checks, executable self-check, ZIP packaging and existing artifact upload. A web-console build is not proof that the native application passed.

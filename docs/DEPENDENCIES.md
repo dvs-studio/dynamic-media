@@ -48,3 +48,18 @@ ctest --test-dir build --output-on-failure
 ```
 
 Delete an existing build directory before changing generators; a CMake cache cannot be reused across different generators. The workflow correction is committed, but the new configuration and downstream stages still require successful Windows CI verification. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
+
+
+## APNG, expanded video discovery and optional QuickLook
+
+The existing dependency stack contains FFmpeg demux/decode and libpng. Current libpng code returns one still frame; this is not APNG animation support. First test whether the shipped FFmpeg build exposes a working APNG demuxer and decoder. Only add a dedicated APNG dependency if a multi-frame fixture proves the existing stack cannot support the required behavior.
+
+The product requirement is support for all video formats that the actual shipped FFmpeg build can demux/decode and that contain a decodable video stream. Current extension recognition in native/src/dm_paths.c is substantially narrower. Expand candidate discovery and verify actual stream content with FFmpeg probing. Do not classify audio-only files as video or promise codecs excluded from the shipped FFmpeg build.
+
+Gallery preview is silent. Current video decoding selects the video stream and creates BGRA frames without an audio output path; retain that property while adding timestamp-correct first-five-second scheduling.
+
+QuickLook is an optional external application, not a Dynamic Media build dependency. Do not bundle QuickLook.exe or Bridge.exe and do not add either to vcpkg. Follow the official project and file-manager integration guide:
+- https://github.com/QL-Win/QuickLook
+- https://github.com/QL-Win/QuickLook/wiki/Develop,-build-and-integrate#integrating-with-file-managers
+
+Use configured full QuickLook/Bridge paths and pass the selected file's full absolute path safely. Details belong in DESKTOP_REDESIGN_IMPLEMENTATION.md and SETTINGS_MENU_SPEC.md.

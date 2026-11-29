@@ -1,5 +1,13 @@
 # AI Changelog — Dynamic Media
 
+## 2026-11-29 — Source-audited desktop redesign and Google AI Studio handoff specification
+- Audited the native C17/Win32 source after reading AGENTS.md and the existing docs/*.md files.
+- Recorded verified implementation gaps in docs/DESKTOP_REDESIGN_IMPLEMENTATION.md: full-window invalidation during preview animation, unbuffered direct painting, static gallery thumbnails with one inspector preview, one-level media-only directory enumeration, hard-coded toolbar geometry, missing Spacebar/resize handlers, stale preview-worker risk, restricted video extension recognition, still-only PNG decoding, and unused native settings persistence helpers.
+- Added docs/SETTINGS_MENU_SPEC.md with the complete target native Settings menu, toolbar customization, QuickLook configuration, gallery preferences and SQLite persistence/default precedence.
+- Added docs/WORKFLOW_UPDATE_REQUEST.md with a narrow additive CI/package request that preserves the existing MSVC + Ninja + vcpkg workflow and does not require QuickLook on CI.
+- Updated AGENTS.md, docs/AI_HANDOVER.md, docs/GUI_RETOUCHING.md, docs/DEPENDENCIES.md and docs/BUILD_AND_RELEASE.md to guide Google AI Studio.
+- **Status:** Documentation-only handoff. No native source or workflow YAML changed. No feature repair, build or CI verification is claimed.
+
 ## 2026-11-29 — Ninja RC flag guard, Release-safe CTest assertions, shutdown drain, & GUI retouching doc
 - Fixed `CMakeLists.txt` `target_compile_options` to use `$<$<COMPILE_LANGUAGE:C>:...>` so Ninja + MSVC does not pass C compiler flags (`/W4 /utf-8 /std:c17`) to `rc.exe` when compiling `resources/dynamic_media.rc`.
 - Replaced `assert()` in `tests/test_paths_and_formats.c`, `tests/test_db_and_xcache.c`, and `tests/test_decoder_smoke.c` with a Release-safe `DM_CHECK()` macro so CTest assertions execute under `-DCMAKE_BUILD_TYPE=Release` (`-DNDEBUG`).

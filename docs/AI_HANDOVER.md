@@ -43,3 +43,23 @@ Follow-up pre-run hardening fixes implemented locally (awaiting Windows CI push/
 - The portable ZIP is non-empty and is uploaded as `Dynamic-Media-Windows-x64`.
 
 Record actual results in `docs/AI_CHANGELOG.md` and `docs/BUILD_DIAGNOSTICS.md`. Never report a proposed or merely committed fix as CI-verified.
+
+
+## Desktop application redesign handoff
+
+Before native UI, navigation, toolbar, QuickLook, settings, or gallery-preview changes, Google AI Studio must read these three documents after the existing required documents:
+
+1. DESKTOP_REDESIGN_IMPLEMENTATION.md — verified source findings, intended desktop layout, navigation, five-second muted gallery preview, QuickLook handoff, media-format requirements, phased implementation and acceptance checklist.
+2. SETTINGS_MENU_SPEC.md — complete native Settings categories, toolbar customization, defaults and SQLite persistence contract.
+3. WORKFLOW_UPDATE_REQUEST.md — exact minimal CI/package changes. Preserve the current workflow architecture.
+
+Important source-audited facts at the baseline:
+- The desktop is native Win32 C17. The React/Vite console is a separate project target.
+- The current paint path has no back buffer, and preview animation invalidates the entire window.
+- The gallery uses static thumbnails and one selected-item inspector preview.
+- Folder enumeration skips subfolders. There is no Spacebar shortcut handler or WM_SIZE layout handler.
+- GIF and WebP animation decoding exist. The PNG decoder returns one frame, so APNG animation is not implemented.
+- Current video discovery is a short extension whitelist. FFmpeg decoding is silent but uses an average frame delay instead of presentation timestamps.
+- SQLite settings helpers exist, but the native main window does not call them. Installed defaults.ini is not loaded by the current main window.
+
+These findings describe the recorded audit baseline, not proof of future behavior. Re-check latest source before changing it. Keep C17 strict, implement in small tested stages, preserve bookmarks/.xcache/HKCU Explorer integration and update this handover plus AI_CHANGELOG.md with actual status.
