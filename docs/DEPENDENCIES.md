@@ -1,43 +1,45 @@
 # Dependencies & Runtime Packaging — Dynamic Media
 
-## 1. Compiler & Build Standard
+## Compiler and build standard
+- Language: ISO C17 (CMAKE_C_STANDARD 17, CMAKE_C_STANDARD_REQUIRED ON, CMAKE_C_EXTENSIONS OFF, project(... LANGUAGES C)).
+- Windows compiler: MSVC x64 initialized by the Visual Studio developer environment.
+- CI generator: Ninja, using the initialized MSVC compiler environment. This avoids requiring CMake to discover a Visual Studio IDE instance when the workflow only needs the MSVC command-line toolchain.
+- No C++ fallback: C++ language support is intentionally omitted from CMakeLists.txt.
 
-- **Language Standard**: ISO **C17** (`CMAKE_C_STANDARD 17`, `CMAKE_C_STANDARD_REQUIRED ON`, `CMAKE_C_EXTENSIONS OFF`, `project(... LANGUAGES C)`).
-- **No C++ Fallback**: C++ language support is intentionally omitted from `CMakeLists.txt`.
+## vcpkg manifest
+- Triplet: x64-windows
+- Pinned baseline: b4097dd14b05a86289e1eaa20387e09d16c7bb36
 
----
+| Port | Features | CMake discovery | Linked targets / variables | Purpose |
+|---|---|---|---|---|
+| ffmpeg | default-features: false, avcodec, avformat, swscale, swresample | find_package(FFMPEG REQUIRED) | FFMPEG_LIBRARIES | Video demuxing, decoding, BGRA scaling |
+| libwebp | Default | find_package(WebP CONFIG REQUIRED) | WebP::webp, WebP::webpdemux | Static and animated WebP decoding |
+| giflib | Default | find_package(GIF REQUIRED) | GIF::GIF | GIF frame compositing |
+| libpng | Default | find_package(PNG REQUIRED) | PNG::PNG | PNG decoding and test generation |
+| sqlite3 | Default | find_package(unofficial-sqlite3 CONFIG REQUIRED) | unofficial::sqlite3::sqlite3 | SQLite .xcache database |
 
-## 2. vcpkg Manifest (`vcpkg.json`)
+The first CI run confirms that vcpkg completed installation of the declared dependencies. That does not yet prove CMake package discovery, native linking, or runtime packaging: configuration stopped at generator selection before those stages.
 
-- **Triplet**: `x64-windows`
-- **Pinned Baseline**: `b4097dd14b05a86289e1eaa20387e09d16c7bb36`
+## Windows system libraries
+These are Windows SDK libraries and should remain system dependencies, not be copied into the portable package:
+- user32 — Win32 windowing, messaging, timers, IPC
+- gdi32 — GDI rendering and font management
+- comctl32 — Common Controls
+- shell32 — shell dialogs, notifications, command-line parsing
+- ole32 — COM initialization
+- advapi32 — HKCU registry operations
 
-| Port | Features | CMake Discovery | Linked Targets / Variables | Purpose |
-| :--- | :--- | :--- | :--- | :--- |
-| `ffmpeg` | `default-features: false`, `avcodec`, `avformat`, `swscale`, `swresample` | `find_package(FFMPEG REQUIRED)` | `${FFMPEG_LIBRARIES}` | Video demuxing, decoding, and BGRA scaling |
-| `libwebp` | Default (`libwebpmux`, `nearlossless`, `simd`) | `find_package(WebP CONFIG REQUIRED)` | `WebP::webp`, `WebP::webpdemux` | Static & animated WebP decoding |
-| `giflib` | Default | `find_package(GIF REQUIRED)` | `GIF::GIF` | Static & animated GIF frame compositing |
-| `libpng` | Default (pulls `zlib`) | `find_package(PNG REQUIRED)` | `PNG::PNG` | PNG RGBA/BGRA decoding & test generation |
-| `sqlite3` | Default | `find_package(unofficial-sqlite3 CONFIG REQUIRED)` | `unofficial::sqlite3::sqlite3` | `.xcache/xcache.db` bookmarks & thumbnail index |
+## Runtime packaging strategy
+1. InstallRequiredSystemLibraries installs MSVC runtime redistributables into the package root.
+2. CMake installs third-party Release DLLs from the vcpkg installed triplet bin directory beside DynamicMedia.exe, without copying unrelated Windows system DLLs.
+3. resources/defaults.ini is installed under package/resources/.
+4. docs/BUILD_AND_RELEASE.md and docs/DEPENDENCIES.md are installed under package/docs/.
+5. CI verifies required DLLs and runs the packaged executable self-check with PATH restricted to System32.
 
----
+## Generator and cache compatibility
+The Windows workflow should configure with Ninja after MSVC environment setup:
 
-## 3. Windows System Libraries (SDK)
+    cmake -S . -B build -G Ninja -DCMAKE_MAKE_PROGRAM=ninja -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 
-Linked dynamically against standard Windows x64 system DLLs (never copied into `package/`):
-
-- `user32` — Win32 windowing, messaging, timers, `WM_COPYDATA` single-instance IPC
-- `gdi32` — `StretchDIBits` / `DIBSection` rendering and font management
-- `comctl32` — Common Controls v6 buttons and UI styling
-- `shell32` — `SHBrowseForFolderW`, `SHChangeNotify`, `CommandLineToArgvW`
-- `ole32` — COM initialization (`CoInitializeEx`) for shell folder dialogs
-- `advapi32` — User-scoped `HKCU` registry operations for Explorer context menu
-
----
-
-## 4. Runtime Packaging Strategy
-
-1. `InstallRequiredSystemLibraries` installs MSVC C runtime redistributables (`vcruntime140.dll`, etc.) into the package root.
-2. `CMakeLists.txt` installs all Release third-party DLLs from `${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*.dll` directly beside `DynamicMedia.exe` without copying Windows system DLLs.
-3. `resources/defaults.ini` is installed into `package/resources/`.
-4. `docs/BUILD_AND_RELEASE.md` and `docs/DEPENDENCIES.md` are installed into `package/docs/`.
+Ninja uses the MSVC compiler environment already on PATH and is a single-configuration generator, so set CMAKE_BUILD_TYPE=Release. Delete an existing build directory before changing generators; a CMake cache cannot be reused across different generators.
+See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md) for the first CI failure. The Ninja configuration is the proposed correction and must be validated by a successful Windows workflow before it is considered verified.
