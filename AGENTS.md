@@ -11,7 +11,7 @@ Read the documents relevant to the task before editing:
 - `docs/BUILD_AND_RELEASE.md` — local and CI build procedure
 - `docs/DEPENDENCIES.md` — vcpkg ports and runtime packaging
 - `docs/AI_CHANGELOG.md` — recorded implementation history
-- `docs/BUILD_DIAGNOSTICS.md` — current and historical build failures (when present)
+- `docs/BUILD_DIAGNOSTICS.md` — current and historical build failures
 
 Inspect the actual source, CMake configuration, manifest, and workflow for the affected subsystem. Do not treat documentation as proof that a feature or build has been verified.
 
@@ -26,10 +26,10 @@ Inspect the actual source, CMake configuration, manifest, and workflow for the a
 ## Windows toolchain and generator rules
 
 - The canonical native CI target is Windows x64 with MSVC 2022's C compiler, C17, CMake, Ninja, and the pinned vcpkg manifest/triplet.
-- The workflow uses `ilammy/msvc-dev-cmd@v1` to initialize the MSVC compiler environment. The existence of `cl.exe` proves that the compiler command is available; it does not prove that CMake can discover a Visual Studio IDE installation for the Visual Studio project generator.
-- Prefer the Ninja generator in CI when the workflow initializes MSVC through the developer-command environment and Ninja is on PATH. Configure with `-G Ninja`; do not request `Visual Studio 17 2022` unless the runner is explicitly verified to expose a discoverable Visual Studio instance.
-- Ninja is a single-configuration generator. Set `-DCMAKE_BUILD_TYPE=Release`. Existing `cmake --build ... --config Release` and `ctest -C Release` invocations may remain for compatibility, but the active configuration is selected at configure time.
-- When changing the generator, remove the old build directory first. CMake caches the selected generator and will reject reuse of a cache created with a different generator.
+- The workflow initializes the MSVC x64 compiler environment using `ilammy/msvc-dev-cmd@v1`. The presence of `cl.exe` does not prove that CMake can discover a Visual Studio IDE instance.
+- **Use the Ninja generator in Windows CI.** The workflow correction is committed in [`ec75d1d`](https://github.com/dvs-studio/dynamic-media/commit/ec75d1d4fa1b99c80bad485e5d2dbf4a62749b5d). Do not switch back to `Visual Studio 17 2022` unless the runner is explicitly verified to expose a discoverable Visual Studio instance.
+- Ninja is single-configuration. Set `-DCMAKE_BUILD_TYPE=Release` at configure time.
+- Delete the build directory before configuring with a different generator. CMake caches the selected generator in `CMakeCache.txt`.
 - Keep `VCPKG_TARGET_TRIPLET=x64-windows`, the repository's `builtin-baseline`, and all declared dependency features synchronized with CMake discovery and linking.
 - Do not change compiler, dependency, or vcpkg versions to silence a CMake generator-discovery error. Diagnose the exact failing layer first.
 
@@ -41,9 +41,9 @@ For every failed GitHub Actions run:
 2. Record the workflow URL/run ID, commit SHA, job ID, failing step, exact diagnostic, and toolchain facts in `docs/BUILD_DIAGNOSTICS.md`.
 3. Classify the failure accurately: runner setup, compiler discovery, CMake configure, dependency resolution, C compilation, linking, tests, install, runtime self-check, or artifact packaging.
 4. State which downstream steps were skipped. Never call a configure failure a C compiler error if no C source compilation began.
-5. Propose the smallest fix supported by the log. Distinguish a proposed fix from one applied to source/workflow and from one verified by a passing CI run.
-6. Update `docs/BUILD_AND_RELEASE.md`, `docs/AI_HANDOVER.md`, `docs/DEPENDENCIES.md` when relevant, and `docs/AI_CHANGELOG.md` so the next agent receives the same accurate status.
-7. After implementing a fix, run the complete native build, CTest suite, install, runtime self-check, and artifact upload. Record actual results.
+5. Propose and implement the smallest fix supported by the log. Distinguish an implemented change from one verified by a passing CI run.
+6. Update `docs/BUILD_AND_RELEASE.md`, `docs/AI_HANDOVER.md`, `docs/DEPENDENCIES.md` when relevant, and `docs/AI_CHANGELOG.md`.
+7. After implementing a fix, inspect the new workflow run and verify compilation, CTest, install, runtime self-check, archive creation, and artifact upload. Record actual results.
 
 ## Canonical Windows build
 
@@ -75,7 +75,7 @@ Then verify the installed executable, required third-party DLLs, `resources/defa
 
 ## Current CI status
 
-The latest recorded Windows run and proposed Ninja-generator correction are documented in [docs/BUILD_DIAGNOSTICS.md](docs/BUILD_DIAGNOSTICS.md). The current evidence shows that vcpkg installed the declared dependencies, but CMake failed while trying to select the Visual Studio 2022 generator. No native C source was compiled in that run. The proposed generator change is not a verified repair until a new GitHub Actions run passes all downstream checks.
+The original failure and the committed Ninja correction are documented in [docs/BUILD_DIAGNOSTICS.md](docs/BUILD_DIAGNOSTICS.md). The workflow now uses Ninja with the existing MSVC environment. The correction is implemented but remains unverified until a fresh Windows Actions run passes every downstream check.
 
 ## Documentation discipline
 
