@@ -97,3 +97,34 @@ Use these exact distinctions in future updates:
 - **Diagnosed:** root cause is supported by the original log.
 - **Implemented:** Ninja generator correction is committed as `ec75d1d`.
 - **CI-verified:** only after the new run passes all required build, test, install, runtime, archive, and upload checks.
+
+
+## Latest Windows run: #17 — compilation succeeded, CTest failed
+
+- **Run:** [46271425321](https://github.com/dvs-studio/dynamic-media/actions/runs/46271425321)
+- **Commit:** [`05bd6080036ba9018039c33f998a6e7cb7a39f1b`](https://github.com/dvs-studio/dynamic-media/commit/05bd6080036ba9018039c33f998a6e7cb7a39f1b)
+- **Toolchain:** Windows MSVC + Ninja.
+- **Compile/link:** `DynamicMedia.exe`, native core/shared target and all five test executables compiled/linked successfully.
+- **CTest:** 2/5 passed; `test_settings_and_layout` and `test_db_and_xcache` passed. Three failed as detailed below.
+
+### Failure A — `test_paths_and_formats`
+
+The test expects a POSIX-style `/tmp/clip.mp4` path to be absolute. The target is Windows-native and the path helper's absolute-path semantics are drive/UNC based. Recommendation: make the test's expectations platform-aware; retain explicit Windows drive-root and UNC coverage. Do not weaken Windows production path validation to accommodate a POSIX fixture.
+
+### Failure B — `test_navigation_quicklook`
+
+The breadcrumb test expects four segments for `/home/artist/clips`, another POSIX-style assumption in a Windows build. Recommendation: add Windows drive and UNC breadcrumb tests and compile/run POSIX-specific assertions only on POSIX.
+
+### Failure C — `test_decoder_smoke`
+
+The synthetic multi-frame APNG fixture is not returned as animated. Recommendation: verify fixture validity and `acTL` frame-count parsing, then inspect FFmpeg APNG demuxer/decoder availability and decoded frame count. Preserve the still-PNG fallback. Do not mark APNG complete until the test proves multiple frames and timing.
+
+### Additional source-audit defect — GIF object lifetime
+
+`native/src/dm_decoder.c` reads `gif->ImageCount` after `DGifCloseFile()`. The GIF object has already been released. Capture image count and other required metadata before closing, and ensure all cleanup paths close the decoder exactly once. Add valid/truncated/corrupt GIF regression cases.
+
+### Downstream steps
+
+CTest failure caused package/install, packaged executable self-check, ZIP creation and artifact upload to be skipped. The run proves successful Windows compilation/linking only; it is not a passing CI run and not a release verification.
+
+See [IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md) for the feature audit and prioritized remediation plan.
