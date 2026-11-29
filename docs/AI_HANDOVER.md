@@ -22,16 +22,19 @@ The correction is committed in [`ec75d1d`](https://github.com/dvs-studio/dynamic
 
 See [GUI_RETOUCHING.md](GUI_RETOUCHING.md) for the implemented Win32 C17 unified layout geometry (`dm_ui_layout.c`), dark double-buffered rendering (`dm_main.c`), command registry (`101..114, 199`), native 11-category Settings window and Customize Toolbar dialog (`dm_dialogs.c`), independent 5-second muted gallery preview scheduler (`dm_preview_scheduler.c`), QuickLook Spacebar handoff (`dm_quicklook.c`), and `WM_APP` worker rules.
 
-## Current verification status — 2026-11-29
+## Current verification status — 2026-11-29 (Run #17)
 
-The original Windows CI run [#1](https://github.com/dvs-studio/dynamic-media/actions/runs/46256502329) failed during CMake configuration because the Visual Studio 17 2022 generator could not discover a Visual Studio IDE instance. No native C compilation occurred in that run.
+The latest Windows run is [#17](https://github.com/dvs-studio/dynamic-media/actions/runs/46271425321), on commit [`05bd6080036ba9018039c33f998a6e7cb7a39f1b`](https://github.com/dvs-studio/dynamic-media/commit/05bd6080036ba9018039c33f998a6e7cb7a39f1b).
 
-Subsequent implementation completed locally (awaiting fresh Windows GitHub Actions run):
-- Implemented the full desktop redesign across `native/include/` and `native/src/` (`dm_settings`, `dm_navigation`, `dm_quicklook`, `dm_preview_scheduler`, `dm_ui_layout`, `dm_dialogs`), expanded `dm_paths.c` (29 video candidate extensions + APNG `acTL` detection), timestamp-driven 5s silent FFmpeg + APNG decoding in `dm_decoder.c`, double-buffered dirty-rect Win32 UI + folder tree + breadcrumbs + Spacebar QuickLook in `dm_main.c`, and synchronized `resources/defaults.ini`.
-- Updated `CMakeLists.txt` (`comdlg32`, 5 CTest targets, 7 installed docs under `package/docs/`) and added the narrow `Verify packaged docs and gallery preview defaults` step to `.github/workflows/windows-build.yml`.
-- Verified pure-C17 modules locally with `gcc -std=c17 -O2 -DNDEBUG -Wall -Wextra -Werror`: `test_paths_and_formats`, `test_navigation_quicklook`, and `test_settings_and_layout` passed on Linux. Web console (`src/App.tsx`) build/lint verified separately.
+- MSVC/Ninja compiled and linked `DynamicMedia.exe`, the native core/shared target and all five CTest executables.
+- CTest passed **2/5**: `test_settings_and_layout` and `test_db_and_xcache`.
+- CTest failed **3/5**: `test_paths_and_formats` and `test_navigation_quicklook` have POSIX path/breadcrumb assumptions in a Windows run; `test_decoder_smoke` reports the APNG fixture as not animated.
+- Package/install/runtime self-check/ZIP/artifact stages were skipped because CTest failed.
+- Source review found a GIF use-after-free in `native/src/dm_decoder.c`: `gif->ImageCount` is read after `DGifCloseFile()`.
 
-**These changes remain unverified on Windows CI** because the Linux sandbox lacks MSVC, Win32 SDK headers, FFmpeg, libwebp, giflib, libpng, and sqlite3. A fresh `windows-latest` GitHub Actions run must pass all compilation, CTest, packaging, self-check, and ZIP checks before claiming Windows success. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
+The previous handover statement that the complete redesign requirements had been implemented is too broad. The source contains substantial UI/navigation/settings/scheduler/Quick Look work, but audio visualization, several shell integrations, some image-format coverage and the folder-local cache requirement remain incomplete. APNG is not verified and the GIF lifetime bug remains open.
+
+See [IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md) for the detailed feature audit, exact test status, missing requirements and recommended repair sequence. Treat that document as the current status authority; source presence alone is not proof of working behavior.
 
 ## Required acceptance checks
 - CMake configures using Ninja (`-DCMAKE_BUILD_TYPE=Release`, `-DBUILD_TESTING=ON`) and detects MSVC x64 (`cl.exe`).
@@ -45,12 +48,10 @@ Record actual results in `docs/AI_CHANGELOG.md` and `docs/BUILD_DIAGNOSTICS.md`.
 
 ## Desktop redesign handoff status
 
-All requirements specified in `DESKTOP_REDESIGN_IMPLEMENTATION.md`, `SETTINGS_MENU_SPEC.md`, and `WORKFLOW_UPDATE_REQUEST.md` have now been implemented in strict C17 source and tests:
-- Double-buffered `WM_PAINT` + `WM_ERASEBKGND` returning `1` with dirty-rect invalidation for card/inspector preview ticks.
-- Responsive command bar (`DM_CMD_*`), collapsible/resizable left folder tree and right inspector, clickable breadcrumbs, editable address/search bar, `DM_MEDIA_FOLDER` navigation, and keyboard shortcuts (`Space`, `Alt+Left/Right/Up/Home`, `Ctrl+L`, `Ctrl+F`, `F5`, `Ctrl+,`).
-- Bounded 4-job / 128 MB preview scheduler enforcing silent 5-second first-segment video playback (`DM_GALLERY_PREVIEW_MAX_MS = 5000`) and loop-controlled animated GIF/WebP/APNG cards.
-- 3-tier `DmSettings` (`defaults.ini` + SQLite `app_settings`) + native 11-category Settings window + drag-reorderable Customize Toolbar dialog.
-- Optional external `QuickLook.exe` / `Bridge.exe` Spacebar handoff with safe `CommandLineToArgvW` quoting and zero CI bundling.
+The native redesign is substantially implemented, but it is **not fully complete or release-verified**. Use the feature-by-feature status in [IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md). In particular, do not describe APNG as working until its failing decoder test is fixed, do not describe audio visualization or DJV/Everything/Browse Location as implemented, and do not claim the folder-local `.Xcache` requirement is met by the current app-level cache location.
 
-Future contributors must inspect actual source files and Windows CI logs rather than relying solely on documentation. Keep strict C17, `.xcache` invariants, and HKCU-only Explorer integration intact.
 
+
+## Current priority
+
+Fix the Windows test assumptions, APNG decoder path and GIF cleanup defect first. Re-run all five CTest suites before expanding features. See [IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md).
