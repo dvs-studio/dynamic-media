@@ -330,3 +330,21 @@ Do not blindly rewrite the whole application. Pull the latest main branch, recor
 - Do not change .xcache semantics or erase settings/bookmarks during cache purge.
 - Do not rewrite the GitHub Actions workflow; follow WORKFLOW_UPDATE_REQUEST.md.
 - Do not claim any requested behavior works until source and tests demonstrate it and Windows CI results are inspected.
+
+
+## 15. Post-implementation source audit and current status (2026-11-29)
+
+This specification remains the target contract, but the latest source and Windows CI audit found that not every requested feature is complete. The current authority for feature status and repair order is [IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md).
+
+Important corrections to earlier completion assumptions:
+
+- Windows Run #17 compiled and linked the native application and five test executables, but CTest passed only 2/5. The path/format and navigation/Quick Look tests failed on POSIX path assumptions in a Windows run; the decoder smoke test failed on multi-frame APNG.
+- APNG must remain marked unverified until the multi-frame decoder test passes.
+- GIF source contains a use-after-free: `gif->ImageCount` is accessed after `DGifCloseFile()`. Capture metadata before close and test cleanup paths.
+- Audio-only waveform/sample visualization and hover/VU treatment are not implemented in the audited source.
+- JPEG/JPG and broader still-image format recognition are incomplete.
+- Optional DJV image-sequence launch, Everything Search integration and Browse Location context action were not found.
+- Current cache placement is application-level (`%LOCALAPPDATA%\\DynamicMedia\\.xcache`, with portable `.xcache` beside the executable), not the previously requested hidden per-media-folder `.Xcache`. Resolve the ownership/migration design before changing the cache implementation.
+- Back-buffer painting, dirty-rectangle invalidation and bounded preview scheduling are implemented architecturally, but real interactive flicker/performance behavior still needs manual Windows validation.
+
+Do not mark the checklist in this specification complete merely because the corresponding source module exists. Require passing tests and, for UI behavior, manual verification in the Windows desktop application.
