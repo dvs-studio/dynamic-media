@@ -1,31 +1,31 @@
 # AI Handover Guide — Dynamic Media
 
-## 1. Repository Layout & Dual-Target Structure
+## Repository layout and dual-target structure
+- Native C17 Windows application: native/, resources/, tests/, CMakeLists.txt, and vcpkg.json. Windows x64 CI builds and packages this target.
+- Web setup console: src/, index.html, package.json, and vite.config.ts. This is a separate React/Vite target; passing its npm checks does not verify the native Windows executable.
 
-- **Native C17 Windows Application (`native/`, `resources/`, `tests/`, `CMakeLists.txt`, `vcpkg.json`)**:
-  - Built and packaged on GitHub Actions (`windows-latest`, `x64`, MSVC 2022) via `.github/workflows/windows-build.yml`.
-  - Produces portable artifact `Dynamic-Media-Windows-x64` (`Dynamic-Media-Windows-x64.zip`).
-- **Web Setup Console (`src/`, `index.html`, `package.json`, `vite.config.ts`)**:
-  - Serves on port `3000` in Google AI Studio so users have an interactive GitHub export & CI/CD reference console. Keep `npm run build` and `npm run lint` passing whenever modifying web files.
+## Core engineering rules
+1. Keep the native project strict ISO C17: project(DynamicMedia VERSION 1.0.0 LANGUAGES C), CMAKE_C_STANDARD 17, required standard, and extensions disabled. Never add C++ as a fallback.
+2. Keep vcpkg.json, CMake package discovery, linked targets, and runtime DLL packaging synchronized. Verify ports/features against vcpkg before adding dependencies.
+3. Preserve SQLite .xcache tracking. Clearing thumbnails must not leave orphan files or stale rows.
+4. Keep Explorer shell integration scoped to HKCU.
+5. Preserve the Windows-native media workspace architecture and keep the web setup console separate.
+6. Read [AGENTS.md](../AGENTS.md), [BUILD_AND_RELEASE.md](BUILD_AND_RELEASE.md), [DEPENDENCIES.md](DEPENDENCIES.md), and [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md) before build-system changes.
 
----
+## Windows build toolchain
+The GitHub Actions workflow initializes MSVC x64 using ilammy/msvc-dev-cmd@v1. The log proved cl.exe is available, but CMake could not discover a Visual Studio IDE instance for the explicitly selected Visual Studio 17 2022 generator.
+Use Ninja with the initialized MSVC environment in CI. Ninja is already installed by the CMake setup action. Configure a clean build tree with -G Ninja, -DCMAKE_MAKE_PROGRAM=ninja, -DCMAKE_BUILD_TYPE=Release, the existing vcpkg toolchain, and x64-windows triplet. Remove build/ before switching generators because CMake caches the generator selection.
 
-## 2. Critical Rules for Future AI Agents
+## Current verification status — 2026-11-29
+The first Windows CI run [#1](https://github.com/dvs-studio/dynamic-media/actions/runs/46256502329) failed at CMake configuration: the Visual Studio 17 2022 generator could not find any instance of Visual Studio.
+MSVC setup, compiler availability, CMake setup, vcpkg setup, and all declared dependency installations succeeded. The run did not reach C compilation. Build, CTest, install, runtime self-check, release ZIP creation, and artifact upload were skipped.
+The Ninja change is a proposed remedy only. The workflow has not yet been modified and a new successful CI run is required before claiming the native app compiles or packages. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md) for the full diagnosis and verification checklist.
 
-1. **Maintain Strict C17**: Never switch `CMakeLists.txt` to `CXX` or introduce C++ headers/source files. Keep `CMAKE_C_STANDARD 17` and `LANGUAGES C`.
-2. **Keep `vcpkg.json` and `CMakeLists.txt` Synchronized**:
-   - Every new media codec or dependency must be verified in `microsoft/vcpkg` before adding to `vcpkg.json`.
-   - Record all dependency, CMake, or packaging changes in `docs/BUILD_AND_RELEASE.md`, `docs/DEPENDENCIES.md`, `docs/AI_CHANGELOG.md`, and this file.
-3. **Preserve `.xcache` & Bookmark Contracts**:
-   - Do not bypass SQLite `.xcache` tracking when adding new thumbnail formats; `dm_db_clear_all_thumbnails` must always leave zero orphaned files in `.xcache/thumbs/` and zero rows in `thumbnails`.
-4. **Preserve Explorer Context Menu Safety**:
-   - Keep shell integration scoped to `HKEY_CURRENT_USER` (`HKCU`) so standard users do not hit UAC prompts or require elevation.
-5. **Verify CI Workflow Integrity**:
-   - Any change to target name (`DynamicMedia`), install paths, resources, or DLL dependencies must be reflected in `.github/workflows/windows-build.yml` and validated with a real GitHub Actions run (`DynamicMedia.exe --self-check` under isolated `System32` PATH).
-
----
-
-## 3. Verification Status
-
-- **Linux Host Checks**: Portable C17 core syntax and unit logic verified locally with `gcc -std=c17`; Web companion verified with `npm run build` and `npm run lint`.
-- **Windows CI Status**: Workflow `.github/workflows/windows-build.yml` is configured and ready; push to `main` on GitHub to observe the first `windows-latest` MSVC + vcpkg CI execution (Acceptance Criterion #12).
+## Required acceptance checks after the fix
+- CMake configures using Ninja and detects MSVC as the C compiler.
+- dm_core, DynamicMedia.exe, and all three test targets compile and link.
+- test_paths_and_formats, test_db_and_xcache, and test_decoder_smoke pass under CTest.
+- Install contains the executable, defaults resource, docs, MSVC runtime and required vcpkg DLLs.
+- dumpbin /dependents completes and packaged DynamicMedia.exe --self-check succeeds with PATH restricted to System32.
+- The portable ZIP is non-empty and is uploaded as Dynamic-Media-Windows-x64.
+Record actual results in docs/AI_CHANGELOG.md and docs/BUILD_DIAGNOSTICS.md. Do not report a proposed fix as a verified fix.
