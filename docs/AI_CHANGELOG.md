@@ -1,12 +1,19 @@
 # AI Changelog — Dynamic Media
 
+## 2026-11-29 — Windows CI generator correction committed
+- Chose the smallest repair supported by the first Actions log: retain MSVC x64 and switch the CMake generator from Visual Studio 17 2022 to Ninja.
+- Updated `.github/workflows/windows-build.yml` in commit [`ec75d1d`](https://github.com/dvs-studio/dynamic-media/commit/ec75d1d4fa1b99c80bad485e5d2dbf4a62749b5d).
+- The workflow now verifies Ninja availability, removes the old build directory before configuration, sets the single-config Release build type, and uses Ninja-compatible build and CTest commands.
+- Preserved the vcpkg manifest/baseline, x64-windows triplet, MSVC environment, C17-only project configuration, dependencies, test targets, install checks, runtime self-check, ZIP packaging, and artifact upload.
+- Updated `AGENTS.md`, `docs/BUILD_DIAGNOSTICS.md`, `docs/BUILD_AND_RELEASE.md`, `docs/AI_HANDOVER.md`, and `docs/DEPENDENCIES.md` to make the decision and status clear to future agents.
+- **Status:** workflow and documentation changes committed. A fresh Windows Actions run is still required; do not claim compilation, tests, installation, runtime validation, or artifact upload passed until logs confirm them.
+
 ## 2026-11-29 — Windows CI generator diagnosis
 - Inspected the first Windows x64 GitHub Actions run and its full job log.
-- Confirmed MSVC setup and cl.exe availability, CMake/Ninja setup, vcpkg setup, and successful installation of all declared dependencies.
+- Confirmed MSVC setup and `cl.exe` availability, CMake/Ninja setup, vcpkg setup, and successful installation of all declared dependencies.
 - Diagnosed the failure as CMake being unable to discover a Visual Studio instance for the explicitly requested Visual Studio 17 2022 generator.
-- Recorded a proposed switch to the Ninja generator using the already-initialized MSVC environment, including clean-build-directory requirements.
-- Added docs/BUILD_DIAGNOSTICS.md and strengthened AGENTS.md, build, dependency, and handover instructions.
-- **Status:** documentation and diagnosis only. The workflow and native source have not been changed; no native compilation, tests, install, self-check, or release artifact has yet been verified.
+- Recorded the Ninja-generator correction and clean-build-directory requirement.
+- **Status:** diagnosis is supported by the original log. See the entry above for the implemented workflow correction and outstanding CI verification.
 
 ## 2026-11-28 — Initial C17 Engine, Live Watcher, .xcache DB, & Windows CI/CD
 - **Architecture**: Built native Win32 C17 application (native/src/dm_main.c + dm_core static library) enforcing strict ISO C17 with zero C++ fallback.
