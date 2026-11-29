@@ -61,9 +61,9 @@ if(WIN32)
 endif()
 
 if(MSVC)
-    target_compile_options(dm_core PRIVATE /W4 /utf-8 /std:c17)
+    target_compile_options(dm_core PRIVATE $<$<COMPILE_LANGUAGE:C>:/W4 /utf-8 /std:c17>)
 else()
-    target_compile_options(dm_core PRIVATE -Wall -Wextra)
+    target_compile_options(dm_core PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
 endif()
 
 # Main Windows GUI executable target
@@ -89,9 +89,9 @@ set_target_properties(DynamicMedia PROPERTIES
 target_link_libraries(DynamicMedia PRIVATE dm_core)
 
 if(MSVC)
-    target_compile_options(DynamicMedia PRIVATE /W4 /utf-8 /std:c17)
+    target_compile_options(DynamicMedia PRIVATE $<$<COMPILE_LANGUAGE:C>:/W4 /utf-8 /std:c17>)
 else()
-    target_compile_options(DynamicMedia PRIVATE -Wall -Wextra)
+    target_compile_options(DynamicMedia PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
 endif()
 
 # Automated CTest suite

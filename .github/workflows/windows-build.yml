@@ -74,7 +74,7 @@ jobs:
             }
           }
 
-          New-Item -ItemType Directory -Force -Path "${{ github.workspace }}\\.vcpkg-cache" | Out-Null
+          New-Item -ItemType Directory -Force -Path "${{ github.workspace }}\.vcpkg-cache" | Out-Null
           "VCPKG_ROOT=$env:VCPKG_ROOT" >> $env:GITHUB_ENV
 
       - name: Cache vcpkg binary archives
@@ -116,7 +116,7 @@ jobs:
             -DVCPKG_TARGET_TRIPLET=x64-windows `
             -DCMAKE_BUILD_TYPE=Release `
             -DBUILD_TESTING=ON `
-            -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}\\package"
+            -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}\package"
 
       - name: Build application
         shell: pwsh
@@ -126,7 +126,7 @@ jobs:
       - name: Run automated tests
         shell: pwsh
         run: |
-          $vcpkgBin = "${{ github.workspace }}\\build\\vcpkg_installed\\x64-windows\\bin"
+          $vcpkgBin = "${{ github.workspace }}\build\vcpkg_installed\x64-windows\bin"
           if (Test-Path $vcpkgBin) {
             $env:PATH = "$vcpkgBin;$env:PATH"
           }
@@ -151,14 +151,14 @@ jobs:
       - name: Verify executable, runtime dependencies, and self-check
         shell: pwsh
         run: |
-          $exe = Join-Path "${{ github.workspace }}\\package" "DynamicMedia.exe"
+          $exe = Join-Path "${{ github.workspace }}\package" "DynamicMedia.exe"
           if (-not (Test-Path $exe)) {
             throw "DynamicMedia.exe was not found in the release package."
           }
 
-          $defaultsIni = Join-Path "${{ github.workspace }}\\package" "resources\\defaults.ini"
+          $defaultsIni = Join-Path "${{ github.workspace }}\package" "resources\defaults.ini"
           if (-not (Test-Path $defaultsIni)) {
-            throw "resources\\defaults.ini was not installed in the release package."
+            throw "resources\defaults.ini was not installed in the release package."
           }
 
           $requiredDllPatterns = @(
@@ -186,7 +186,7 @@ jobs:
           Write-Host "Running packaged DynamicMedia.exe --self-check with isolated System32 PATH..."
           $origPath = $env:PATH
           try {
-            $env:PATH = "$env:SystemRoot\\System32;$env:SystemRoot"
+            $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
             & $exe --self-check
             if ($LASTEXITCODE -ne 0) {
               throw "Packaged DynamicMedia.exe --self-check failed with exit code $LASTEXITCODE"
@@ -207,7 +207,7 @@ jobs:
           }
 
           Compress-Archive `
-            -Path "package\\*" `
+            -Path "package\*" `
             -DestinationPath "Dynamic-Media-Windows-x64.zip" `
             -CompressionLevel Optimal
 

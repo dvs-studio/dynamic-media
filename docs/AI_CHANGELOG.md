@@ -1,5 +1,13 @@
 # AI Changelog — Dynamic Media
 
+## 2026-11-29 — Ninja RC flag guard, Release-safe CTest assertions, shutdown drain, & GUI retouching doc
+- Fixed `CMakeLists.txt` `target_compile_options` to use `$<$<COMPILE_LANGUAGE:C>:...>` so Ninja + MSVC does not pass C compiler flags (`/W4 /utf-8 /std:c17`) to `rc.exe` when compiling `resources/dynamic_media.rc`.
+- Replaced `assert()` in `tests/test_paths_and_formats.c`, `tests/test_db_and_xcache.c`, and `tests/test_decoder_smoke.c` with a Release-safe `DM_CHECK()` macro so CTest assertions execute under `-DCMAKE_BUILD_TYPE=Release` (`-DNDEBUG`).
+- Normalized double-backslash PowerShell paths in `.github/workflows/windows-build.yml` and updated `src/App.tsx` pipeline stage descriptions to match Ninja + MSVC.
+- Added `active_workers` tracking and graceful shutdown drain in `native/src/dm_main.c` prior to closing SQLite `xcache.db`, plus explicit `#include <wchar.h>`.
+- Created `docs/GUI_RETOUCHING.md` and linked it from `AGENTS.md` and `docs/AI_HANDOVER.md` with full Win32 C17 UI tokens, layout geometry, control IDs, hit-testing contracts, and retouching recommendations.
+- **Status:** Implemented locally and verified with Linux `gcc -std=c17` + `npm run build`/`lint`; awaiting Windows GitHub Actions run for CI verification.
+
 ## 2026-11-29 — Windows CI generator correction committed
 - Chose the smallest repair supported by the first Actions log: retain MSVC x64 and switch the CMake generator from Visual Studio 17 2022 to Ninja.
 - Updated `.github/workflows/windows-build.yml` in commit [`ec75d1d`](https://github.com/dvs-studio/dynamic-media/commit/ec75d1d4fa1b99c80bad485e5d2dbf4a62749b5d).

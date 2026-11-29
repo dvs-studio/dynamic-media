@@ -6,7 +6,6 @@
 #include <png.h>
 #include <webp/decode.h>
 
-#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -14,14 +13,34 @@
 #include <windows.h>
 #endif
 
-static void write_test_png(const char *path) {
+#define DM_CHECK(cond)                                                          \
+    do {                                                                        \
+        if (!(cond)) {                                                          \
+            fprintf(stderr, "CHECK FAILED (%s:%d): %s\n", __FILE__, __LINE__,   \
+                    #cond);                                                     \
+            return 1;                                                           \
+        }                                                                       \
+    } while (0)
+
+static bool write_test_png(const char *path) {
     FILE *fp = fopen(path, "wb");
-    assert(fp != NULL);
+    if (!fp) return false;
     png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
-    assert(png != NULL);
+    if (!png) {
+        fclose(fp);
+        return false;
+    }
     png_infop info = png_create_info_struct(png);
-    assert(info != NULL);
-    assert(setjmp(png_jmpbuf(png)) == 0);
+    if (!info) {
+        png_destroy_write_struct(&png, NULL);
+        fclose(fp);
+        return false;
+    }
+    if (setjmp(png_jmpbuf(png))) {
+        png_destroy_write_struct(&png, &info);
+        fclose(fp);
+        return false;
+    }
     png_init_io(png, fp);
     png_set_IHDR(png, info, 4, 4, 8, PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
     png_write_info(png, info);
@@ -38,13 +57,14 @@ static void write_test_png(const char *path) {
     png_write_end(png, NULL);
     png_destroy_write_struct(&png, &info);
     fclose(fp);
+    return true;
 }
 
 int main(void) {
-    assert(avcodec_version() != 0);
-    assert(WebPGetDecoderVersion() != 0);
-    assert(png_access_version_number() != 0);
-    assert(GIFLIB_MAJOR >= 5);
+    DM_CHECK(avcodec_version() != 0);
+    DM_CHECK(WebPGetDecoderVersion() != 0);
+    DM_CHECK(png_access_version_number() != 0);
+    DM_CHECK(GIFLIB_MAJOR >= 5);
 
     char tmp_png[DM_MAX_PATH];
 #ifdef _WIN32
@@ -55,20 +75,20 @@ int main(void) {
     snprintf(tmp_png, sizeof(tmp_png), "/tmp/dm_smoke.png");
 #endif
 
-    write_test_png(tmp_png);
+    DM_CHECK(write_test_png(tmp_png));
 
     DmDecodedMedia media;
-    assert(dm_decode_media_file(tmp_png, 256, 1, &media));
-    assert(media.kind == DM_MEDIA_PNG);
-    assert(media.source_width == 4 && media.source_height == 4);
-    assert(media.frame_count == 1);
-    assert(media.frames[0].bgra != NULL);
+    DM_CHECK(dm_decode_media_file(tmp_png, 256, 1, &media));
+    DM_CHECK(media.kind == DM_MEDIA_PNG);
+    DM_CHECK(media.source_width == 4 && media.source_height == 4);
+    DM_CHECK(media.frame_count == 1);
+    DM_CHECK(media.frames[0].bgra != NULL);
     dm_decoded_media_free(&media);
 
     uint8_t *thumb = NULL;
     int32_t tw = 0, th = 0;
-    assert(dm_decode_thumbnail(tmp_png, 64, &thumb, &tw, &th));
-    assert(thumb != NULL && tw == 4 && th == 4);
+    DM_CHECK(dm_decode_thumbnail(tmp_png, 64, &thumb, &tw, &th));
+    DM_CHECK(thumb != NULL && tw == 4 && th == 4);
     free(thumb);
 
     remove(tmp_png);

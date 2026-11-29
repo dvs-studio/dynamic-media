@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -67,6 +68,7 @@ typedef struct DmAppState {
     DmWatcher *watcher;
     CRITICAL_SECTION media_lock;
     volatile LONG folder_generation;
+    volatile LONG active_workers;
 
     DmDecodedMedia preview_media;
     size_t preview_frame_idx;
@@ -204,6 +206,7 @@ static DWORD WINAPI preview_worker_proc(LPVOID param) {
         free(decoded);
     }
     free(args);
+    InterlockedDecrement(&app->active_workers);
     return 0;
 }
 
@@ -214,9 +217,14 @@ static void request_preview_decode(DmAppState *app, const char *file_path) {
     args->app = app;
     args->generation = InterlockedCompareExchange(&app->folder_generation, 0, 0);
     dm_copy_str(args->file_path, sizeof(args->file_path), file_path);
+    InterlockedIncrement(&app->active_workers);
     HANDLE h = CreateThread(NULL, 0, preview_worker_proc, args, 0, NULL);
-    if (h) CloseHandle(h);
-    else free(args);
+    if (h) {
+        CloseHandle(h);
+    } else {
+        InterlockedDecrement(&app->active_workers);
+        free(args);
+    }
 }
 
 static DWORD WINAPI thumb_worker_proc(LPVOID param) {
@@ -307,6 +315,7 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
     }
 
     free(args);
+    InterlockedDecrement(&app->active_workers);
     return 0;
 }
 
@@ -404,9 +413,14 @@ static void open_folder(DmAppState *app, const char *folder_path) {
             targs->app = app;
             targs->generation = InterlockedCompareExchange(&app->folder_generation, 0, 0);
             dm_copy_str(targs->folder_path, sizeof(targs->folder_path), norm);
+            InterlockedIncrement(&app->active_workers);
             HANDLE th = CreateThread(NULL, 0, thumb_worker_proc, targs, 0, NULL);
-            if (th) CloseHandle(th);
-            else free(targs);
+            if (th) {
+                CloseHandle(th);
+            } else {
+                InterlockedDecrement(&app->active_workers);
+                free(targs);
+            }
         }
     }
 
@@ -847,9 +861,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         targs->app = app;
                         targs->generation = InterlockedCompareExchange(&app->folder_generation, 0, 0);
                         dm_copy_str(targs->folder_path, sizeof(targs->folder_path), app->active_folder);
+                        InterlockedIncrement(&app->active_workers);
                         HANDLE th = CreateThread(NULL, 0, thumb_worker_proc, targs, 0, NULL);
-                        if (th) CloseHandle(th);
-                        else free(targs);
+                        if (th) {
+                            CloseHandle(th);
+                        } else {
+                            InterlockedDecrement(&app->active_workers);
+                            free(targs);
+                        }
                     }
                 } else {
                     open_folder(app, app->active_folder);
@@ -1057,6 +1076,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+    }
+
+    InterlockedIncrement(&app.folder_generation);
+    for (int wait_step = 0; wait_step < 300; ++wait_step) {
+        if (InterlockedCompareExchange(&app.active_workers, 0, 0) <= 0) {
+            break;
+        }
+        Sleep(10);
     }
 
     free_entries(&app);

@@ -10,7 +10,7 @@
 3. Preserve SQLite .xcache tracking. Clearing thumbnails must not leave orphan files or stale rows.
 4. Keep Explorer shell integration scoped to HKCU.
 5. Preserve the Windows-native media workspace architecture and keep the web setup console separate.
-6. Read [AGENTS.md](../AGENTS.md), [BUILD_AND_RELEASE.md](BUILD_AND_RELEASE.md), [DEPENDENCIES.md](DEPENDENCIES.md), and [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md) before build-system changes.
+6. Read [AGENTS.md](../AGENTS.md), [BUILD_AND_RELEASE.md](BUILD_AND_RELEASE.md), [DEPENDENCIES.md](DEPENDENCIES.md), [GUI_RETOUCHING.md](GUI_RETOUCHING.md), and [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md) before build-system or UI changes.
 
 ## Selected Windows build strategy
 
@@ -18,11 +18,21 @@
 
 The correction is committed in [`ec75d1d`](https://github.com/dvs-studio/dynamic-media/commit/ec75d1d4fa1b99c80bad485e5d2dbf4a62749b5d). The workflow removes the old build directory, configures with `-G Ninja` and `-DCMAKE_BUILD_TYPE=Release`, and retains the existing vcpkg toolchain and x64-windows triplet. Do not revert to the Visual Studio generator unless the runner is explicitly verified to expose a discoverable Visual Studio instance.
 
+## GUI Architecture & Retouching
+
+See [GUI_RETOUCHING.md](GUI_RETOUCHING.md) for full Win32 C17 coordinates, color/font tokens, control IDs (`ID_BTN_HOME`, `ID_BTN_ADD_BOOKMARK`, `ID_BTN_TOGGLE_SHELL`, `ID_BTN_CLEAR_CACHE`, `ID_BTN_PLAY_PAUSE`, `ID_BTN_REFRESH_FOLDER`), hit-testing geometry, `WM_APP` threading rules, and recommended UI retouches (double-buffered `WM_PAINT`, dark `BS_OWNERDRAW` buttons, DPI scaling).
+
 ## Current verification status — 2026-11-29
 
 The first Windows CI run [#1](https://github.com/dvs-studio/dynamic-media/actions/runs/46256502329) failed during configuration because the Visual Studio 17 2022 generator could not find a Visual Studio instance. MSVC setup, compiler availability, CMake setup, vcpkg setup, and all declared dependency installations succeeded. The run did not reach C compilation; build, CTest, install, runtime self-check, release ZIP creation, and artifact upload were skipped.
 
-The workflow now contains the Ninja correction. **The correction is implemented but not yet CI-verified.** A fresh Actions run must complete every downstream stage before anyone reports the native application as built and packaged. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
+Follow-up pre-run hardening fixes implemented locally (awaiting Windows CI push/run):
+- Guarded `/W4 /utf-8 /std:c17` in `CMakeLists.txt` with `$<$<COMPILE_LANGUAGE:C>:...>` so Ninja does not pass C flags to `rc.exe` when compiling `resources/dynamic_media.rc`.
+- Replaced `assert()` in all three `tests/*.c` files with Release-safe `DM_CHECK()` so `CMAKE_BUILD_TYPE=Release` (`-DNDEBUG`) actually runs and verifies all CTest assertions.
+- Normalized double-backslash PowerShell paths in `.github/workflows/windows-build.yml` and synced `src/App.tsx` CI stage descriptions with Ninja + MSVC.
+- Added `active_workers` shutdown drain in `native/src/dm_main.c` before closing SQLite `xcache.db`.
+
+**These fixes are implemented but not yet CI-verified.** A fresh Actions run must complete every downstream stage before anyone reports the native application as built and packaged. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
 
 ## Required acceptance checks
 - CMake configures using Ninja and detects MSVC as the C compiler.

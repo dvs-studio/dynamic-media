@@ -56,7 +56,16 @@ Having `cl.exe` on PATH does not guarantee CMake can discover a Visual Studio ID
 - Uses standard Ninja build and CTest commands without multi-configuration flags.
 - Preserves MSVC x64 initialization, vcpkg toolchain, x64-windows triplet, pinned manifest baseline, dependency declarations, C17 project settings, tests, install, runtime self-check, archive, and artifact upload.
 
-No C or CMake source code was changed as part of this generator correction.
+No C or CMake source code was changed as part of the original `ec75d1d` generator correction.
+
+### Follow-up pre-run hardening (2026-11-29)
+
+Before re-running Windows CI with Ninja + Release, inspecting the codebase against Ninja single-config rules uncovered four additional issues that are now fixed locally:
+
+1. **Ninja `rc.exe` flag leak (`CMakeLists.txt`)**: `target_compile_options(... /W4 /utf-8 /std:c17)` without `$<$<COMPILE_LANGUAGE:C>:...>` can pass C flags to `rc.exe` under Ninja when compiling `resources/dynamic_media.rc`. Fixed by wrapping compiler flags in `$<$<COMPILE_LANGUAGE:C>:...>`.
+2. **Release `NDEBUG` stripping `assert()` (`tests/*.c`)**: Because Ninja uses `-DCMAKE_BUILD_TYPE=Release`, `NDEBUG` disables standard `assert()` calls in CTest binaries. Replaced `assert()` with a Release-safe `DM_CHECK()` macro in all three test executables.
+3. **PowerShell double backslashes (`.github/workflows/windows-build.yml`)**: Normalized `\\` to `\` inside PowerShell `run:` blocks while keeping Ninja, `Remove-Item build`, and all verification checks intact.
+4. **Worker thread shutdown drain (`native/src/dm_main.c`)**: Added `active_workers` tracking so background thumbnail/preview threads finish before closing `xcache.db`, plus explicit `#include <wchar.h>`.
 
 ## Verification still required
 

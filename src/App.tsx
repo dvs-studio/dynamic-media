@@ -37,10 +37,10 @@ const PIPELINE_STAGES: PipelineStage[] = [
   {
     id: 'msvc-cmake',
     phase: 'setup',
-    title: '01. MSVC x64 & CMake Toolchain',
+    title: '01. MSVC x64, CMake & Ninja Toolchain',
     command: 'ilammy/msvc-dev-cmd@v1 (x64) + lukka/get-cmake@latest',
     detail:
-      'Configures Visual Studio 17 2022 x64 compiler tools (cl, link, dumpbin) and CMake 3.21+ on windows-latest.',
+      'Configures MSVC x64 compiler tools (cl, link, dumpbin), CMake 3.21+, and Ninja on windows-latest.',
   },
   {
     id: 'vcpkg-baseline',
@@ -53,25 +53,25 @@ const PIPELINE_STAGES: PipelineStage[] = [
   {
     id: 'cmake-configure',
     phase: 'build',
-    title: '03. Strict C17 Configure',
+    title: '03. Strict C17 Configure (Ninja + MSVC)',
     command:
-      'cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DVCPKG_TARGET_TRIPLET=x64-windows -DBUILD_TESTING=ON',
+      'cmake -S . -B build -G Ninja -DCMAKE_MAKE_PROGRAM=ninja -DVCPKG_TARGET_TRIPLET=x64-windows -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON',
     detail:
-      'Enforces ISO C17 (LANGUAGES C, /std:c17) with zero C++ fallback and resolves FFmpeg, libwebp, giflib, libpng, and sqlite3.',
+      'Cleans stale build caches, enforces ISO C17 (LANGUAGES C, /std:c17) with zero C++ fallback, and resolves FFmpeg, libwebp, giflib, libpng, and sqlite3.',
   },
   {
     id: 'cmake-build',
     phase: 'build',
     title: '04. Release Parallel Compile',
-    command: 'cmake --build build --config Release --parallel',
+    command: 'cmake --build build --parallel',
     detail:
-      'Compiles dm_core static library, Win32 DynamicMedia.exe GUI with PerMonitorV2 manifest, and three CTest binaries.',
+      'Compiles dm_core static library, Win32 DynamicMedia.exe GUI with PerMonitorV2 manifest, and three Release-safe CTest binaries.',
   },
   {
     id: 'ctest',
     phase: 'build',
     title: '05. Automated CTest Verification',
-    command: 'ctest --test-dir build -C Release --output-on-failure',
+    command: 'ctest --test-dir build --output-on-failure',
     detail:
       'Executes test_paths_and_formats, test_db_and_xcache, and test_decoder_smoke with vcpkg x64-windows runtime DLLs on PATH.',
   },

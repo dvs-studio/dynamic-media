@@ -10,6 +10,7 @@ Read the documents relevant to the task before editing:
 - `docs/AI_HANDOVER.md` — architecture, invariants, and current handover
 - `docs/BUILD_AND_RELEASE.md` — local and CI build procedure
 - `docs/DEPENDENCIES.md` — vcpkg ports and runtime packaging
+- `docs/GUI_RETOUCHING.md` — Win32 C17 & web GUI layout, tokens, and retouching guide
 - `docs/AI_CHANGELOG.md` — recorded implementation history
 - `docs/BUILD_DIAGNOSTICS.md` — current and historical build failures
 
