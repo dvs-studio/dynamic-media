@@ -76,7 +76,7 @@ All 5 CTest executables are registered in `CMakeLists.txt`:
 
 `CMakeLists.txt` installs `resources/defaults.ini` and all 7 documentation files under `package/docs/` (`DESKTOP_REDESIGN_IMPLEMENTATION.md`, `SETTINGS_MENU_SPEC.md`, `WORKFLOW_UPDATE_REQUEST.md`, `GUI_RETOUCHING.md`, `AI_HANDOVER.md`, `BUILD_AND_RELEASE.md`, `DEPENDENCIES.md`). `.github/workflows/windows-build.yml` includes the narrow `Verify packaged docs and gallery preview defaults` check verifying those packaged files and `gallery_preview_seconds=5` / `gallery_preview_muted=1`.
 
-QuickLook (`QuickLook.exe` / `Bridge.exe`) remains an optional external user-installed utility and is never bundled or required on CI. Existing MSVC x64 + Ninja + vcpkg settings, `--self-check`, ZIP packaging (`Dynamic-Media-Windows-x64.zip`), and artifact upload remain intact. Native Windows compilation and all 5 CTest targets remain pending a live Windows Actions run.
+QuickLook (`QuickLook.exe` / `Bridge.exe`) remains an optional external user-installed utility and is never bundled or required on CI. Existing MSVC x64 + Ninja + vcpkg settings, `--self-check`, ZIP packaging (`Dynamic-Media-Windows-x64.zip`), and artifact upload remain intact. Native Windows compilation is verified on Runs #17 and #25, but only 2/5 CTest suites pass; install, self-check, ZIP and artifact stages remain unverified because CTest stops the workflow.
 
 
 
@@ -85,3 +85,15 @@ QuickLook (`QuickLook.exe` / `Bridge.exe`) remains an optional external user-ins
 [Run #17](https://github.com/dvs-studio/dynamic-media/actions/runs/46271425321), commit [`05bd6080036ba9018039c33f998a6e7cb7a39f1b`](https://github.com/dvs-studio/dynamic-media/commit/05bd6080036ba9018039c33f998a6e7cb7a39f1b), successfully compiled and linked the native executable/core and all five test executables with MSVC/Ninja. CTest passed 2/5 and failed 3/5 (`test_paths_and_formats`, `test_navigation_quicklook`, `test_decoder_smoke`). Packaging and artifact upload were skipped. Therefore Windows compilation is verified for this revision, but tests and release packaging are not.
 
 The first two failures appear to be POSIX path/breadcrumb expectations running in Windows CI; correct the tests conditionally and add Windows drive/UNC coverage. The decoder failure is an APNG multi-frame decode failure and needs a real decoder-path repair. A separate source audit found a GIF use-after-free after `DGifCloseFile()`. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md) and [IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md).
+
+
+## Latest Windows build status — Run #25 (2026-11-29)
+
+[Run #25](https://github.com/dvs-studio/dynamic-media/actions/runs/46276958650) on commit `cb6625f94c38606130cce1d48e642b959da976ce` repeated Run #17's three CTest failures. Configuration and native compile/link passed; CTest passed 2/5 and failed 3/5. The intervening commits were documentation-only, so no source repair had been attempted between the two failing runs.
+
+Do not interpret this as a regression in the Ninja generator or MSVC compiler. The remaining work is:
+- Correct POSIX-only assertions in `test_paths_and_formats.c` and `test_navigation_quicklook.c` with platform guards.
+- Diagnose the APNG decoder/fixture using FFmpeg stage and decoded-frame diagnostics.
+- Fix the GIF use-after-free in `dm_decoder.c` by computing animation metadata before `DGifCloseFile()`.
+
+The detailed findings and exact source lines are in [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md). Re-run the full Windows workflow after fixes and require all five tests, install, packaged self-check, DLL verification, docs/defaults check, ZIP and artifact upload to pass.

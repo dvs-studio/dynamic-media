@@ -3,7 +3,7 @@
 **Audit date:** 2026-11-29  
 **Repository:** [dvs-studio/dynamic-media](https://github.com/dvs-studio/dynamic-media)  
 **Source revision audited:** [05bd6080036ba9018039c33f998a6e7cb7a39f1b](https://github.com/dvs-studio/dynamic-media/commit/05bd6080036ba9018039c33f998a6e7cb7a39f1b)  
-**Windows CI run:** [Run #17](https://github.com/dvs-studio/dynamic-media/actions/runs/46271425321)
+**Latest Windows CI run:** [Run #25](https://github.com/dvs-studio/dynamic-media/actions/runs/46276958650) (repeats the Run #17 test failures on an unchanged native source tree)
 
 This document is the current source-audit and implementation-status record. It supersedes earlier handover statements that described the entire redesign as implemented and awaiting its first Windows build. The latest run has compiled the native application, but CTest failed; therefore this is not a release-ready or fully verified build.
 
@@ -144,3 +144,33 @@ Do not mark a feature complete solely because its source module or UI control ex
 - Cache path selection: `native/src/dm_paths.c`
 - Windows tests: `tests/`
 - CI workflow: `.github/workflows/windows-build.yml`
+
+
+## 7. Latest verification update — Run #25
+
+The latest workflow [#25](https://github.com/dvs-studio/dynamic-media/actions/runs/46276958650), commit `cb6625f94c38606130cce1d48e642b959da976ce`, again compiled and linked the Windows native executable/core and all five test executables, then failed CTest **2/5**. The eight commits between Run #17 and Run #25 changed documentation only; the native source and tests are unchanged. The result is a repeat of the existing defects, not a new C compiler/linker failure.
+
+| Failed suite | Exact assertion | Source-grounded diagnosis |
+|---|---|---|
+| `test_paths_and_formats` | `tests/test_paths_and_formats.c:170` — `dm_path_is_absolute("/tmp/clip.mp4")` | POSIX absolute-path expectation is unconditional in a Windows build. Guard POSIX-only assertion with `#ifndef _WIN32`; preserve Windows drive/UNC assertions. |
+| `test_navigation_quicklook` | `tests/test_navigation_quicklook.c:95` — expected breadcrumb count 4 for `/home/artist/clips` | Windows normalizer changes forward slashes to backslashes; POSIX root assertion is not a Windows path test. Guard POSIX block and retain drive/UNC breadcrumb coverage. |
+| `test_decoder_smoke` | `tests/test_decoder_smoke.c:289` — `media.is_animated` | APNG probe succeeds and preview call returns, but result is not animated. Instrument FFmpeg open/stream/decoder/frame stages and fixture chunk/CRC/sequence validity before choosing a fix. |
+
+### Confirmed additional memory-safety defect
+
+In `native/src/dm_decoder.c`, `decode_gif_file()` closes the GIF with `DGifCloseFile(gif, &gif_err)` and then reads `gif->ImageCount` to assign `out->is_animated`. This is a use-after-free. Cache the image count and compute the animation flag before closing the handle; audit cleanup paths and add valid, single-frame, truncated and corrupt GIF regression tests.
+
+### Corrected repair priority
+
+1. Fix platform guards in the two tests; do not change Windows path semantics to make POSIX fixtures pass.
+2. Diagnose APNG with detailed decoder/stream/frame metrics. Preserve still-PNG fallback for ordinary PNG and poster-only requests, but do not silently represent an animated APNG gallery request as a working animation when decode fails.
+3. Fix GIF lifetime before treating GIF preview as stable.
+4. Run all five CTest suites, then verify install, runtime self-check, DLL closure, package docs/defaults, ZIP and artifact upload.
+
+### CI history interpretation
+
+Run #1 was a CMake Visual Studio generator-discovery failure and is addressed by the MSVC + Ninja workflow. Runs #2–#13 and #18–#24 were cancelled during rapid pushes under the configured concurrency group; do not count them as distinct test failures. Runs #14–#16 passed on earlier revisions. Runs #17 and #25 failed the same three CTest assertions. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md) for the complete log-backed audit.
+
+### UI verification boundary
+
+The existing native UI implementation still needs manual Windows checks after the CI blockers are resolved: resize/DPI behavior, nav and inspector pane dragging, toolbar overflow/customization, settings persistence, preview timing/muting, stale-worker rejection on rapid selection/folder changes, Quick Look launch and safe shutdown while preview work is active. CTest does not prove these interactive behaviours. Keep outstanding audio visualization, still-image format coverage, optional shell integrations and cache-location requirements in the feature backlog rather than claiming them complete.

@@ -22,20 +22,20 @@ The correction is committed in [`ec75d1d`](https://github.com/dvs-studio/dynamic
 
 See [GUI_RETOUCHING.md](GUI_RETOUCHING.md) for the implemented Win32 C17 unified layout geometry (`dm_ui_layout.c`), dark double-buffered rendering (`dm_main.c`), command registry (`101..114, 199`), native 11-category Settings window and Customize Toolbar dialog (`dm_dialogs.c`), independent 5-second muted gallery preview scheduler (`dm_preview_scheduler.c`), QuickLook Spacebar handoff (`dm_quicklook.c`), and `WM_APP` worker rules.
 
-## Current verification status — 2026-11-29 (Run #17)
+## Current verification status — 2026-11-29 (Run #25)
 
-The latest Windows run is [#17](https://github.com/dvs-studio/dynamic-media/actions/runs/46271425321), on commit [`05bd6080036ba9018039c33f998a6e7cb7a39f1b`](https://github.com/dvs-studio/dynamic-media/commit/05bd6080036ba9018039c33f998a6e7cb7a39f1b).
+The latest Windows run is [#25](https://github.com/dvs-studio/dynamic-media/actions/runs/46276958650), on documentation commit [`cb6625f94c38606130cce1d48e642b959da976ce`](https://github.com/dvs-studio/dynamic-media/commit/cb6625f94c38606130cce1d48e642b959da976ce). The native source tree is unchanged from Run #17's commit `05bd6080036ba9018039c33f998a6e7cb7a39f1b`.
 
-- MSVC/Ninja compiled and linked `DynamicMedia.exe`, the native core/shared target and all five CTest executables.
+- MSVC/Ninja configuration and native compilation/link succeeded for `DynamicMedia.exe`, `dm_core`, and all five CTest executables.
 - CTest passed **2/5**: `test_settings_and_layout` and `test_db_and_xcache`.
-- CTest failed **3/5**: `test_paths_and_formats` and `test_navigation_quicklook` have POSIX path/breadcrumb assumptions in a Windows run; `test_decoder_smoke` reports the APNG fixture as not animated.
-- Package/install/runtime self-check/ZIP/artifact stages were skipped because CTest failed.
-- Source review found a GIF use-after-free in `native/src/dm_decoder.c`: `gif->ImageCount` is read after `DGifCloseFile()`.
+- CTest failed **3/5**: Windows path semantics in `test_paths_and_formats` (line 170), POSIX breadcrumb expectations in `test_navigation_quicklook` (line 95), and animated APNG output in `test_decoder_smoke` (line 289).
+- Install, packaged runtime self-check, ZIP and artifact upload were skipped.
+- The GIF decoder has a separate confirmed use-after-free: `gif->ImageCount` is read after `DGifCloseFile()`.
 
-The previous handover statement that the complete redesign requirements had been implemented is too broad. The source contains substantial UI/navigation/settings/scheduler/Quick Look work, but audio visualization, several shell integrations, some image-format coverage and the folder-local cache requirement remain incomplete. APNG is not verified and the GIF lifetime bug remains open.
+Run #17 had the same three CTest failures. Runs #18–#24 were cancelled by the workflow's concurrency policy during rapid documentation commits; they are not separate code failures. Runs #14–#16 completed successfully on earlier commits, but do not verify the current source baseline.
 
-See [IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md) for the detailed feature audit, exact test status, missing requirements and recommended repair sequence. Treat that document as the current status authority; source presence alone is not proof of working behavior.
-
+The exact assertions, source locations, APNG investigation checklist and GIF fix recommendation are in [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md). The prioritized product gaps and manual UI verification plan remain in [IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md). Do not call the current branch CI-green or release-ready.
+ 
 ## Required acceptance checks
 - CMake configures using Ninja (`-DCMAKE_BUILD_TYPE=Release`, `-DBUILD_TESTING=ON`) and detects MSVC x64 (`cl.exe`).
 - `dm_core`, `DynamicMedia.exe`, and all 5 CTest executables compile and link as strict ISO C17.
@@ -55,3 +55,8 @@ The native redesign is substantially implemented, but it is **not fully complete
 ## Current priority
 
 Fix the Windows test assumptions, APNG decoder path and GIF cleanup defect first. Re-run all five CTest suites before expanding features. See [IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md).
+
+
+## Latest repair instructions — Run #25
+
+The immediate code-repair queue and evidence-backed recommendations are in [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md), under **Latest Windows CI audit — Run #25**. Fix the platform-conditional test assertions, diagnose APNG with FFmpeg stage/frame diagnostics, and fix the GIF post-close dereference before adding features. Keep C17, MSVC/Ninja, vcpkg baseline, cache/database contracts and HKCU-only Explorer integration unchanged.

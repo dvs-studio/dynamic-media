@@ -1,6 +1,6 @@
 # Windows CI Build Diagnostics — Dynamic Media
 
-**Current status:** Workflow correction committed; awaiting a fresh Windows CI run  
+**Current status:** MSVC/Ninja native compilation verified; latest Run #25 failed CTest 2/5 and is not release-verified  
 **Last inspected:** 2026-11-29  
 **Branch:** `main`
 
@@ -128,3 +128,98 @@ The synthetic multi-frame APNG fixture is not returned as animated. Recommendati
 CTest failure caused package/install, packaged executable self-check, ZIP creation and artifact upload to be skipped. The run proves successful Windows compilation/linking only; it is not a passing CI run and not a release verification.
 
 See [IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md) for the feature audit and prioritized remediation plan.
+
+
+## Latest Windows CI audit — Run #25 (2026-11-29)
+
+**Current status: NOT GREEN.** This section supersedes earlier wording that Run #17 was the latest CI result.
+
+- Latest failed workflow: [Run #25](https://github.com/dvs-studio/dynamic-media/actions/runs/46276958650)
+- Run ID: `46276958650`
+- Commit: [`cb6625f94c38606130cce1d48e642b959da976ce`](https://github.com/dvs-studio/dynamic-media/commit/cb6625f94c38606130cce1d48e642b959da976ce)
+- Job: `Build Dynamic Media (Windows x64)`, job ID `141391697899`
+- Toolchain: Windows runner, MSVC x64, CMake + Ninja, vcpkg `x64-windows`.
+- CMake configuration: passed.
+- Native compilation/link: passed for `DynamicMedia.exe`, `dm_core`, and all five CTest executables.
+- CTest: **2/5 passed, 3/5 failed**.
+- Install, packaged runtime self-check, ZIP creation and artifact upload: skipped after CTest returned exit code 1.
+
+Run #17 (commit `05bd6080036ba9018039c33f998a6e7cb7a39f1b`) failed with the same three CTest assertions. A GitHub compare of #17's source commit to #25 shows that the eight intervening commits changed Markdown documentation only; no native source, tests, CMake, vcpkg manifest or workflow code changed. Run #25 therefore reproduces the existing source/test failures rather than introducing a new compiler regression.
+
+### Run history classification
+
+- **Run #1** failed during CMake configuration because the workflow selected `Visual Studio 17 2022`, which could not discover a Visual Studio IDE instance. MSVC setup and `cl.exe` were available; C compilation never started. The MSVC + Ninja correction is already implemented.
+- **Runs #2–#13** were cancelled while successive commits were pushed under the workflow's `concurrency.cancel-in-progress: true` policy. These are not independent source/build failures.
+- **Runs #14–#16** completed successfully on their respective commits. They predate the redesign/test additions in #17 and do not verify the current source tree.
+- **Run #17** failed CTest after successful native compile/link.
+- **Runs #18–#24** were cancelled as later documentation commits superseded earlier runs under the same concurrency group. These are not separate test failures.
+- **Run #25** failed the same three CTest assertions as #17.
+
+### Exact CTest failures and source-grounded recommendations
+
+#### 1. Windows path assertion — `tests/test_paths_and_formats.c:170`
+
+Observed assertion:
+```c
+DM_CHECK(dm_path_is_absolute("/tmp/clip.mp4"));
+```
+
+The test applies POSIX absolute-path semantics unconditionally. The implementation in `native/src/dm_paths.c:356-365` intentionally returns false for a single-leading-slash path on Windows; it accepts drive-rooted paths and UNC paths. This is a test portability defect, not evidence that Windows absolute-path handling should be loosened.
+
+**Recommended fix:** guard the POSIX `/tmp/clip.mp4` expectation with `#ifndef _WIN32`. Keep and expand Windows cases for drive-rooted paths, UNC paths, drive roots, mixed separators after normalization, relative paths, empty paths and malformed/incomplete UNC paths. Do not treat a POSIX path as a Windows absolute path merely to satisfy the test.
+
+#### 2. Breadcrumb assertion — `tests/test_navigation_quicklook.c:95`
+
+Observed assertion:
+```c
+DM_CHECK(dm_nav_split_breadcrumbs("/home/artist/clips", crumbs, DM_NAV_MAX_BREADCRUMBS, &ccount));
+DM_CHECK(ccount == 4);
+```
+
+The Windows normalizer converts forward slashes to backslashes. A single-leading-backslash path is not the POSIX root form handled by the breadcrumb splitter, so the expected POSIX root + three segments is not valid in this Windows test run. The drive-root and UNC tests immediately above this assertion are the correct Windows coverage and should remain.
+
+**Recommended fix:** compile the POSIX breadcrumb assertions only on non-Windows platforms. Keep Windows drive-root and UNC tests unconditional in Windows CI. Add assertions for each Windows breadcrumb's label and full path, including the drive root and UNC share root, not just the final count.
+
+#### 3. APNG animated preview — `tests/test_decoder_smoke.c:289`
+
+Observed assertion:
+```c
+DM_CHECK(media.is_animated);
+```
+
+The test has already written a synthetic two-frame APNG, passed `dm_probe_png_is_apng()`, and returned successfully from `dm_decode_gallery_preview()`; the returned media is not marked animated. The current `decode_apng_or_png()` path attempts `decode_ffmpeg_stream()`, accepts it only if more than one frame is returned, then silently falls back to a still PNG poster and sets `is_animated=false`. The CI log does not reveal whether FFmpeg failed to open the APNG, found no usable video stream/decoder, decoded only one frame, or returned a malformed/unsupported fixture.
+
+**Recommended investigation and fix:**
+1. Make the failing test print `kind`, `frame_count`, `is_animated`, `codec_label`, APNG `acTL` frame/loop counts, and whether FFmpeg open, stream-info, decoder selection, codec open, packet read and frame receive succeeded. Use `av_strerror` for FFmpeg error codes; do not rely on a generic boolean assertion.
+2. Independently validate the synthetic fixture: PNG signature, IHDR, acTL before IDAT, exact frame count, monotonically correct APNG sequence numbers, fcTL/fdAT lengths, zlib payloads, CRCs, and IEND. Add a known-good APNG fixture from an independent encoder if feasible.
+3. Instrument the FFmpeg path to report the selected input format, stream codec ID/name, decoder name, decoded frame count and frame PTS. Confirm the Windows vcpkg FFmpeg build includes the APNG demuxer/decoder; the manifest currently enables avcodec/avformat/core/swresample/swscale, but CI logs alone do not prove the APNG decoder was selected.
+4. Preserve still-PNG decoding for ordinary PNG and explicit one-frame thumbnail requests. For a gallery request on a file already identified as animated APNG, do not silently report a successful animated preview when the animation decoder failed; return an explicit preview failure or a clearly surfaced poster-only fallback state.
+5. Add tests for a valid two-frame APNG (two distinct decoded frames and positive timing), still PNG, one-frame poster request, malformed chunk/CRC, truncated animation, and missing decoder. Verify the fallback policy for each.
+6. Do not mark APNG support complete until the Windows test proves at least two decoded frames with valid timing.
+
+#### 4. Confirmed GIF use-after-free — `native/src/dm_decoder.c:537-550`
+
+Source review confirms this order:
+- `loop_count` is extracted while the GIF object is alive.
+- `DGifCloseFile(gif, &gif_err)` releases the GIF object.
+- The result assignment then reads `gif->ImageCount` to compute `out->is_animated`.
+
+**Recommended fix:** copy `gif->ImageCount` into a local before close and compute `is_animated` before `DGifCloseFile()`. Never dereference `gif` after close. Preserve the existing decoded-frame count check, and audit every early-return path so the GIF handle and file are each closed exactly once. Add valid two-frame, one-frame, truncated and corrupt GIF tests. Run under an available memory checker/AddressSanitizer build where supported.
+
+### Required repair order
+
+1. Correct the two platform-conditional test expectations; retain explicit Windows drive/UNC coverage.
+2. Add APNG diagnostic output and establish whether the fixture or FFmpeg stream/decode path is responsible. Fix the actual cause, not the assertion threshold or test expectation.
+3. Fix the confirmed GIF use-after-free and add malformed-input cleanup tests.
+4. Run the focused tests first:
+   - `ctest --test-dir build -R test_paths_and_formats --output-on-failure`
+   - `ctest --test-dir build -R test_navigation_quicklook --output-on-failure`
+   - `ctest --test-dir build -R test_decoder_smoke --output-on-failure`
+5. Run all five CTest suites on Windows MSVC/Ninja, then verify install, DLL dependencies, `--self-check`, packaged docs/defaults, portable ZIP and artifact upload.
+6. Only then update the status to Windows-CI-verified or release-verified.
+
+### UI and product requirements that remain separate from this CI repair
+
+Do not use a green unit-test result as proof of visual desktop quality. After the CI blockers are fixed, manually verify the native Win32 workspace at common DPI scales and window sizes: navigation/inspector resizing, toolbar overflow and customization, settings persistence after restart, gallery preview pacing/muting, selection changes while preview jobs are queued, Quick Look handoff, and shutdown while background work is active. Keep these manual checks separate from CTest claims.
+
+The previously recorded product gaps remain open until implemented and verified: audio waveform/VU visualization, JPEG/common still-image support, optional DJV/Everything/Browse Location actions, and the decision on folder-local hidden `.Xcache` versus the current application-level SQLite cache. Do not silently change cache ownership or migrate user data as part of the CI fix.

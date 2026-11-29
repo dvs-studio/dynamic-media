@@ -1,3 +1,14 @@
+## 2026-11-29 — Run #25 repeats Windows CTest failures; repair queue audited
+- Inspected Windows Actions Run [#25](https://github.com/dvs-studio/dynamic-media/actions/runs/46276958650), commit `cb6625f94c38606130cce1d48e642b959da976ce`, job `141391697899`, and the complete job log.
+- Confirmed MSVC/Ninja CMake configuration and native compilation/linking passed for the executable/core and all five CTest targets.
+- CTest passed 2/5 and failed 3/5: unconditional POSIX absolute path assertion at `tests/test_paths_and_formats.c:170`; POSIX breadcrumb expectation at `tests/test_navigation_quicklook.c:95`; APNG gallery result not animated at `tests/test_decoder_smoke.c:289`.
+- Compared Run #17's source commit to Run #25: the eight intervening commits modified Markdown documentation only. Run #25 repeats the same source/test failures; no source repair occurred between these runs.
+- Confirmed source-level GIF use-after-free in `native/src/dm_decoder.c`: `gif->ImageCount` is read after `DGifCloseFile()`. Recommended caching metadata and computing `is_animated` before close, plus malformed-input cleanup tests.
+- Classified Run #1 as the already-corrected Visual Studio generator-discovery failure; Runs #2–#13 and #18–#24 as concurrency cancellations; Runs #14–#16 as successful earlier revisions.
+- Updated `AGENTS.md`, `docs/AI_HANDOVER.md`, `docs/BUILD_DIAGNOSTICS.md`, `docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md`, and `docs/BUILD_AND_RELEASE.md` with the exact findings, source-grounded fix recommendations, repair order and current CI truth.
+- No C source, test, CMake, vcpkg manifest or workflow changes were made. No fixes are claimed as implemented.
+- **Status:** native Windows compilation/link verified; CTest 2/5; install, runtime self-check, ZIP and artifact upload not verified.
+ 
 ## 2026-11-29 — Windows Run #17 compiled successfully; CTest exposed 3 failures
 - Audited commit [`05bd6080036ba9018039c33f998a6e7cb7a39f1b`](https://github.com/dvs-studio/dynamic-media/commit/05bd6080036ba9018039c33f998a6e7cb7a39f1b) and Windows Actions [Run #17](https://github.com/dvs-studio/dynamic-media/actions/runs/46271425321).
 - MSVC/Ninja compiled and linked `DynamicMedia.exe`, the native core/shared target and all five test executables.
