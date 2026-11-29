@@ -59,3 +59,12 @@ Delete an existing build directory before changing generators; a CMake cache can
   - https://github.com/QL-Win/QuickLook/wiki/Develop,-build-and-integrate#integrating-with-file-managers
   `dm_quicklook.c` supports configurable `Bridge.exe` / `QuickLook.exe` paths, prefers `Bridge.exe` under `Auto`, quotes file paths strictly for Windows `CommandLineToArgvW`, and passes only full absolute paths on Spacebar or toolbar invocation.
 
+
+
+## Dependency and decoder status correction — 2026-11-29
+
+The Windows Run #17 result means APNG decoding must not be treated as verified: `test_decoder_smoke` failed to recognize/decode the synthetic multi-frame APNG fixture as animated. First confirm the existing FFmpeg build's APNG demuxer/decoder behavior. Add a new dependency only if the shipped FFmpeg path cannot be made reliable and only after documenting licensing, vcpkg port, CMake target and runtime DLL implications.
+
+A separate source audit found that the GIF path reads `gif->ImageCount` after `DGifCloseFile()`; this is an object-lifetime defect, not a missing dependency. Fix ownership/cleanup in source and add regression tests before considering GIF stable.
+
+No new external dependency is recommended for the missing audio visualization or optional DJV/Everything integrations until their exact lightweight interface requirements are designed. QuickLook and DJV/Everything should remain optional user-installed integrations, not required CI dependencies.
