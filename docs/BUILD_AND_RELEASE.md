@@ -1,46 +1,65 @@
 # Build and Release Guide — Dynamic Media (Windows x64)
 
-## Windows CI generator
+## Selected Windows CI build strategy
 
-The Windows workflow initializes the MSVC x64 compiler environment through ilammy/msvc-dev-cmd@v1. It also installs CMake and Ninja. The native CI configuration should use Ninja rather than asking CMake to discover a Visual Studio IDE instance.
+**Decision:** Use MSVC x64 with the Ninja CMake generator. The workflow initializes MSVC through `ilammy/msvc-dev-cmd@v1`, and Ninja is installed by the CMake setup action. Ninja avoids the Visual Studio IDE instance discovery failure seen in the first CI run while retaining the same Microsoft compiler and C17 target.
 
-From a clean build directory:
+The workflow correction is committed in [`ec75d1d`](https://github.com/dvs-studio/dynamic-media/commit/ec75d1d4fa1b99c80bad485e5d2dbf4a62749b5d). It is awaiting a fresh CI run; do not yet treat the native build as verified.
 
-    if (Test-Path build) { Remove-Item build -Recurse -Force }
-    cmake -S . -B build -G Ninja -DCMAKE_MAKE_PROGRAM=ninja -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_INSTALL_PREFIX="$PWD\package"
-    cmake --build build --parallel
-    $env:PATH = "$PWD\build\vcpkg_installed\x64-windows\bin;$env:PATH"
-    ctest --test-dir build --output-on-failure
-    cmake --install build --prefix package
+## Local Windows build
 
-Ninja is single-configuration, so set CMAKE_BUILD_TYPE=Release at configure time. Delete the build directory when changing generators because CMake caches the generator selection.
+Prerequisites:
+- Windows x64
+- MSVC x64 developer-command environment
+- CMake and Ninja on PATH
+- Git and vcpkg, with `VCPKG_ROOT` set
+- Repository vcpkg manifest and pinned baseline
 
-## Current CI blocker — 2026-11-29
+From the repository root, in PowerShell:
 
-The first Windows workflow run [#1](https://github.com/dvs-studio/dynamic-media/actions/runs/46256502329) failed at Configure project. CMake reported:
+```powershell
+if (Test-Path "build") {
+  Remove-Item "build" -Recurse -Force
+}
 
-    CMake Error at CMakeLists.txt:3 (project):
-      Generator
-        Visual Studio 17 2022
-      could not find any instance of Visual Studio.
+cmake -S . -B build `
+  -G Ninja `
+  -DCMAKE_MAKE_PROGRAM=ninja `
+  -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+  -DVCPKG_TARGET_TRIPLET=x64-windows `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DBUILD_TESTING=ON `
+  -DCMAKE_INSTALL_PREFIX="$PWD\package"
 
-The log confirms MSVC setup succeeded and cl.exe reported version 19.52.37029 for x64. CMake 4.5.1 and Ninja were installed. vcpkg completed all requested dependency installations in approximately 19 minutes. CMake then failed because the workflow explicitly requested the Visual Studio 2022 generator, which it could not discover.
+cmake --build build --parallel
 
-This is a CMake generator-discovery/configuration failure, not a C17 compile failure. No C source compilation began. The proposed correction is -G Ninja using the existing MSVC environment. Keep the strict C17 project definition and current vcpkg manifest/triplet.
+$env:PATH = "$PWD\build\vcpkg_installed\x64-windows\bin;$env:PATH"
+ctest --test-dir build --output-on-failure
 
-**The workflow file has not yet been changed and this proposal has not been CI-verified.** Build, tests, installation, runtime self-check, archive creation, and artifact upload were skipped. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md) for the exact run/job identifiers and verification checklist.
+cmake --install build --prefix package
+```
 
-## Local prerequisites
+Ninja is single-configuration, so select Release during configuration with `CMAKE_BUILD_TYPE`. Remove the build directory before switching generators because CMake caches the generator in its build tree.
 
-- MSVC x64 compiler environment
-- CMake 3.21+ and Ninja on PATH
-- Git and vcpkg with VCPKG_ROOT set
-- Dependencies declared in vcpkg.json
+## Original CI failure and correction
 
-Initialize the MSVC x64 developer environment before invoking CMake/Ninja. Do not select the Visual Studio CMake generator unless CMake can discover the Visual Studio instance.
+The first Windows run [#1](https://github.com/dvs-studio/dynamic-media/actions/runs/46256502329) failed during CMake configuration with:
+
+```text
+CMake Error at CMakeLists.txt:3 (project):
+  Generator
+    Visual Studio 17 2022
+  could not find any instance of Visual Studio.
+```
+
+The log showed successful MSVC setup and `cl.exe` availability (version 19.52.37029), successful CMake/Ninja setup, and successful installation of all declared vcpkg dependencies. The failure occurred because the workflow requested CMake's Visual Studio generator, which could not discover a Visual Studio instance. No native C source compilation began.
+
+The workflow now selects Ninja and keeps the initialized MSVC compiler environment. It also starts from a clean build directory and uses Ninja-compatible build/test commands. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
+
+**Verification status:** Workflow change committed; a fresh Windows Actions run must still pass compilation, tests, installation, runtime self-check, ZIP creation, and artifact upload before the build is declared successful.
 
 ## Runtime data and Explorer integration
 
-- .xcache database: %LOCALAPPDATA%\DynamicMedia\.xcache\xcache.db, or ./.xcache/ beside the executable when portable.flag is present.
-- Clear thumbnails with the Clear .xcache command or DynamicMedia.exe --clear-cache.
+- .xcache database: `%LOCALAPPDATA%\DynamicMedia\.xcache\xcache.db`, or `./.xcache/` beside the executable when `portable.flag` is present.
+- Clear thumbnails with the Clear .xcache command or `DynamicMedia.exe --clear-cache`.
 - Explorer context-menu integration must remain scoped to HKCU.
