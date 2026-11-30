@@ -18,7 +18,7 @@
 | libpng | Default | find_package(PNG REQUIRED) | PNG::PNG | PNG decoding and test generation |
 | sqlite3 | Default | find_package(unofficial-sqlite3 CONFIG REQUIRED) | unofficial::sqlite3::sqlite3 | SQLite .xcache database |
 
-The FFmpeg vcpkg port is configured with --disable-autodetect. Its zlib feature explicitly adds --enable-zlib; omitting that feature adds --disable-zlib. FFmpeg's APNG decoder depends on its zlib support, so zlib is required in the manifest alongside avcodec and avformat. The Windows CI diagnostic on Run #31 confirmed the APNG demuxer and stream were present but avcodec_find_decoder(AV_CODEC_ID_APNG) returned no decoder. The manifest now enables the vcpkg zlib feature; the next CI run must verify the decoder becomes available and returns multiple frames.
+The FFmpeg vcpkg port is configured with --disable-autodetect. Its zlib feature explicitly adds --enable-zlib; omitting that feature adds --disable-zlib. The APNG decoder depends on this support. Run #31 diagnosed the demuxer/stream as present but the APNG decoder as missing. The manifest was corrected to enable zlib, and [Windows Run #32](https://github.com/dvs-studio/dynamic-media/actions/runs/46396132125) passed the multi-frame APNG smoke test. Keep zlib enabled; do not remove it as an apparently unused dependency.
 
 ## Windows system libraries
 These are Windows SDK libraries and should remain system dependencies, not be copied into the portable package:
@@ -68,3 +68,7 @@ The Windows Run #17 result means APNG decoding must not be treated as verified: 
 A separate source audit found that the GIF path reads `gif->ImageCount` after `DGifCloseFile()`; this is an object-lifetime defect, not a missing dependency. Fix ownership/cleanup in source and add regression tests before considering GIF stable.
 
 No new external dependency is recommended for the missing audio visualization or optional DJV/Everything integrations until their exact lightweight interface requirements are designed. QuickLook and DJV/Everything should remain optional user-installed integrations, not required CI dependencies.
+
+## Verified APNG dependency — Windows CI Run #32 (2026-11-30)
+
+The `ffmpeg` vcpkg feature list includes `zlib` alongside `avcodec`, `avformat`, `swscale` and `swresample`. This is required because the pinned FFmpeg port disables autodetection and conditionally builds APNG decoding with zlib support. The previous failure was a missing decoder registration, not a corrupt project path. Run #32 passed the two-frame APNG smoke test and all five CTest suites. Preserve this feature and keep the APNG regression test.

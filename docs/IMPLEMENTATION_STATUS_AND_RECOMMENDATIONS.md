@@ -174,3 +174,17 @@ Run #1 was a CMake Visual Studio generator-discovery failure and is addressed by
 ### UI verification boundary
 
 The existing native UI implementation still needs manual Windows checks after the CI blockers are resolved: resize/DPI behavior, nav and inspector pane dragging, toolbar overflow/customization, settings persistence, preview timing/muting, stale-worker rejection on rapid selection/folder changes, Quick Look launch and safe shutdown while preview work is active. CTest does not prove these interactive behaviours. Keep outstanding audio visualization, still-image format coverage, optional shell integrations and cache-location requirements in the feature backlog rather than claiming them complete.
+
+## CI repair status update — 2026-11-30 (Run #32)
+
+The earlier Run #25 three-suite failure is resolved on the verified main revision. [Windows Run #32](https://github.com/dvs-studio/dynamic-media/actions/runs/46396132125) passed CMake configuration, MSVC/Ninja compilation/link, all 5/5 CTest executables, installation, runtime self-check, package checks, ZIP creation and artifact upload.
+
+| Area | Verified correction | Current state |
+|---|---|---|
+| Windows absolute-path tests | POSIX-only assertion guarded by `#ifndef _WIN32`; drive/UNC tests retained | CI verified |
+| Windows breadcrumb tests | POSIX-root assertion guarded; Windows drive/UNC cases retained | CI verified |
+| APNG decoder | FFmpeg vcpkg `zlib` feature enabled; APNG stream selection and decoder diagnostics retained | Two-frame smoke test passed |
+| GIF lifetime | Image count cached before `DGifCloseFile()`; no post-close handle read | Included in passing decoder suite |
+| CI diagnostics | Job summary and downloadable report artifact | Upload verified |
+
+Do not close the separate UI/product backlog based on CTest. Outstanding manual and feature work remains listed above, especially visual DPI/resizing, animated preview playback under real workloads, audio visualization, optional integrations and cache-location policy.

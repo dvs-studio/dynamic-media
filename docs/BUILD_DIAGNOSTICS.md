@@ -245,3 +245,30 @@ The pinned vcpkg FFmpeg port uses --disable-autodetect. Its zlib feature adds --
 - GIF animation count is cached before DGifCloseFile(), eliminating the confirmed post-close object access.
 - APNG failure diagnostics now report the demuxer, stream type, codec ID, disposition and decoder availability.
 - Do not mark APNG complete until the next Windows CI run passes the multi-frame smoke test and release packaging.
+
+
+
+## Verified Windows CI — Run #32 (2026-11-30)
+
+**Current status: Windows x64 CI GREEN for the exact commit below.** This section supersedes earlier pending/failing Run #25 repair queues; those remain historical evidence.
+
+- Run: [Windows x64 Run #32](https://github.com/dvs-studio/dynamic-media/actions/runs/46396132125), ID `46396132125`.
+- Verified commit: `457cd4f8ceda3bc0b07367f9d52b5a9acf8b0bb1`.
+- Toolchain: MSVC x64 + Ninja + vcpkg, strict ISO C17.
+- CMake configure and native application compile/link: passed.
+- All five CTest executables: passed (5/5).
+- Install, runtime dependency/self-check, packaged docs/defaults verification, portable ZIP creation and artifact upload: passed.
+- Diagnostic artifact: `dynamic-media-ci-diagnostics-32`.
+- Portable Windows artifact: `Dynamic-Media-Windows-x64`.
+
+### Repairs validated by Run #32
+
+1. **Windows path tests:** POSIX-only `/tmp/clip.mp4` and `/home/artist/clips` assertions are guarded out on Windows. Drive-root and UNC path coverage remains active; production Windows path semantics were not weakened.
+2. **APNG decoder availability:** the vcpkg FFmpeg manifest enables the `zlib` feature. The pinned FFmpeg port disables autodetection; enabling zlib builds/registers the APNG decoder. Earlier diagnostics showed the APNG demuxer and video stream existed but the decoder was missing. Run #32 passes the synthetic two-frame APNG smoke test.
+3. **APNG stream selection and diagnostics:** APNG decoding can select the APNG video stream, including an attached-picture stream where appropriate. Failure diagnostics report demuxer, stream, codec and decoder details.
+4. **GIF object lifetime:** `gif->ImageCount` is cached while the giflib handle is alive and used after `DGifCloseFile()`; the closed handle is not dereferenced.
+5. **CI reporting:** the workflow emits a job summary and uploads a diagnostic bundle alongside the portable application ZIP.
+
+### Remaining product validation
+
+This run proves the Windows CI build/test/package path, not visual correctness on every Windows version, DPI scale or display. Manually verify Win32 navigation, resizing, toolbar overflow/customization, Settings persistence, animated preview timing, stale-worker rejection, QuickLook handoff and shutdown during background work. Audio waveform/VU, broader still-image format coverage, optional DJV/Everything/Browse Location integrations, and the folder-local hidden `.Xcache` requirement remain separate backlog items. Any later source/dependency/workflow change requires a new successful Windows run.
