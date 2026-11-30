@@ -54,6 +54,9 @@ typedef enum DmCommandId {
     DM_CMD_QUICKLOOK = 112,
     DM_CMD_CUSTOMIZE_TOOLBAR = 113,
     DM_CMD_SETTINGS = 114,
+    DM_CMD_BROWSE_LOCATION = 115,
+    DM_CMD_DJV = 116,
+    DM_CMD_EVERYTHING = 117,
     DM_CMD_SEPARATOR = 199
 } DmCommandId;
 
@@ -137,11 +140,13 @@ typedef struct DmSettings {
     bool show_muted_badge;
     bool restart_on_reenter;
 
-    /* QuickLook */
+    /* QuickLook & External Tools */
     bool quicklook_enabled;
     char quicklook_exe_path[DM_MAX_PATH];
     char quicklook_bridge_path[DM_MAX_PATH];
     DmQuickLookMethod quicklook_method;
+    char djv_exe_path[DM_MAX_PATH];
+    char everything_exe_path[DM_MAX_PATH];
 
     /* Toolbar */
     DmCommandId toolbar_items[DM_MAX_TOOLBAR_ITEMS];

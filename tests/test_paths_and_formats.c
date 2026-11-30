@@ -95,16 +95,30 @@ int main(void) {
 
     /* Non-video exclusions */
     static const char *const kNonVideos[] = {
-        "track.mp3", "voice.wav", "album.flac", "photo.jpg", "notes.txt", "noext", ""
+        "track.mp3", "voice.wav", "album.flac", "photo.jpg", "frame.bmp", "plate.tiff", "notes.txt", "noext", ""
     };
     for (size_t i = 0; i < sizeof(kNonVideos) / sizeof(kNonVideos[0]); ++i) {
         DM_CHECK(!dm_is_video_candidate_ext(kNonVideos[i]));
+    }
+
+    /* Audio extensions */
+    static const char *const kAudioFiles[] = {
+        "a.mp3", "b.WAV", "c.flac", "d.ogg", "e.opus", "f.aac", "g.m4a", "h.wma", "i.aiff", "j.aif"
+    };
+    for (size_t i = 0; i < sizeof(kAudioFiles) / sizeof(kAudioFiles[0]); ++i) {
+        DM_CHECK(dm_is_audio_ext(kAudioFiles[i]));
+        DM_CHECK(dm_detect_media_kind(kAudioFiles[i]) == DM_MEDIA_AUDIO);
     }
 
     DM_CHECK(dm_detect_media_kind("anim.gif") == DM_MEDIA_GIF);
     DM_CHECK(dm_detect_media_kind("sprite.WEBP") == DM_MEDIA_WEBP);
     DM_CHECK(dm_detect_media_kind("frame.png") == DM_MEDIA_PNG);
     DM_CHECK(dm_detect_media_kind("loop.apng") == DM_MEDIA_APNG);
+    DM_CHECK(dm_detect_media_kind("photo.jpg") == DM_MEDIA_JPEG);
+    DM_CHECK(dm_detect_media_kind("photo.JPEG") == DM_MEDIA_JPEG);
+    DM_CHECK(dm_detect_media_kind("sprite.bmp") == DM_MEDIA_BMP);
+    DM_CHECK(dm_detect_media_kind("plate.tif") == DM_MEDIA_TIFF);
+    DM_CHECK(dm_detect_media_kind("plate.TIFF") == DM_MEDIA_TIFF);
     DM_CHECK(dm_detect_media_kind("notes.txt") == DM_MEDIA_UNKNOWN);
     DM_CHECK(dm_detect_media_kind("") == DM_MEDIA_UNKNOWN);
 
@@ -113,13 +127,37 @@ int main(void) {
     DM_CHECK(dm_is_animatable_kind(DM_MEDIA_WEBP));
     DM_CHECK(dm_is_animatable_kind(DM_MEDIA_APNG));
     DM_CHECK(!dm_is_animatable_kind(DM_MEDIA_PNG));
+    DM_CHECK(!dm_is_animatable_kind(DM_MEDIA_JPEG));
+    DM_CHECK(!dm_is_animatable_kind(DM_MEDIA_BMP));
+    DM_CHECK(!dm_is_animatable_kind(DM_MEDIA_TIFF));
+    DM_CHECK(!dm_is_animatable_kind(DM_MEDIA_AUDIO));
     DM_CHECK(!dm_is_animatable_kind(DM_MEDIA_FOLDER));
     DM_CHECK(!dm_is_animatable_kind(DM_MEDIA_UNKNOWN));
+
+    DM_CHECK(dm_is_still_image_kind(DM_MEDIA_PNG));
+    DM_CHECK(dm_is_still_image_kind(DM_MEDIA_JPEG));
+    DM_CHECK(dm_is_still_image_kind(DM_MEDIA_BMP));
+    DM_CHECK(dm_is_still_image_kind(DM_MEDIA_TIFF));
+    DM_CHECK(!dm_is_still_image_kind(DM_MEDIA_VIDEO));
+    DM_CHECK(!dm_is_still_image_kind(DM_MEDIA_AUDIO));
+
+    DM_CHECK(dm_is_audio_kind(DM_MEDIA_AUDIO));
+    DM_CHECK(!dm_is_audio_kind(DM_MEDIA_VIDEO));
 
     DM_CHECK(strcmp(dm_media_kind_label(DM_MEDIA_VIDEO), "VIDEO") == 0);
     DM_CHECK(strcmp(dm_media_kind_label(DM_MEDIA_WEBP), "WEBP") == 0);
     DM_CHECK(strcmp(dm_media_kind_label(DM_MEDIA_APNG), "APNG") == 0);
+    DM_CHECK(strcmp(dm_media_kind_label(DM_MEDIA_JPEG), "JPEG") == 0);
+    DM_CHECK(strcmp(dm_media_kind_label(DM_MEDIA_BMP), "BMP") == 0);
+    DM_CHECK(strcmp(dm_media_kind_label(DM_MEDIA_TIFF), "TIFF") == 0);
+    DM_CHECK(strcmp(dm_media_kind_label(DM_MEDIA_AUDIO), "AUDIO") == 0);
     DM_CHECK(strcmp(dm_media_kind_label(DM_MEDIA_FOLDER), "FOLDER") == 0);
+
+    DM_CHECK(dm_is_xcache_dir_name(".Xcache"));
+    DM_CHECK(dm_is_xcache_dir_name(".xcache"));
+    DM_CHECK(dm_is_xcache_dir_name(".XCACHE"));
+    DM_CHECK(!dm_is_xcache_dir_name("xcache"));
+    DM_CHECK(!dm_is_xcache_dir_name(".git"));
 
     /* Still PNG vs APNG header probe */
     char still_png[DM_MAX_PATH];
@@ -150,6 +188,14 @@ int main(void) {
     DM_CHECK(strcmp(norm, "C:/Assets/Renders") == 0);
 #endif
 
+    char folder_xcache[DM_MAX_PATH];
+    DM_CHECK(dm_resolve_folder_xcache_root("C:/Assets/Renders/", folder_xcache, sizeof(folder_xcache)));
+#ifdef _WIN32
+    DM_CHECK(strcmp(folder_xcache, "C:\\Assets\\Renders\\.Xcache") == 0);
+#else
+    DM_CHECK(strcmp(folder_xcache, "C:/Assets/Renders/.Xcache") == 0);
+#endif
+
     char base[DM_MAX_PATH];
     DM_CHECK(dm_path_basename(norm, base, sizeof(base)));
     DM_CHECK(strcmp(base, "Renders") == 0);
@@ -166,7 +212,11 @@ int main(void) {
 #endif
 
     DM_CHECK(dm_path_is_absolute("C:\\Assets\\clip.mp4"));
+    DM_CHECK(dm_path_is_absolute("D:\\"));
     DM_CHECK(dm_path_is_absolute("\\\\server\\share\\clip.mp4"));
+    DM_CHECK(!dm_path_is_absolute("\\\\"));
+    DM_CHECK(!dm_path_is_absolute("\\\\server"));
+    DM_CHECK(!dm_path_is_absolute("\\\\server\\"));
 #ifndef _WIN32
     /* POSIX-rooted paths are platform-specific; Windows expectations are covered above. */
     DM_CHECK(dm_path_is_absolute("/tmp/clip.mp4"));

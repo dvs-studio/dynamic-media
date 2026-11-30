@@ -73,7 +73,7 @@ const PIPELINE_STAGES: PipelineStage[] = [
     title: '05. Automated CTest Verification',
     command: 'ctest --test-dir build --output-on-failure',
     detail:
-      'Executes test_paths_and_formats, test_navigation_quicklook, test_settings_and_layout, test_db_and_xcache, and test_decoder_smoke with vcpkg x64-windows runtime DLLs on PATH.',
+      'Executes test_paths_and_formats, test_navigation_quicklook, test_settings_and_layout, test_db_and_xcache, and test_decoder_smoke (APNG, WebP, GIF, JPEG/BMP/TIFF, WAV waveform, folder-local .Xcache, DJV/Everything) with vcpkg DLLs on PATH.',
   },
   {
     id: 'install-verify',
@@ -121,11 +121,11 @@ const INITIAL_BOOKMARKS: DemoBookmark[] = [
 ];
 
 const DEPENDENCIES = [
-  {port: 'ffmpeg', features: 'avcodec, avformat, swscale, swresample', target: '${FFMPEG_LIBRARIES}', role: 'Video frame decode & BGRA scaling'},
+  {port: 'ffmpeg', features: 'avcodec, avformat, swscale, swresample, zlib', target: '${FFMPEG_LIBRARIES}', role: 'Video, APNG, JPEG/BMP/TIFF & audio waveform decode'},
   {port: 'libwebp', features: 'default (libwebpmux, nearlossless, simd)', target: 'WebP::webp, WebP::webpdemux', role: 'Static & animated WebP playback'},
   {port: 'giflib', features: 'default', target: 'GIF::GIF', role: 'GIF frame & disposal compositing'},
   {port: 'libpng', features: 'default (+ zlib)', target: 'PNG::PNG', role: 'PNG RGBA/BGRA decode & smoke tests'},
-  {port: 'sqlite3', features: 'default', target: 'unofficial::sqlite3::sqlite3', role: '.xcache/xcache.db & bookmarks store'},
+  {port: 'sqlite3', features: 'default', target: 'unofficial::sqlite3::sqlite3', role: 'Folder-local hidden .Xcache & bookmarks store'},
 ];
 
 const ACCEPTANCE_ROWS = [
@@ -140,7 +140,7 @@ const ACCEPTANCE_ROWS = [
   {id: 9, item: 'Verifies isolated System32 self-check & nonempty ZIP', state: 'Configured'},
   {id: 10, item: 'Publishes Dynamic-Media-Windows-x64 GitHub artifact', state: 'Configured'},
   {id: 11, item: 'Maintenance rules documented in AGENTS.md & docs/*', state: 'Ready in repo'},
-  {id: 12, item: 'Observe live CI pass on GitHub after git push', state: 'Awaiting push'},
+  {id: 12, item: 'Run #32 green on 457cd4f; re-verify post-#32 features on push', state: 'Awaiting push'},
 ];
 
 export default function App() {
@@ -283,9 +283,9 @@ export default function App() {
               <p className="text-xs font-medium text-slate-400">
                 Windows x64 Native C17 Workspace
                 <span className="mx-2 text-slate-600" aria-hidden="true">·</span>
-                FFmpeg + WebP + GIF + PNG
+                FFmpeg + WebP + GIF + PNG + Audio VU
                 <span className="mx-2 text-slate-600" aria-hidden="true">·</span>
-                SQLite .xcache
+                Hidden .Xcache
               </p>
               <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-100 [text-wrap:balance]">
                 Low-lag live media inspection with automated Windows x64 GitHub releases.
@@ -347,17 +347,17 @@ export default function App() {
               <li className="flex items-start gap-3">
                 <Layers className="mt-0.5 h-4 w-4 text-blue-400 shrink-0" aria-hidden="true" />
                 <span>
-                  <strong className="font-medium text-slate-100">Live In-Place Reload</strong> —{' '}
-                  <code className="font-mono text-xs text-slate-200">ReadDirectoryChangesW</code> invalidates edited
-                  assets and refreshes thumbnails without lagging the UI.
+                  <strong className="font-medium text-slate-100">Live 5s Silent Previews &amp; Audio VU</strong> —{' '}
+                  Videos, APNG, WebP, GIF, JPEG/BMP/TIFF, and non-baked audio waveform/VU cards with optional QuickLook,
+                  Browse Location, DJV, and Everything Search.
                 </span>
               </li>
               <li className="flex items-start gap-3">
                 <Database className="mt-0.5 h-4 w-4 text-blue-400 shrink-0" aria-hidden="true" />
                 <span>
-                  <strong className="font-medium text-slate-100">.xcache Purge Controls</strong> — One-click clear
-                  deletes all <code className="font-mono text-xs text-slate-200">.dmthumb</code> files and vacuums{' '}
-                  <code className="font-mono text-xs text-slate-200">xcache.db</code>.
+                  <strong className="font-medium text-slate-100">Folder-Local Hidden .Xcache</strong> — Skips unchanged
+                  folders, bakes incremental entries with cancelable loading banner, falls back cleanly on read-only
+                  media, and purges without touching bookmarks.
                 </span>
               </li>
             </ul>

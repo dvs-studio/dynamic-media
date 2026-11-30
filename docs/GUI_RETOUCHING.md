@@ -44,6 +44,9 @@ All top-bar actions use unified owner-drawn rectangles solved in `dm_ui_compute_
 | `112` | `DM_CMD_QUICKLOOK` | `quicklook` | Launch configured external `Bridge.exe` / `QuickLook.exe` (`Space` shortcut). |
 | `113` | `DM_CMD_CUSTOMIZE_TOOLBAR` | `customize_toolbar` | Open native drag-reorderable Customize Toolbar dialog (`dm_dialogs.c`). |
 | `114` | `DM_CMD_SETTINGS` | `settings` | Open native 11-category Settings window (`dm_dialogs.c`, `Ctrl+,`). |
+| `115` | `DM_CMD_BROWSE_LOCATION` | `browse_location` | Open containing directory in Windows Explorer (`explorer.exe /select`). |
+| `116` | `DM_CMD_DJV` | `djv` | Open selected media or detected image sequence in optional DJV viewer. |
+| `117` | `DM_CMD_EVERYTHING` | `everything` | Launch optional Everything Search scoped to active folder / query. |
 | `199` | `DM_CMD_SEPARATOR` | `separator` | Vertical separator in toolbar layout. |
 
 ### Shell Layout & Views (`dm_ui_layout.c` + `dm_main.c`)
@@ -53,19 +56,20 @@ All top-bar actions use unified owner-drawn rectangles solved in `dm_ui_compute_
    - Hosts Win32 `SysTreeView32` styled dark showing Quick Access bookmarks, logical Drives (`GetLogicalDrives`), optional Network entries, and lazy-expanded subdirectories. Dragging `nav_splitter_rect` resizes `settings.nav_width`.
 3. **Central Gallery (`gallery_rect`)**:
    - **Bookmarks Homepage (`DM_VIEW_HOME`)**: Displays pinned Quick Access cards (with item count + unpin hit zone) plus available drive cards.
-   - **Active Folder (`DM_VIEW_FOLDER`)**: Displays subfolders (`DM_MEDIA_FOLDER`) and media items sorted/filtered via `dm_navigation.c`. Eligible visible animated cards (`DM_MEDIA_WEBP`, `DM_MEDIA_GIF`, `DM_MEDIA_APNG`, `DM_MEDIA_VIDEO`) animate silently for the **first 5 seconds** (`DM_GALLERY_PREVIEW_MAX_MS = 5000`) under `dm_preview_scheduler.c` (capped at 4 concurrent decode jobs and 128 MB live buffer budget). Videos stop and hold their final frame cleanly rather than looping.
-   - Scroll calculations and hit testing share `layout.cards_top_offset` and `dm_ui_card_rect` / `dm_ui_hit_test_card` so click and hover targets stay locked at any DPI, density, or tile size.
+   - **Active Folder (`DM_VIEW_FOLDER`)**: Displays subfolders (`DM_MEDIA_FOLDER`) and media items sorted/filtered via `dm_navigation.c` (`.Xcache` directories are hidden from both tree and gallery). Eligible visible animated cards (`DM_MEDIA_WEBP`, `DM_MEDIA_GIF`, `DM_MEDIA_APNG`, `DM_MEDIA_VIDEO`) animate silently for the **first 5 seconds** (`DM_GALLERY_PREVIEW_MAX_MS = 5000`) under `dm_preview_scheduler.c` (capped at 4 concurrent decode jobs and 128 MB live buffer budget). Videos stop and hold their final frame cleanly rather than looping. Still images include `DM_MEDIA_PNG`, `DM_MEDIA_JPEG`, `DM_MEDIA_BMP`, `DM_MEDIA_TIFF`; `DM_MEDIA_AUDIO` renders an in-memory 48-bin waveform + animated L/R VU meter on hover/selection (`vu_phase` dirty-rect updates) without writing baked video thumbnails or playing gallery audio.
+   - **Preparation Banner (`show_prep_banner`)**: When incremental folder `.Xcache` thumbnails are being baked, `dm_ui_compute_layout` reserves `38px` scaled `cards_top_offset` so `Preparing folder .Xcache: X / Y [Cancel]` never overlaps row 0 cards. Clicking `[Cancel]` immediately navigates back to the prior folder or Home while allowing already-started workers to finish safely.
+   - Scroll calculations and hit testing share `layout.cards_top_offset` and `dm_ui_card_rect` / `dm_ui_hit_test_card` (plus right-click context menu for QuickLook, Browse Location, DJV, Everything) so click and hover targets stay locked at any DPI, density, or tile size.
 4. **Optional Right Inspector (`inspector_rect` + `inspector_splitter_rect`) & Status Bar (`status_bar_rect`)**:
-   - Shows selected item metadata, muted stage preview (`StretchDIBits`), codec/resolution/frame summary, and QuickLook/Refresh/Open actions. Dragging `inspector_splitter_rect` resizes `settings.inspector_width`.
+   - Shows selected item metadata, muted stage preview (`StretchDIBits` or audio waveform + L/R VU), codec/resolution/frame/sample summary, and `QuickLook`, `Reveal`, `Open DJV`, `Everything` action buttons. Dragging `inspector_splitter_rect` resizes `settings.inspector_width`.
 
 ### Double-Buffered Painting, Dirty Rects & Threading Contract
 - `WM_ERASEBKGND` returns `1` and `WM_PAINT` draws everything into a persistent off-screen memory DC (`CreateCompatibleDC` / `CreateCompatibleBitmap`) resized only when client dimensions grow or change, blitting once per paint pass.
-- Animation timer ticks (`ID_TIMER_ANIM = 2001`, 16ms–30ms cadence while visible/focused) call `InvalidateRect(hwnd, &rc, FALSE)` ONLY for visible gallery card rectangles whose decoded frame index actually advanced plus the inspector stage rect when active — avoiding full-window repaints.
-- Background thumbnail workers (`thumb_worker_proc`) and gallery preview workers (`preview_worker_proc`) validate a 3-token generation/epoch/request tuple (`folder_generation`, `view_epoch`, `request_id`) before committing bitmaps or frames, and drain `active_workers` cleanly on shutdown before closing SQLite.
+- Animation timer ticks (`ID_TIMER_ANIM = 2001`, 16ms–30ms cadence while visible/focused) call `InvalidateRect(hwnd, &rc, FALSE)` ONLY for visible gallery card rectangles whose decoded frame index or audio `vu_phase` actually changed plus the inspector stage rect when active — avoiding full-window repaints.
+- Background thumbnail workers (`thumb_worker_proc`, opening thread-local DB handles cleanly against the folder-local hidden `.Xcache` or app fallback DB) and gallery preview/waveform workers validate a 3-token generation/epoch/request tuple (`folder_generation`, `view_epoch`, `request_id`) before committing bitmaps or frames, and drain `active_workers` cleanly on shutdown before closing SQLite.
 
 ### Native Settings & Toolbar Dialogs (`native/src/dm_dialogs.c`)
-- **Settings Window (`dm_open_settings_dialog`)**: Dark Win32 modal-owner window covering all 11 categories (`General`, `Appearance`, `Navigation`, `Gallery Preview`, `QuickLook`, `Toolbar`, `Cache`, `Explorer`, `Shortcuts`, `Diagnostics`, `About`), category reset + full reset, browse dialogs (`SHBrowseForFolderW` / `GetOpenFileNameW`), instant `.xcache` purge (`dm_db_clear_all_thumbnails`), `HKCU` shell verb toggle (`dm_shell.c`), and `Apply` / `OK` / `Cancel` persistence to SQLite `app_settings`.
-- **Customize Toolbar Dialog (`dm_open_toolbar_dialog`)**: Side-by-side available vs active commands with Add, Remove, Add Separator, Move Up/Down, pointer drag-reorder, and Reset Defaults.
+- **Settings Window (`dm_open_settings_dialog`)**: Dark Win32 modal-owner window covering all 11 categories (`General`, `Appearance`, `Navigation`, `Gallery Preview`, `QuickLook & Tools` including `djv_exe_path` & `everything_exe_path`, `Toolbar`, `Cache`, `Explorer`, `Shortcuts`, `Diagnostics`, `About`), category reset + full reset, browse dialogs (`SHBrowseForFolderW` / `GetOpenFileNameW`), instant `.xcache` purge (`dm_db_clear_all_thumbnails`), `HKCU` shell verb toggle (`dm_shell.c`), and `Apply` / `OK` / `Cancel` persistence to SQLite `app_settings`.
+- **Customize Toolbar Dialog (`dm_open_toolbar_dialog`)**: Side-by-side available vs active commands (`101..117, 199`) with Add, Remove, Add Separator, Move Up/Down, pointer drag-reorder, and Reset Defaults.
 
 ---
 
@@ -78,5 +82,5 @@ All top-bar actions use unified owner-drawn rectangles solved in `dm_ui_compute_
 
 ## 3. Redesign implementation notes & source status
 
-The baseline redesign specification in `DESKTOP_REDESIGN_IMPLEMENTATION.md` and `SETTINGS_MENU_SPEC.md` has been implemented in the native C17 codebase (`native/include/*.h`, `native/src/*.c`) and tested across 5 CTest executables (`tests/*.c`). Because development runs inside a Linux environment without MSVC/Windows SDK/vcpkg libraries, pure-C17 tests (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) are verified locally via `gcc -std=c17`, while Win32 GDI rendering, FFmpeg/SQLite linking, and runtime UI interaction remain pending Windows GitHub Actions build and Windows verification.
+The baseline redesign specification passed Windows x64 CI on Run #32 (`457cd4f8ceda3bc0b07367f9d52b5a9acf8b0bb1`). Subsequent P0/P1/P2 features (APNG fail-fast, GIF cleanup hardening, JPEG/BMP/TIFF stills, non-baked audio waveform/VU meter, folder-local hidden `.Xcache` with cancelable prep banner, and optional Browse Location / DJV / Everything Search integrations) are implemented in `native/` and `tests/`, with pure-C17 suites (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) passing locally on Linux (`gcc -std=c17` + ASan/UBSan). Full Windows CI and interactive Win32 desktop verification remain required after pushing to GitHub.
 

@@ -1,7 +1,7 @@
 # Dynamic Media — Complete Native Settings Menu Specification
 
 **Purpose:** Detailed design contract for the Settings interface in the native Windows desktop application.
-**Status:** Required target behavior; not yet implemented at the audit baseline.
+**Status:** Implemented in `native/src/dm_settings.c` and `native/src/dm_dialogs.c` (with pure-C17 tests passing and Windows CI Run #32 green on baseline; post-#32 `QuickLook & Tools` additions await push CI and manual desktop validation).
 **Related document:** DESKTOP_REDESIGN_IMPLEMENTATION.md.
 
 ## 1. Settings window layout and behavior
@@ -83,7 +83,7 @@ Back, Forward, Up, Home, breadcrumb navigation and editable address entry remain
 
 The segment duration and muted behavior are fixed product contracts. Do not add a setting allowing audio, full-length gallery video or video looping.
 
-## 6. QuickLook integration
+## 6. QuickLook and optional external tools
 
 | Setting | Control | Default | Required behavior |
 |---|---|---|---|
@@ -92,9 +92,11 @@ The segment duration and muted behavior are fixed product contracts. Do not add 
 | QuickLook Bridge helper | Full path field + Browse + Auto-detect | Not configured | Full Bridge.exe path for supported running-instance/Store integrations. |
 | Preferred method | Automatic / Bridge / QuickLook.exe | Automatic | Prefer supported Bridge integration; direct EXE only when compatible. |
 | Test QuickLook | Button | — | Test using selected file and report success/failure. |
+| DJV executable (`integrations.djv_exe_path`) | Full path field + Browse + Auto-detect | Not configured | Optional `djv.exe` / `djv_view.exe` for still/image-sequence review after user confirmation. |
+| Everything executable (`integrations.everything_exe_path`) | Full path field + Browse + Auto-detect | Not configured | Optional `Everything.exe` for instant path/query launch (`-path` / `-search`). |
 | Spacebar action | Fixed: Preview selected file | Space | Sends full absolute path. |
 
-The executable/helper are optional external programs. Never assume PATH or a hard-coded installation directory and never bundle either into Dynamic Media. Store Unicode-safe full paths. Follow official integration docs linked in DESKTOP_REDESIGN_IMPLEMENTATION.md.
+All external executables/helpers (`QuickLook.exe`, `Bridge.exe`, `djv.exe`, `Everything.exe`) are optional user-installed programs. Never assume PATH or bundle them into Dynamic Media or CI. Store Unicode-safe full paths and construct arguments via explicit quoting for `CreateProcessW`.
 
 ## 7. Toolbar customization
 
@@ -106,7 +108,7 @@ Available commands should include:
 - Add Bookmark and Refresh.
 - Sort, Filter and Tile Size/View Mode.
 - Toggle Navigation and Toggle Inspector.
-- QuickLook.
+- QuickLook, Browse Location, Open with DJV, and Everything Search.
 - Settings and Customize Toolbar.
 
 The dialog must contain:

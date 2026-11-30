@@ -24,7 +24,10 @@ static const DmCommandMeta kCommandRegistry[] = {
     { DM_CMD_TOGGLE_INSPECTOR,  "toggle_inspector",  "Inspector",  "Show/hide selected item inspector" },
     { DM_CMD_QUICKLOOK,         "quicklook",         "QuickLook",  "Preview selected file in QuickLook (Space)" },
     { DM_CMD_CUSTOMIZE_TOOLBAR, "customize_toolbar", "Customize",  "Customize toolbar buttons" },
-    { DM_CMD_SETTINGS,          "settings",          "Settings",   "Open Settings (Ctrl+,)" }
+    { DM_CMD_SETTINGS,          "settings",          "Settings",   "Open Settings (Ctrl+,)" },
+    { DM_CMD_BROWSE_LOCATION,   "browse_location",   "Reveal",     "Open item location in Windows Explorer" },
+    { DM_CMD_DJV,               "djv",               "DJV",        "Open clip or image sequence in DJV" },
+    { DM_CMD_EVERYTHING,        "everything",        "Everything", "Search in Everything Search" }
 };
 
 static const DmCommandId kDefaultToolbarLayout[] = {
@@ -306,6 +309,8 @@ static void init_quicklook(DmSettings *s) {
     s->quicklook_exe_path[0] = '\0';
     s->quicklook_bridge_path[0] = '\0';
     s->quicklook_method = DM_QL_METHOD_AUTO;
+    s->djv_exe_path[0] = '\0';
+    s->everything_exe_path[0] = '\0';
 }
 
 static void init_toolbar(DmSettings *s) {
@@ -499,7 +504,7 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
         return true;
     }
 
-    /* QuickLook */
+    /* QuickLook & External Tools */
     if (strcmp(key, "quicklook.enabled") == 0 && parse_bool_strict(value, &bval)) { s->quicklook_enabled = bval; return true; }
     if (strcmp(key, "quicklook.exe_path") == 0) { dm_copy_str(s->quicklook_exe_path, sizeof(s->quicklook_exe_path), value); return true; }
     if (strcmp(key, "quicklook.bridge_path") == 0) { dm_copy_str(s->quicklook_bridge_path, sizeof(s->quicklook_bridge_path), value); return true; }
@@ -509,6 +514,8 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
         else if (dm_strcasecmp_ascii(value, "auto") == 0) s->quicklook_method = DM_QL_METHOD_AUTO;
         return true;
     }
+    if (strcmp(key, "integrations.djv_exe_path") == 0) { dm_copy_str(s->djv_exe_path, sizeof(s->djv_exe_path), value); return true; }
+    if (strcmp(key, "integrations.everything_exe_path") == 0) { dm_copy_str(s->everything_exe_path, sizeof(s->everything_exe_path), value); return true; }
 
     /* Toolbar */
     if (strcmp(key, "toolbar.layout") == 0) {
@@ -629,6 +636,8 @@ static const char *const kPersistedKeys[] = {
     "quicklook.exe_path",
     "quicklook.bridge_path",
     "quicklook.preferred_method",
+    "integrations.djv_exe_path",
+    "integrations.everything_exe_path",
     "toolbar.layout",
     "cache.mode",
     "cache.thumb_max_dim",
@@ -757,6 +766,8 @@ bool dm_settings_save_store(const DmSettings *s, DmSettingSetFn set_fn, void *ct
     SET_S("quicklook.exe_path", s->quicklook_exe_path);
     SET_S("quicklook.bridge_path", s->quicklook_bridge_path);
     SET_S("quicklook.preferred_method", ql_str(s->quicklook_method));
+    SET_S("integrations.djv_exe_path", s->djv_exe_path);
+    SET_S("integrations.everything_exe_path", s->everything_exe_path);
 
     if (dm_toolbar_serialize_layout(s->toolbar_items, s->toolbar_count, buf, sizeof(buf))) {
         SET_S("toolbar.layout", buf);

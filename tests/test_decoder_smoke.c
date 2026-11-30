@@ -3,6 +3,7 @@
 
 #include <gif_lib.h>
 #include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
 #include <png.h>
 #include <webp/decode.h>
 
@@ -112,6 +113,7 @@ static void write_png_chunk(FILE *fp, const char type[4], const uint8_t *data, u
     if (len > 0 && data) fwrite(data, 1, len, fp);
 
     uint8_t *crc_buf = (uint8_t *)malloc(4u + len);
+    if (!crc_buf) return;
     memcpy(crc_buf, type, 4);
     if (len > 0 && data) memcpy(crc_buf + 4, data, len);
     uint32_t crc = crc32_bytes(crc_buf, 4u + len);
@@ -191,7 +193,7 @@ static bool write_test_apng(const char *path) {
     return true;
 }
 
-static bool write_test_gif(const char *path) {
+static bool write_test_gif_frames(const char *path, int frame_count) {
     int err = 0;
     GifFileType *gif = EGifOpenFileName(path, false, &err);
     if (!gif) return false;
@@ -215,16 +217,18 @@ static bool write_test_gif(const char *path) {
         return false;
     }
 
-    static const unsigned char kLoopSub[3] = { 0x01, 0x00, 0x00 };
-    if (EGifPutExtensionLeader(gif, APPLICATION_EXT_FUNC_CODE) != GIF_OK ||
-        EGifPutExtensionBlock(gif, 11, "NETSCAPE2.0") != GIF_OK ||
-        EGifPutExtensionBlock(gif, 3, kLoopSub) != GIF_OK ||
-        EGifPutExtensionTrailer(gif) != GIF_OK) {
-        EGifCloseFile(gif, &err);
-        return false;
+    if (frame_count > 1) {
+        static const unsigned char kLoopSub[3] = { 0x01, 0x00, 0x00 };
+        if (EGifPutExtensionLeader(gif, APPLICATION_EXT_FUNC_CODE) != GIF_OK ||
+            EGifPutExtensionBlock(gif, 11, "NETSCAPE2.0") != GIF_OK ||
+            EGifPutExtensionBlock(gif, 3, kLoopSub) != GIF_OK ||
+            EGifPutExtensionTrailer(gif) != GIF_OK) {
+            EGifCloseFile(gif, &err);
+            return false;
+        }
     }
 
-    for (int f = 0; f < 2; ++f) {
+    for (int f = 0; f < frame_count; ++f) {
         GraphicsControlBlock gcb;
         memset(&gcb, 0, sizeof(gcb));
         gcb.DisposalMode = DISPOSE_DO_NOT;
@@ -233,8 +237,8 @@ static bool write_test_gif(const char *path) {
         unsigned char gce_bytes[4];
         EGifGCBToExtension(&gcb, gce_bytes);
 
-        GifPixelType row0[2] = { (GifPixelType)f, (GifPixelType)f };
-        GifPixelType row1[2] = { (GifPixelType)f, (GifPixelType)f };
+        GifPixelType row0[2] = { (GifPixelType)(f % 4), (GifPixelType)(f % 4) };
+        GifPixelType row1[2] = { (GifPixelType)(f % 4), (GifPixelType)(f % 4) };
         if (EGifPutExtension(gif, GRAPHICS_EXT_FUNC_CODE, 4, gce_bytes) != GIF_OK ||
             EGifPutImageDesc(gif, 0, 0, 2, 2, false, NULL) != GIF_OK ||
             EGifPutLine(gif, row0, 2) != GIF_OK ||
@@ -247,11 +251,173 @@ static bool write_test_gif(const char *path) {
     return EGifCloseFile(gif, &err) == GIF_OK;
 }
 
+static bool write_bad_apng_truncated(const char *path) {
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return false;
+    static const uint8_t kSig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+    fwrite(kSig, 1, 8, fp);
+
+    uint8_t ihdr[13] = { 0 };
+    put_be32(ihdr, 2);
+    put_be32(ihdr + 4, 2);
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+    write_png_chunk(fp, "IHDR", ihdr, 13);
+
+    uint8_t actl[8];
+    put_be32(actl, 2);
+    put_be32(actl + 4, 0);
+    write_png_chunk(fp, "acTL", actl, 8);
+
+    uint8_t fctl0[26] = { 0 };
+    put_be32(fctl0, 0);
+    put_be32(fctl0 + 4, 2);
+    put_be32(fctl0 + 8, 2);
+    put_be16(fctl0 + 20, 1);
+    put_be16(fctl0 + 22, 10);
+    write_png_chunk(fp, "fcTL", fctl0, 26);
+
+    uint8_t z0[29];
+    size_t z0_len = 0;
+    build_zlib_rgba_2x2(255, 0, 0, 255, z0, &z0_len);
+    write_png_chunk(fp, "IDAT", z0, (uint32_t)z0_len);
+
+    /* Missing second frame fdAT + malformed truncated trailing bytes */
+    static const uint8_t junk[8] = { 0x00, 0x00, 0x00, 0x40, 'f', 'd', 'A', 'T' };
+    fwrite(junk, 1, sizeof(junk), fp);
+    fclose(fp);
+    return true;
+}
+
+static bool write_test_bmp_2x2(const char *path) {
+    /* 2x2 bottom-up 24-bit BGR BMP: row pitch padded to 8 bytes */
+    uint8_t bmp[14 + 40 + 16];
+    memset(bmp, 0, sizeof(bmp));
+    bmp[0] = 'B'; bmp[1] = 'M';
+    bmp[2] = sizeof(bmp);
+    bmp[10] = 54; /* pixel offset */
+    bmp[14] = 40; /* BITMAPINFOHEADER */
+    bmp[18] = 2;  /* width = 2 */
+    bmp[22] = 2;  /* height = 2 */
+    bmp[26] = 1;  /* planes */
+    bmp[28] = 24; /* bpp */
+    /* Row 0 (bottom): Blue (255,0,0), Green (0,255,0) */
+    bmp[54] = 255; bmp[55] = 0;   bmp[56] = 0;
+    bmp[57] = 0;   bmp[58] = 255; bmp[59] = 0;
+    /* Row 1 (top): Red (0,0,255), White (255,255,255) */
+    bmp[62] = 0;   bmp[63] = 0;   bmp[64] = 255;
+    bmp[65] = 255; bmp[66] = 255; bmp[67] = 255;
+
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return false;
+    fwrite(bmp, 1, sizeof(bmp), fp);
+    fclose(fp);
+    return true;
+}
+
+static const uint8_t kTestJpg[226] = {
+    0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x02, 0x00, 0x00, 0x01,
+    0x00, 0x01, 0x00, 0x00, 0xFF, 0xFE, 0x00, 0x11, 0x4C, 0x61, 0x76, 0x63, 0x35, 0x38, 0x2E, 0x31,
+    0x33, 0x34, 0x2E, 0x31, 0x30, 0x30, 0x00, 0xFF, 0xDB, 0x00, 0x43, 0x00, 0x08, 0x04, 0x04, 0x04,
+    0x04, 0x04, 0x05, 0x05, 0x05, 0x05, 0x05, 0x05, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06, 0x06,
+    0x06, 0x06, 0x06, 0x06, 0x06, 0x07, 0x07, 0x07, 0x08, 0x08, 0x08, 0x07, 0x07, 0x07, 0x06, 0x06,
+    0x07, 0x07, 0x08, 0x08, 0x08, 0x08, 0x09, 0x09, 0x09, 0x08, 0x08, 0x08, 0x08, 0x09, 0x09, 0x0A,
+    0x0A, 0x0A, 0x0C, 0x0C, 0x0B, 0x0B, 0x0E, 0x0E, 0x0E, 0x11, 0x11, 0x14, 0xFF, 0xC4, 0x00, 0x4C,
+    0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x06, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x06, 0x07, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00,
+    0x04, 0x00, 0x04, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, 0xFF, 0xDA, 0x00,
+    0x0C, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3F, 0x00, 0x8B, 0x00, 0x51, 0x7F, 0x7F,
+    0xFF, 0xD9
+};
+
+static const uint8_t kTestTif[231] = {
+    0x49, 0x49, 0x2A, 0x00, 0x39, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFE, 0x00, 0x00, 0xFE, 0x00, 0x00,
+    0xFE, 0x00, 0x00, 0xFE, 0x08, 0x00, 0x08, 0x00, 0x08, 0x00, 0x48, 0x00, 0x00, 0x00, 0x01, 0x00,
+    0x00, 0x00, 0x48, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x4C, 0x61, 0x76, 0x63, 0x35, 0x38,
+    0x2E, 0x31, 0x33, 0x34, 0x2E, 0x31, 0x30, 0x30, 0x00, 0x0E, 0x00, 0xFE, 0x00, 0x04, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x01, 0x01, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02,
+    0x01, 0x03, 0x00, 0x03, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x03, 0x01, 0x03, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x06, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x11, 0x01, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x15,
+    0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x16, 0x01, 0x04, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x92, 0x04, 0x00, 0x00, 0x17, 0x01, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0C,
+    0x00, 0x00, 0x00, 0x1A, 0x01, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x1A, 0x00, 0x00, 0x00, 0x1B,
+    0x01, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00, 0x28, 0x01, 0x03, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x31, 0x01, 0x02, 0x00, 0x0F, 0x00, 0x00, 0x00, 0x2A,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
+
+static bool write_bytes_file(const char *path, const uint8_t *buf, size_t len) {
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return false;
+    bool ok = (fwrite(buf, 1, len, fp) == len);
+    fclose(fp);
+    return ok;
+}
+
+static void put_le32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static void put_le16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+}
+
+static bool write_test_wav_pcm(const char *path) {
+    /* 16 kHz mono 16-bit PCM, 8000 samples (500 ms) with varying envelope */
+    const uint32_t sr = 16000;
+    const uint32_t nsamples = 8000;
+    const uint32_t data_bytes = nsamples * 2u;
+    uint8_t hdr[44];
+    memcpy(hdr, "RIFF", 4);
+    put_le32(hdr + 4, 36u + data_bytes);
+    memcpy(hdr + 8, "WAVE", 4);
+    memcpy(hdr + 12, "fmt ", 4);
+    put_le32(hdr + 16, 16u);
+    put_le16(hdr + 20, 1u); /* PCM */
+    put_le16(hdr + 22, 1u); /* mono */
+    put_le32(hdr + 24, sr);
+    put_le32(hdr + 28, sr * 2u);
+    put_le16(hdr + 32, 2u);
+    put_le16(hdr + 34, 16u);
+    memcpy(hdr + 36, "data", 4);
+    put_le32(hdr + 40, data_bytes);
+
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return false;
+    fwrite(hdr, 1, sizeof(hdr), fp);
+    for (uint32_t i = 0; i < nsamples; ++i) {
+        int32_t amp = (i < 4000u) ? 24000 : 4000;
+        int16_t s = ((i % 32u) < 16u) ? (int16_t)amp : (int16_t)(-amp);
+        uint8_t le[2];
+        put_le16(le, (uint16_t)s);
+        fwrite(le, 1, 2, fp);
+    }
+    fclose(fp);
+    return true;
+}
+
 int main(void) {
     DM_CHECK(avcodec_version() != 0);
     DM_CHECK(WebPGetDecoderVersion() != 0);
     DM_CHECK(png_access_version_number() != 0);
     DM_CHECK(GIFLIB_MAJOR >= 5);
+
+    const AVInputFormat *apng_demuxer = av_find_input_format("apng");
+    const AVCodec *apng_decoder = avcodec_find_decoder(AV_CODEC_ID_APNG);
+    fprintf(stderr, "FFmpeg APNG support: demuxer=%s decoder=%s\n",
+            apng_demuxer ? apng_demuxer->name : "MISSING",
+            apng_decoder ? apng_decoder->name : "MISSING");
+    DM_CHECK(apng_demuxer != NULL);
+    DM_CHECK(apng_decoder != NULL);
 
     char vers[512];
     dm_decoder_format_versions(vers, sizeof(vers));
@@ -278,33 +444,130 @@ int main(void) {
     free(thumb);
     remove(tmp_png);
 
-    /* 2. Multi-frame APNG decode + gallery preview */
+    /* 2. Multi-frame APNG decode + FFmpeg diagnostic check + gallery preview + 1-frame poster */
     char tmp_apng[DM_MAX_PATH];
     make_tmp("anim.apng", tmp_apng, sizeof(tmp_apng));
     DM_CHECK(write_test_apng(tmp_apng));
     DM_CHECK(dm_probe_png_is_apng(tmp_apng));
 
+    DmDecoderDiag diag;
+    bool diag_ok = dm_decoder_diagnose_ffmpeg(tmp_apng, &diag);
+    fprintf(stderr,
+            "APNG diag: diag_ok=%d actl=%d frames=%u plays=%u open=%d info=%d dec=%d(%s) copen=%d pkt=%d frm=%d fmt=%s scodec=%s count=%zu pts=[%lld,%lld] err=%s\n",
+            diag_ok ? 1 : 0,
+            diag.actl_found ? 1 : 0,
+            (unsigned)diag.actl_num_frames,
+            (unsigned)diag.actl_num_plays,
+            diag.open_ok ? 1 : 0,
+            diag.stream_info_ok ? 1 : 0,
+            diag.decoder_found ? 1 : 0,
+            diag.decoder_name,
+            diag.codec_open_ok ? 1 : 0,
+            diag.packet_read_ok ? 1 : 0,
+            diag.frame_receive_ok ? 1 : 0,
+            diag.input_format,
+            diag.stream_codec_name,
+            diag.decoded_frames,
+            (long long)diag.first_pts_ms,
+            (long long)diag.second_pts_ms,
+            diag.last_error);
+    DM_CHECK(diag_ok);
+    DM_CHECK(diag.decoded_frames == 2);
+
     DM_CHECK(dm_decode_gallery_preview(tmp_apng, 320, 15, 5000, &media));
+    fprintf(stderr, "APNG gallery result: kind=%d frame_count=%zu is_animated=%d loop=%d codec=%s\n",
+            (int)media.kind, media.frame_count, media.is_animated ? 1 : 0, media.loop_count, media.codec_label);
     DM_CHECK(media.kind == DM_MEDIA_APNG);
     DM_CHECK(media.is_animated);
     DM_CHECK(media.frame_count == 2);
     DM_CHECK(media.loop_count == 0);
+    DM_CHECK(media.frames[0].delay_ms > 0);
+    DM_CHECK(media.frames[1].pts_ms > media.frames[0].pts_ms);
+    /* Frame 0 is red (B=0,G=0,R=255), frame 1 is green (B=0,G=255,R=0) in BGRA */
+    DM_CHECK(media.frames[0].bgra[2] == 255 && media.frames[0].bgra[1] == 0);
+    DM_CHECK(media.frames[1].bgra[1] == 255 && media.frames[1].bgra[2] == 0);
+    dm_decoded_media_free(&media);
+
+    /* Explicit 1-frame poster request preserves still poster behavior */
+    DM_CHECK(dm_decode_media_file(tmp_apng, 64, 1, &media));
+    DM_CHECK(media.kind == DM_MEDIA_APNG);
+    DM_CHECK(!media.is_animated);
+    DM_CHECK(media.frame_count == 1);
     dm_decoded_media_free(&media);
     remove(tmp_apng);
 
-    /* 3. Multi-frame GIF89a decode + loop_count + gallery preview */
+    /* Animated APNG saved with .png extension also decodes as animated */
+    char tmp_apng_png[DM_MAX_PATH];
+    make_tmp("anim_in_png.png", tmp_apng_png, sizeof(tmp_apng_png));
+    DM_CHECK(write_test_apng(tmp_apng_png));
+    DM_CHECK(dm_probe_png_is_apng(tmp_apng_png));
+    DM_CHECK(dm_decode_gallery_preview(tmp_apng_png, 320, 15, 5000, &media));
+    DM_CHECK(media.kind == DM_MEDIA_APNG);
+    DM_CHECK(media.is_animated);
+    DM_CHECK(media.frame_count == 2);
+    dm_decoded_media_free(&media);
+    remove(tmp_apng_png);
+
+    /* Truncated/malformed APNG must NOT silently report success as fake poster gallery preview */
+    char tmp_bad_apng[DM_MAX_PATH];
+    make_tmp("truncated.apng", tmp_bad_apng, sizeof(tmp_bad_apng));
+    DM_CHECK(write_bad_apng_truncated(tmp_bad_apng));
+    DM_CHECK(dm_probe_png_is_apng(tmp_bad_apng));
+    DM_CHECK(!dm_decode_gallery_preview(tmp_bad_apng, 320, 15, 5000, &media));
+    remove(tmp_bad_apng);
+
+    /* 3. GIF89a decode: 2-frame animated, 1-frame still, truncated & corrupt */
     char tmp_gif[DM_MAX_PATH];
     make_tmp("anim.gif", tmp_gif, sizeof(tmp_gif));
-    DM_CHECK(write_test_gif(tmp_gif));
+    DM_CHECK(write_test_gif_frames(tmp_gif, 2));
     DM_CHECK(dm_decode_gallery_preview(tmp_gif, 320, 15, 5000, &media));
     DM_CHECK(media.kind == DM_MEDIA_GIF);
     DM_CHECK(media.is_animated);
     DM_CHECK(media.frame_count == 2);
     DM_CHECK(media.loop_count == 0);
+    DM_CHECK(media.frames[0].delay_ms > 0);
+    DM_CHECK(media.frames[0].bgra[2] == 255 && media.frames[1].bgra[1] == 255);
     dm_decoded_media_free(&media);
     remove(tmp_gif);
 
-    /* 4. Negative corrupt / invalid file handling */
+    char tmp_still_gif[DM_MAX_PATH];
+    make_tmp("still.gif", tmp_still_gif, sizeof(tmp_still_gif));
+    DM_CHECK(write_test_gif_frames(tmp_still_gif, 1));
+    DM_CHECK(dm_decode_gallery_preview(tmp_still_gif, 320, 15, 5000, &media));
+    DM_CHECK(media.kind == DM_MEDIA_GIF);
+    DM_CHECK(!media.is_animated);
+    DM_CHECK(media.frame_count == 1);
+    DM_CHECK(media.loop_count == -1);
+    dm_decoded_media_free(&media);
+
+    /* Truncated GIF regression check */
+    FILE *tgfp = fopen(tmp_still_gif, "rb");
+    DM_CHECK(tgfp != NULL);
+    uint8_t gif_buf[256];
+    size_t gif_len = fread(gif_buf, 1, sizeof(gif_buf), tgfp);
+    fclose(tgfp);
+    remove(tmp_still_gif);
+    DM_CHECK(gif_len > 20);
+
+    char tmp_trunc_gif[DM_MAX_PATH];
+    make_tmp("trunc.gif", tmp_trunc_gif, sizeof(tmp_trunc_gif));
+    FILE *tgo = fopen(tmp_trunc_gif, "wb");
+    DM_CHECK(tgo != NULL);
+    fwrite(gif_buf, 1, gif_len / 2, tgo);
+    fclose(tgo);
+    DM_CHECK(!dm_decode_gallery_preview(tmp_trunc_gif, 320, 15, 5000, &media));
+    remove(tmp_trunc_gif);
+
+    char tmp_bad_gif[DM_MAX_PATH];
+    make_tmp("corrupt.gif", tmp_bad_gif, sizeof(tmp_bad_gif));
+    FILE *bgfp = fopen(tmp_bad_gif, "wb");
+    DM_CHECK(bgfp != NULL);
+    fprintf(bgfp, "GIF89a_CORRUPT_HEADER_DATA");
+    fclose(bgfp);
+    DM_CHECK(!dm_decode_gallery_preview(tmp_bad_gif, 320, 15, 5000, &media));
+    remove(tmp_bad_gif);
+
+    /* 4. Negative corrupt / invalid video file handling */
     char tmp_bad[DM_MAX_PATH];
     make_tmp("corrupt.mp4", tmp_bad, sizeof(tmp_bad));
     FILE *bfp = fopen(tmp_bad, "wb");
@@ -316,6 +579,72 @@ int main(void) {
     DM_CHECK(!dm_probe_video_file(tmp_bad, &vinfo));
     DM_CHECK(!dm_decode_gallery_preview(tmp_bad, 320, 15, 5000, &media));
     remove(tmp_bad);
+
+    /* 5. Still image formats: BMP, JPEG, TIFF (+ negative corrupt check) */
+    char tmp_bmp[DM_MAX_PATH];
+    make_tmp("still.bmp", tmp_bmp, sizeof(tmp_bmp));
+    DM_CHECK(write_test_bmp_2x2(tmp_bmp));
+    DM_CHECK(dm_decode_media_file(tmp_bmp, 256, 1, &media));
+    DM_CHECK(media.kind == DM_MEDIA_BMP);
+    DM_CHECK(!media.is_animated);
+    DM_CHECK(media.duration_ms == 0);
+    DM_CHECK(media.source_width == 2 && media.source_height == 2);
+    DM_CHECK(media.frame_count == 1);
+    dm_decoded_media_free(&media);
+    thumb = NULL;
+    DM_CHECK(dm_decode_thumbnail(tmp_bmp, 64, &thumb, &tw, &th));
+    DM_CHECK(thumb != NULL && tw == 2 && th == 2);
+    free(thumb);
+    remove(tmp_bmp);
+
+    char tmp_jpg[DM_MAX_PATH];
+    make_tmp("still.jpg", tmp_jpg, sizeof(tmp_jpg));
+    DM_CHECK(write_bytes_file(tmp_jpg, kTestJpg, sizeof(kTestJpg)));
+    DM_CHECK(dm_decode_media_file(tmp_jpg, 256, 1, &media));
+    DM_CHECK(media.kind == DM_MEDIA_JPEG);
+    DM_CHECK(!media.is_animated);
+    DM_CHECK(media.duration_ms == 0);
+    DM_CHECK(media.source_width == 4 && media.source_height == 4);
+    DM_CHECK(media.frame_count == 1);
+    dm_decoded_media_free(&media);
+    thumb = NULL;
+    DM_CHECK(dm_decode_thumbnail(tmp_jpg, 64, &thumb, &tw, &th));
+    DM_CHECK(thumb != NULL && tw == 4 && th == 4);
+    free(thumb);
+    remove(tmp_jpg);
+
+    char tmp_bad_jpg[DM_MAX_PATH];
+    make_tmp("corrupt.jpg", tmp_bad_jpg, sizeof(tmp_bad_jpg));
+    DM_CHECK(write_bytes_file(tmp_bad_jpg, (const uint8_t *)"NOT_A_JPEG", 10));
+    DM_CHECK(!dm_decode_media_file(tmp_bad_jpg, 256, 1, &media));
+    remove(tmp_bad_jpg);
+
+    char tmp_tif[DM_MAX_PATH];
+    make_tmp("still.tif", tmp_tif, sizeof(tmp_tif));
+    DM_CHECK(write_bytes_file(tmp_tif, kTestTif, sizeof(kTestTif)));
+    DM_CHECK(dm_decode_media_file(tmp_tif, 256, 1, &media));
+    DM_CHECK(media.kind == DM_MEDIA_TIFF);
+    DM_CHECK(!media.is_animated);
+    DM_CHECK(media.duration_ms == 0);
+    DM_CHECK(media.source_width == 2 && media.source_height == 2);
+    DM_CHECK(media.frame_count == 1);
+    DM_CHECK(media.frames[0].bgra[0] >= 240 && media.frames[0].bgra[2] <= 20); /* Blue in BGRA */
+    dm_decoded_media_free(&media);
+    remove(tmp_tif);
+
+    /* 6. Audio waveform analysis (in-memory only, no raster gallery preview) */
+    char tmp_wav[DM_MAX_PATH];
+    make_tmp("tone.wav", tmp_wav, sizeof(tmp_wav));
+    DM_CHECK(write_test_wav_pcm(tmp_wav));
+    DmAudioWaveform wave;
+    DM_CHECK(dm_decode_audio_waveform(tmp_wav, &wave));
+    DM_CHECK(wave.valid);
+    DM_CHECK(wave.sample_rate == 16000);
+    DM_CHECK(wave.channels == 1);
+    DM_CHECK(wave.duration_ms >= 400);
+    DM_CHECK(wave.peaks[2] > wave.peaks[DM_AUDIO_WAVEFORM_BINS - 2]); /* Loud first half vs quiet second half */
+    DM_CHECK(!dm_decode_gallery_preview(tmp_wav, 320, 15, 5000, &media));
+    remove(tmp_wav);
 
     printf("test_decoder_smoke: PASSED\n");
     return 0;

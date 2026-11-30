@@ -17,6 +17,7 @@ bool dm_db_list_bookmarks(DmDatabase *db, DmBookmark **out_items, size_t *out_co
 void dm_db_free_bookmarks(DmBookmark *items);
 
 bool dm_db_get_thumbnail(DmDatabase *db, const char *source_path, DmThumbnailRecord *out_rec, bool *out_found);
+bool dm_db_is_thumbnail_fresh(const DmThumbnailRecord *rec, int64_t source_mtime, int64_t source_size, int32_t expected_thumb_max_dim);
 bool dm_db_upsert_thumbnail(DmDatabase *db, const DmThumbnailRecord *rec);
 bool dm_db_invalidate_thumbnail(DmDatabase *db, const char *source_path);
 bool dm_db_get_cache_stats(DmDatabase *db, DmCacheStats *out_stats);

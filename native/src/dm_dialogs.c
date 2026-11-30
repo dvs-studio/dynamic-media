@@ -1,5 +1,6 @@
 #include "dm_dialogs.h"
 #include "dm_decoder.h"
+#include "dm_integrations.h"
 #include "dm_paths.h"
 #include "dm_quicklook.h"
 #include "dm_shell.h"
@@ -70,7 +71,7 @@ enum {
     IDC_GAL_MUTED_BADGE = 3408,
     IDC_GAL_RESTART = 3409,
 
-    /* QuickLook */
+    /* QuickLook & External Tools */
     IDC_QL_ENABLED = 3501,
     IDC_QL_EXE_EDIT = 3502,
     IDC_QL_EXE_BROWSE = 3503,
@@ -80,6 +81,10 @@ enum {
     IDC_QL_AUTODETECT = 3507,
     IDC_QL_TEST = 3508,
     IDC_QL_STATUS = 3509,
+    IDC_QL_DJV_EDIT = 3510,
+    IDC_QL_DJV_BROWSE = 3511,
+    IDC_QL_EVERYTHING_EDIT = 3512,
+    IDC_QL_EVERYTHING_BROWSE = 3513,
 
     /* Toolbar */
     IDC_TB_SUMMARY = 3601,
@@ -136,7 +141,7 @@ static const wchar_t *kCatNames[11] = {
     L"Appearance & Layout",
     L"Navigation & Folders",
     L"Gallery & Playback",
-    L"QuickLook Integration",
+    L"QuickLook & Tools",
     L"Toolbar Customization",
     L"Cache & Storage",
     L"Explorer Integration",
@@ -150,9 +155,9 @@ static const wchar_t *kCatSubtitles[11] = {
     L"Dark/light surface options, accent color, UI scaling, tile size, and pane visibility.",
     L"Drives, network locations, hidden items, sorting, folder watching, and history limits.",
     L"First 5-second silent inline gallery playback, bounded jobs, and frame-rate target.",
-    L"Optional external QuickLook.exe / Bridge.exe configuration for Spacebar full preview.",
+    L"Optional external QuickLook.exe, Bridge.exe, DJV player, and Everything Search paths.",
     L"Configure toolbar button order, visibility, separators, and overflow behavior.",
-    L".xcache database location, poster retention, size threshold, and safe thumbnail cleanup.",
+    L".Xcache folder-local database, app fallback cache, poster retention, and safe cleanup.",
     L"User-scoped HKCU Windows Explorer right-click 'Bookmark in Dynamic Media' menu.",
     L"Read-only reference of focus-aware Dynamic Media navigation and preview shortcuts.",
     L"Decoder versions, live worker queue, cache state, diagnostic summary, and resets.",
@@ -196,7 +201,7 @@ typedef struct DmSettingsDlgState {
     bool applied_unpersisted;
     bool saving_done;
 
-    HWND page_controls[32];
+    HWND page_controls[48];
     int page_control_count;
 } DmSettingsDlgState;
 
@@ -254,7 +259,7 @@ static HWND add_ctrl(
     );
     if (c) {
         SendMessageW(c, WM_SETFONT, (WPARAM)(mono ? st->font_mono : st->font_ui), TRUE);
-        if (st->page_control_count < 32) {
+        if (st->page_control_count < 48) {
             st->page_controls[st->page_control_count++] = c;
         }
     }
@@ -442,34 +447,46 @@ static void build_category_page(DmSettingsDlgState *st) {
         }
         case DM_SCAT_QUICKLOOK: {
             static const wchar_t *kMethods[] = { L"Automatic (Prefer Bridge)", L"Bridge.exe helper", L"QuickLook.exe direct" };
-            wchar_t wql[DM_MAX_PATH], wbr[DM_MAX_PATH];
+            wchar_t wql[DM_MAX_PATH], wbr[DM_MAX_PATH], wdjv[DM_MAX_PATH], wev[DM_MAX_PATH];
             dlg_u8_to_w(d->quicklook_exe_path, wql, DM_MAX_PATH);
             dlg_u8_to_w(d->quicklook_bridge_path, wbr, DM_MAX_PATH);
+            dlg_u8_to_w(d->djv_exe_path, wdjv, DM_MAX_PATH);
+            dlg_u8_to_w(d->everything_exe_path, wev, DM_MAX_PATH);
 
-            add_checkbox(st, IDC_QL_ENABLED, L"Enable Spacebar full preview handoff to QuickLook", left, y, col_w, row_h, d->quicklook_enabled); y += row_h + 8;
+            add_checkbox(st, IDC_QL_ENABLED, L"Enable Spacebar full preview handoff to QuickLook", left, y, col_w, row_h, d->quicklook_enabled); y += row_h + 6;
 
-            int btn_w = s_px(st->hwnd, 88);
+            int btn_w = s_px(st->hwnd, 84);
             int edit_w = col_w - lbl_w - btn_w - s_px(st->hwnd, 18);
             add_ctrl(st, L"STATIC", L"QuickLook.exe:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_ctrl(st, L"EDIT", wql, WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ctrl_x, y + 2, edit_w, row_h - 4, IDC_QL_EXE_EDIT, true);
             add_ctrl(st, L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, ctrl_x + edit_w + 6, y + 1, btn_w, row_h - 2, IDC_QL_EXE_BROWSE, false);
-            y += row_h + 8;
+            y += row_h + 6;
 
             add_ctrl(st, L"STATIC", L"Bridge.exe:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_ctrl(st, L"EDIT", wbr, WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ctrl_x, y + 2, edit_w, row_h - 4, IDC_QL_BRIDGE_EDIT, true);
             add_ctrl(st, L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, ctrl_x + edit_w + 6, y + 1, btn_w, row_h - 2, IDC_QL_BRIDGE_BROWSE, false);
-            y += row_h + 8;
+            y += row_h + 6;
 
             add_ctrl(st, L"STATIC", L"Preferred method:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_combo(st, IDC_QL_METHOD, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kMethods, 3, (int)d->quicklook_method);
-            y += row_h + 12;
+            y += row_h + 8;
 
-            int act_w = s_px(st->hwnd, 150);
-            add_ctrl(st, L"BUTTON", L"Auto-detect Paths", BS_PUSHBUTTON | WS_TABSTOP, left, y, act_w, row_h, IDC_QL_AUTODETECT, false);
-            add_ctrl(st, L"BUTTON", L"Test QuickLook", BS_PUSHBUTTON | WS_TABSTOP, left + act_w + 10, y, act_w, row_h, IDC_QL_TEST, false);
+            add_ctrl(st, L"STATIC", L"DJV Player (djv.exe):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_ctrl(st, L"EDIT", wdjv, WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ctrl_x, y + 2, edit_w, row_h - 4, IDC_QL_DJV_EDIT, true);
+            add_ctrl(st, L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, ctrl_x + edit_w + 6, y + 1, btn_w, row_h - 2, IDC_QL_DJV_BROWSE, false);
+            y += row_h + 6;
+
+            add_ctrl(st, L"STATIC", L"Everything Search:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_ctrl(st, L"EDIT", wev, WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ctrl_x, y + 2, edit_w, row_h - 4, IDC_QL_EVERYTHING_EDIT, true);
+            add_ctrl(st, L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, ctrl_x + edit_w + 6, y + 1, btn_w, row_h - 2, IDC_QL_EVERYTHING_BROWSE, false);
             y += row_h + 10;
 
-            add_ctrl(st, L"STATIC", L"Spacebar shortcut is fixed to previewing the selected file's full absolute path.", SS_LEFT, left, y, col_w, row_h * 2, IDC_QL_STATUS, false);
+            int act_w = s_px(st->hwnd, 160);
+            add_ctrl(st, L"BUTTON", L"Auto-detect All Tools", BS_PUSHBUTTON | WS_TABSTOP, left, y, act_w, row_h, IDC_QL_AUTODETECT, false);
+            add_ctrl(st, L"BUTTON", L"Test QuickLook", BS_PUSHBUTTON | WS_TABSTOP, left + act_w + 10, y, act_w, row_h, IDC_QL_TEST, false);
+            y += row_h + 8;
+
+            add_ctrl(st, L"STATIC", L"Spacebar triggers QuickLook. DJV & Everything appear in the Inspector & card context menu.", SS_LEFT, left, y, col_w, row_h * 2, IDC_QL_STATUS, false);
             break;
         }
         case DM_SCAT_TOOLBAR: {
@@ -486,7 +503,7 @@ static void build_category_page(DmSettingsDlgState *st) {
             break;
         }
         case DM_SCAT_CACHE: {
-            static const wchar_t *kModes[] = { L"Automatic (%LOCALAPPDATA% or portable.flag)", L"Portable (./.xcache beside EXE)" };
+            static const wchar_t *kModes[] = { L"Automatic (Folder .Xcache w/ app fallback)", L"Portable (./.xcache beside EXE)" };
             add_ctrl(st, L"STATIC", L"Cache mode:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_combo(st, IDC_CAC_MODE, ctrl_x, y, ctrl_w, s_px(st->hwnd, 100), kModes, 2, d->cache_mode == DM_CACHE_PORTABLE ? 1 : 0); y += row_h + 6;
 
@@ -657,6 +674,10 @@ static void read_current_page_into_draft(DmSettingsDlgState *st) {
             dlg_w_to_u8(wbuf, d->quicklook_exe_path, sizeof(d->quicklook_exe_path));
             GetDlgItemTextW(h, IDC_QL_BRIDGE_EDIT, wbuf, DM_MAX_PATH);
             dlg_w_to_u8(wbuf, d->quicklook_bridge_path, sizeof(d->quicklook_bridge_path));
+            GetDlgItemTextW(h, IDC_QL_DJV_EDIT, wbuf, DM_MAX_PATH);
+            dlg_w_to_u8(wbuf, d->djv_exe_path, sizeof(d->djv_exe_path));
+            GetDlgItemTextW(h, IDC_QL_EVERYTHING_EDIT, wbuf, DM_MAX_PATH);
+            dlg_w_to_u8(wbuf, d->everything_exe_path, sizeof(d->everything_exe_path));
             d->quicklook_method = (DmQuickLookMethod)combo_sel(h, IDC_QL_METHOD);
             break;
         }
@@ -842,9 +863,27 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 }
                 return 0;
             }
+            if (id == IDC_QL_DJV_BROWSE) {
+                wchar_t path[DM_MAX_PATH] = L"";
+                GetDlgItemTextW(hwnd, IDC_QL_DJV_EDIT, path, DM_MAX_PATH);
+                if (browse_exe_dialog(hwnd, path, DM_MAX_PATH)) {
+                    SetDlgItemTextW(hwnd, IDC_QL_DJV_EDIT, path);
+                }
+                return 0;
+            }
+            if (id == IDC_QL_EVERYTHING_BROWSE) {
+                wchar_t path[DM_MAX_PATH] = L"";
+                GetDlgItemTextW(hwnd, IDC_QL_EVERYTHING_EDIT, path, DM_MAX_PATH);
+                if (browse_exe_dialog(hwnd, path, DM_MAX_PATH)) {
+                    SetDlgItemTextW(hwnd, IDC_QL_EVERYTHING_EDIT, path);
+                }
+                return 0;
+            }
             if (id == IDC_QL_AUTODETECT) {
-                char ql[DM_MAX_PATH] = "", br[DM_MAX_PATH] = "";
-                bool any = dm_quicklook_auto_detect(ql, sizeof(ql), br, sizeof(br));
+                char ql[DM_MAX_PATH] = "", br[DM_MAX_PATH] = "", djv[DM_MAX_PATH] = "", ev[DM_MAX_PATH] = "";
+                bool any_ql = dm_quicklook_auto_detect(ql, sizeof(ql), br, sizeof(br));
+                bool any_djv = dm_djv_auto_detect(djv, sizeof(djv));
+                bool any_ev = dm_everything_auto_detect(ev, sizeof(ev));
                 if (ql[0]) {
                     wchar_t wql[DM_MAX_PATH];
                     dlg_u8_to_w(ql, wql, DM_MAX_PATH);
@@ -855,9 +894,20 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                     dlg_u8_to_w(br, wbr, DM_MAX_PATH);
                     SetDlgItemTextW(hwnd, IDC_QL_BRIDGE_EDIT, wbr);
                 }
+                if (djv[0]) {
+                    wchar_t wdjv[DM_MAX_PATH];
+                    dlg_u8_to_w(djv, wdjv, DM_MAX_PATH);
+                    SetDlgItemTextW(hwnd, IDC_QL_DJV_EDIT, wdjv);
+                }
+                if (ev[0]) {
+                    wchar_t wev[DM_MAX_PATH];
+                    dlg_u8_to_w(ev, wev, DM_MAX_PATH);
+                    SetDlgItemTextW(hwnd, IDC_QL_EVERYTHING_EDIT, wev);
+                }
                 SetDlgItemTextW(hwnd, IDC_QL_STATUS,
-                                any ? L"Auto-detect populated detected QuickLook path(s)."
-                                    : L"No QuickLook installation detected automatically; browse manually.");
+                                (any_ql || any_djv || any_ev)
+                                    ? L"Auto-detect populated detected tool path(s)."
+                                    : L"No optional external tools detected automatically; browse manually.");
                 return 0;
             }
             if (id == IDC_QL_TEST) {

@@ -13,6 +13,7 @@
 #include <webp/decode.h>
 #include <webp/demux.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -429,6 +430,11 @@ static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames
 
     int32_t cw = gif->SWidth;
     int32_t ch = gif->SHeight;
+    if (cw <= 0 || ch <= 0 || cw > 16384 || ch > 16384) {
+        DGifCloseFile(gif, &gif_err);
+        fclose(fp);
+        return false;
+    }
     const int gif_image_count = gif->ImageCount;
     size_t canvas_bytes = (size_t)cw * (size_t)ch * 4u;
     uint8_t *canvas = (uint8_t *)calloc(1, canvas_bytes);
@@ -468,6 +474,9 @@ static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames
         const SavedImage *img = &gif->SavedImages[i];
         const GifImageDesc *desc = &img->ImageDesc;
         const ColorMapObject *cmap = desc->ColorMap ? desc->ColorMap : gif->SColorMap;
+        if (desc->Width <= 0 || desc->Height <= 0 || desc->Width > 16384 || desc->Height > 16384) {
+            break;
+        }
 
         GraphicsControlBlock gcb;
         memset(&gcb, 0, sizeof(gcb));
@@ -481,17 +490,20 @@ static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames
         }
 
         if (cmap && img->RasterBits) {
+            size_t raster_count = (size_t)desc->Width * (size_t)desc->Height;
             for (int row = 0; row < desc->Height; ++row) {
                 int dy = desc->Top + row;
                 if (dy < 0 || dy >= ch) continue;
                 for (int col = 0; col < desc->Width; ++col) {
                     int dx = desc->Left + col;
                     if (dx < 0 || dx >= cw) continue;
-                    GifByteType cidx = img->RasterBits[row * desc->Width + col];
+                    size_t ridx = (size_t)row * (size_t)desc->Width + (size_t)col;
+                    if (ridx >= raster_count) continue;
+                    GifByteType cidx = img->RasterBits[ridx];
                     if (gcb.TransparentColor != NO_TRANSPARENT_COLOR && (int)cidx == gcb.TransparentColor) {
                         continue;
                     }
-                    if ((int)cidx < cmap->ColorCount) {
+                    if ((int)cidx >= 0 && (int)cidx < cmap->ColorCount) {
                         GifColorType c = cmap->Colors[cidx];
                         size_t off = ((size_t)dy * (size_t)cw + (size_t)dx) * 4u;
                         canvas[off + 0] = c.Blue;
@@ -676,7 +688,8 @@ static bool decode_ffmpeg_stream(
 
     const AVCodec *codec = NULL;
     bool has_audio = false;
-    int stream_idx = find_real_video_stream(fmt, &codec, &has_audio, target_kind == DM_MEDIA_APNG);
+    bool allow_attached = (target_kind != DM_MEDIA_VIDEO);
+    int stream_idx = find_real_video_stream(fmt, &codec, &has_audio, allow_attached);
     if (stream_idx < 0 || !codec) {
         if (target_kind == DM_MEDIA_APNG) {
             fprintf(stderr, "APNG FFmpeg found no decodable video stream (demuxer=%s, stream_count=%u).\n",
@@ -715,7 +728,8 @@ static bool decode_ffmpeg_stream(
     }
     int params_rc = avcodec_parameters_to_context(ctx, stream->codecpar);
     int codec_rc = params_rc < 0 ? params_rc : avcodec_open2(ctx, codec, NULL);
-    if (params_rc < 0 || codec_rc < 0 || ctx->width <= 0 || ctx->height <= 0) {
+    if (params_rc < 0 || codec_rc < 0 || ctx->width <= 0 || ctx->height <= 0 ||
+        ctx->width > 16384 || ctx->height > 16384) {
         if (target_kind == DM_MEDIA_APNG) {
             if (params_rc < 0) dm_log_apng_av_error("copy_codec_parameters", params_rc);
             else if (codec_rc < 0) dm_log_apng_av_error("open_decoder", codec_rc);
@@ -731,11 +745,26 @@ static bool decode_ffmpeg_stream(
     int32_t dw = 0, dh = 0;
     compute_scaled_dims(sw, sh, max_dim, &dw, &dh);
 
+    enum AVPixelFormat src_pix_fmt = ctx->pix_fmt;
     struct SwsContext *sws = sws_getContext(
-        sw, sh, ctx->pix_fmt,
+        sw, sh, src_pix_fmt,
         dw, dh, AV_PIX_FMT_BGRA,
         SWS_BILINEAR, NULL, NULL, NULL
     );
+    if (!sws) {
+        enum AVPixelFormat alt_fmt = src_pix_fmt;
+        if (src_pix_fmt == AV_PIX_FMT_YUVJ420P) alt_fmt = AV_PIX_FMT_YUV420P;
+        else if (src_pix_fmt == AV_PIX_FMT_YUVJ422P) alt_fmt = AV_PIX_FMT_YUV422P;
+        else if (src_pix_fmt == AV_PIX_FMT_YUVJ444P) alt_fmt = AV_PIX_FMT_YUV444P;
+        else if (src_pix_fmt == AV_PIX_FMT_YUVJ440P) alt_fmt = AV_PIX_FMT_YUV440P;
+        if (alt_fmt != src_pix_fmt) {
+            sws = sws_getContext(
+                sw, sh, alt_fmt,
+                dw, dh, AV_PIX_FMT_BGRA,
+                SWS_BILINEAR, NULL, NULL, NULL
+            );
+        }
+    }
     if (!sws) {
         if (target_kind == DM_MEDIA_APNG) {
             fprintf(stderr, "APNG FFmpeg could not create pixel conversion context (format=%d, size=%dx%d).\n", ctx->pix_fmt, sw, sh);
@@ -877,11 +906,18 @@ static bool decode_ffmpeg_stream(
     out->kind = target_kind;
     out->source_width = sw;
     out->source_height = sh;
-    out->duration_ms = fmt->duration > 0 ? (fmt->duration / 1000)
-        : (count > 0 ? frames[count - 1].pts_ms + frames[count - 1].delay_ms : 0);
-    out->is_animated = (count > 1);
-    out->loop_count = (target_kind == DM_MEDIA_APNG && out->is_animated) ? loop_count_hint : -1;
-    out->has_audio_stream = (target_kind == DM_MEDIA_VIDEO) ? has_audio : false;
+    if (target_kind == DM_MEDIA_JPEG || target_kind == DM_MEDIA_BMP || target_kind == DM_MEDIA_TIFF) {
+        out->duration_ms = 0;
+        out->is_animated = false;
+        out->loop_count = -1;
+        out->has_audio_stream = false;
+    } else {
+        out->duration_ms = fmt->duration > 0 ? (fmt->duration / 1000)
+            : (count > 0 ? frames[count - 1].pts_ms + frames[count - 1].delay_ms : 0);
+        out->is_animated = (count > 1);
+        out->loop_count = (target_kind == DM_MEDIA_APNG && out->is_animated) ? loop_count_hint : -1;
+        out->has_audio_stream = (target_kind == DM_MEDIA_VIDEO) ? has_audio : false;
+    }
     out->frame_count = count;
     out->frames = frames;
     dm_copy_str(out->codec_label, sizeof(out->codec_label), codec->name ? codec->name : "ffmpeg");
@@ -898,6 +934,150 @@ static bool decode_ffmpeg_stream(
         return false;
     }
     return true;
+}
+
+bool dm_decoder_diagnose_ffmpeg(const char *file_path, DmDecoderDiag *out_diag) {
+    if (!file_path || !*file_path || !out_diag) {
+        return false;
+    }
+    memset(out_diag, 0, sizeof(*out_diag));
+    out_diag->first_pts_ms = -1;
+    out_diag->second_pts_ms = -1;
+
+    uint32_t nf = 0, np = 0;
+    if (read_apng_actl(file_path, &nf, &np)) {
+        out_diag->actl_found = true;
+        out_diag->actl_num_frames = nf;
+        out_diag->actl_num_plays = np;
+    }
+
+    AVFormatContext *fmt = NULL;
+    int rc = avformat_open_input(&fmt, file_path, NULL, NULL);
+    if (rc < 0) {
+        out_diag->last_ffmpeg_err = rc;
+        av_strerror(rc, out_diag->last_error, sizeof(out_diag->last_error));
+        return false;
+    }
+    out_diag->open_ok = true;
+    if (fmt->iformat && fmt->iformat->name) {
+        dm_copy_str(out_diag->input_format, sizeof(out_diag->input_format), fmt->iformat->name);
+    }
+
+    rc = avformat_find_stream_info(fmt, NULL);
+    if (rc < 0) {
+        out_diag->last_ffmpeg_err = rc;
+        av_strerror(rc, out_diag->last_error, sizeof(out_diag->last_error));
+        avformat_close_input(&fmt);
+        return false;
+    }
+    out_diag->stream_info_ok = true;
+
+    const AVCodec *codec = NULL;
+    bool has_audio = false;
+    int stream_idx = find_real_video_stream(fmt, &codec, &has_audio, true);
+    if (stream_idx < 0) {
+        dm_copy_str(out_diag->last_error, sizeof(out_diag->last_error), "No video stream found");
+        avformat_close_input(&fmt);
+        return false;
+    }
+    AVStream *st = fmt->streams[stream_idx];
+    dm_copy_str(out_diag->stream_codec_name, sizeof(out_diag->stream_codec_name),
+                avcodec_get_name(st->codecpar->codec_id));
+    if (!codec) {
+        dm_copy_str(out_diag->last_error, sizeof(out_diag->last_error), "Decoder not found for stream");
+        avformat_close_input(&fmt);
+        return false;
+    }
+    out_diag->decoder_found = true;
+    dm_copy_str(out_diag->decoder_name, sizeof(out_diag->decoder_name), codec->name ? codec->name : "unknown");
+
+    AVCodecContext *ctx = avcodec_alloc_context3(codec);
+    if (!ctx) {
+        dm_copy_str(out_diag->last_error, sizeof(out_diag->last_error), "Out of memory allocating codec context");
+        avformat_close_input(&fmt);
+        return false;
+    }
+    rc = avcodec_parameters_to_context(ctx, st->codecpar);
+    if (rc >= 0) {
+        rc = avcodec_open2(ctx, codec, NULL);
+    }
+    if (rc < 0) {
+        out_diag->last_ffmpeg_err = rc;
+        av_strerror(rc, out_diag->last_error, sizeof(out_diag->last_error));
+        avcodec_free_context(&ctx);
+        avformat_close_input(&fmt);
+        return false;
+    }
+    out_diag->codec_open_ok = true;
+
+    AVPacket *pkt = av_packet_alloc();
+    AVFrame *frm = av_frame_alloc();
+    if (!pkt || !frm) {
+        av_packet_free(&pkt);
+        av_frame_free(&frm);
+        avcodec_free_context(&ctx);
+        avformat_close_input(&fmt);
+        return false;
+    }
+
+    int64_t base_pts_ms = 0;
+    bool has_base = false;
+    for (int pass = 0; pass < 2 && out_diag->decoded_frames < DM_MAX_ANIM_FRAMES; ++pass) {
+        for (;;) {
+            int rr = (pass == 0) ? av_read_frame(fmt, pkt) : AVERROR_EOF;
+            if (pass == 0 && rr < 0) {
+                break;
+            }
+            if (pass == 0) {
+                out_diag->packet_read_ok = true;
+                if (pkt->stream_index != stream_idx) {
+                    av_packet_unref(pkt);
+                    continue;
+                }
+            }
+            int s_rc = avcodec_send_packet(ctx, (pass == 0) ? pkt : NULL);
+            if (pass == 0) {
+                av_packet_unref(pkt);
+            }
+            if (s_rc < 0 && pass == 1) {
+                break;
+            }
+            while (avcodec_receive_frame(ctx, frm) >= 0) {
+                out_diag->frame_receive_ok = true;
+                int64_t raw_pts = (frm->best_effort_timestamp != AV_NOPTS_VALUE) ? frm->best_effort_timestamp : frm->pts;
+                int64_t pts_ms = (int64_t)out_diag->decoded_frames * 33;
+                if (raw_pts != AV_NOPTS_VALUE && st->time_base.den > 0) {
+                    AVRational ms_tb = { 1, 1000 };
+                    pts_ms = av_rescale_q(raw_pts, st->time_base, ms_tb);
+                    if (!has_base) {
+                        base_pts_ms = pts_ms;
+                        has_base = true;
+                    }
+                    pts_ms -= base_pts_ms;
+                    if (pts_ms < 0) pts_ms = 0;
+                }
+                if (out_diag->decoded_frames == 0) {
+                    out_diag->first_pts_ms = pts_ms;
+                } else if (out_diag->decoded_frames == 1) {
+                    out_diag->second_pts_ms = pts_ms;
+                }
+                out_diag->decoded_frames++;
+            }
+            if (pass == 1) {
+                break;
+            }
+        }
+    }
+
+    av_packet_free(&pkt);
+    av_frame_free(&frm);
+    avcodec_free_context(&ctx);
+    avformat_close_input(&fmt);
+
+    if (!out_diag->frame_receive_ok && !out_diag->last_error[0]) {
+        dm_copy_str(out_diag->last_error, sizeof(out_diag->last_error), "No decoded frames produced");
+    }
+    return out_diag->frame_receive_ok && out_diag->decoded_frames > 0;
 }
 
 static bool decode_apng_or_png(
@@ -917,6 +1097,8 @@ static bool decode_apng_or_png(
             }
             dm_decoded_media_free(out_media);
         }
+        /* Explicitly animated APNG failed multi-frame decode; never mask truncation as a 1-frame poster. */
+        return false;
     }
     if (!decode_png_file(file_path, max_dim, out_media)) {
         return false;
@@ -942,6 +1124,10 @@ bool dm_decode_media_file(const char *file_path, int32_t max_dim, size_t max_fra
             return decode_webp_file(file_path, max_dim, max_frames, 0, out_media);
         case DM_MEDIA_GIF:
             return decode_gif_file(file_path, max_dim, max_frames, 0, out_media);
+        case DM_MEDIA_JPEG:
+        case DM_MEDIA_BMP:
+        case DM_MEDIA_TIFF:
+            return decode_ffmpeg_stream(file_path, kind, max_dim, 1, 0, 0, -1, out_media);
         case DM_MEDIA_VIDEO:
             return decode_ffmpeg_stream(file_path, DM_MEDIA_VIDEO, max_dim, max_frames, 0, 0, -1, out_media);
         default:
@@ -976,6 +1162,10 @@ bool dm_decode_gallery_preview(
             return decode_webp_file(file_path, max_dim, DM_MAX_ANIM_FRAMES, clamped_max_ms, out_media);
         case DM_MEDIA_GIF:
             return decode_gif_file(file_path, max_dim, DM_MAX_ANIM_FRAMES, clamped_max_ms, out_media);
+        case DM_MEDIA_JPEG:
+        case DM_MEDIA_BMP:
+        case DM_MEDIA_TIFF:
+            return decode_ffmpeg_stream(file_path, kind, max_dim, 1, 0, 0, -1, out_media);
         case DM_MEDIA_VIDEO:
             return decode_ffmpeg_stream(file_path, DM_MEDIA_VIDEO, max_dim, 160, target_fps, clamped_max_ms, -1, out_media);
         default:
@@ -1002,6 +1192,211 @@ bool dm_decode_thumbnail(const char *file_path, int32_t thumb_max_dim, uint8_t *
     media.frames[0].bgra = NULL;
     dm_decoded_media_free(&media);
     return *out_bgra != NULL;
+}
+
+static float audio_frame_peak_norm(const AVFrame *frm, int channels) {
+    if (!frm || frm->nb_samples <= 0 || channels <= 0) {
+        return 0.0f;
+    }
+    enum AVSampleFormat base_fmt = av_get_packed_sample_fmt((enum AVSampleFormat)frm->format);
+    int is_planar = av_sample_fmt_is_planar((enum AVSampleFormat)frm->format);
+    int n_planes = is_planar ? channels : 1;
+    int stride_samples = is_planar ? 1 : channels;
+    int total_in_plane = frm->nb_samples * stride_samples;
+    int step = total_in_plane > 256 ? (total_in_plane / 256) : 1;
+    float peak = 0.0f;
+
+    for (int p = 0; p < n_planes; ++p) {
+        const uint8_t *buf = frm->data[p];
+        if (!buf) continue;
+        for (int i = 0; i < total_in_plane; i += step) {
+            float v = 0.0f;
+            switch (base_fmt) {
+                case AV_SAMPLE_FMT_U8: {
+                    int s = (int)buf[i] - 128;
+                    v = fabsf((float)s / 128.0f);
+                    break;
+                }
+                case AV_SAMPLE_FMT_S16: {
+                    const int16_t *sp = (const int16_t *)buf;
+                    v = fabsf((float)sp[i] / 32768.0f);
+                    break;
+                }
+                case AV_SAMPLE_FMT_S32: {
+                    const int32_t *sp = (const int32_t *)buf;
+                    v = (float)(fabs((double)sp[i]) / 2147483648.0);
+                    break;
+                }
+                case AV_SAMPLE_FMT_FLT: {
+                    const float *sp = (const float *)buf;
+                    v = fabsf(sp[i]);
+                    break;
+                }
+                case AV_SAMPLE_FMT_DBL: {
+                    const double *sp = (const double *)buf;
+                    v = (float)fabs(sp[i]);
+                    break;
+                }
+                default:
+                    break;
+            }
+            if (v > 1.0f) v = 1.0f;
+            if (v > peak) peak = v;
+        }
+    }
+    return peak;
+}
+
+bool dm_decode_audio_waveform(const char *file_path, DmAudioWaveform *out_wave) {
+    if (!file_path || !*file_path || !out_wave) {
+        return false;
+    }
+    memset(out_wave, 0, sizeof(*out_wave));
+
+    AVFormatContext *fmt = NULL;
+    if (avformat_open_input(&fmt, file_path, NULL, NULL) < 0) {
+        return false;
+    }
+    if (avformat_find_stream_info(fmt, NULL) < 0) {
+        avformat_close_input(&fmt);
+        return false;
+    }
+
+    const AVCodec *codec = NULL;
+    int stream_idx = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
+    if (stream_idx < 0 || !codec) {
+        avformat_close_input(&fmt);
+        return false;
+    }
+
+    for (unsigned i = 0; i < fmt->nb_streams; ++i) {
+        if ((int)i != stream_idx) {
+            fmt->streams[i]->discard = AVDISCARD_ALL;
+        }
+    }
+
+    AVStream *stream = fmt->streams[stream_idx];
+    AVCodecContext *ctx = avcodec_alloc_context3(codec);
+    if (!ctx) {
+        avformat_close_input(&fmt);
+        return false;
+    }
+    if (avcodec_parameters_to_context(ctx, stream->codecpar) < 0 ||
+        avcodec_open2(ctx, codec, NULL) < 0) {
+        avcodec_free_context(&ctx);
+        avformat_close_input(&fmt);
+        return false;
+    }
+
+#if LIBAVUTIL_VERSION_MAJOR >= 58
+    int channels = ctx->ch_layout.nb_channels;
+#else
+    int channels = ctx->channels;
+#endif
+    if (channels <= 0) channels = 1;
+    int32_t sample_rate = ctx->sample_rate > 0 ? ctx->sample_rate : 44100;
+
+    enum { DM_WAVE_CHUNK_CAP = 2048 };
+    float *chunk_peaks = (float *)calloc(DM_WAVE_CHUNK_CAP, sizeof(float));
+    AVPacket *pkt = av_packet_alloc();
+    AVFrame *frm = av_frame_alloc();
+    if (!chunk_peaks || !pkt || !frm) {
+        free(chunk_peaks);
+        av_packet_free(&pkt);
+        av_frame_free(&frm);
+        avcodec_free_context(&ctx);
+        avformat_close_input(&fmt);
+        return false;
+    }
+
+    size_t chunk_count = 0;
+    size_t packets_read = 0;
+    int64_t total_samples = 0;
+    float accum_peak = 0.0f;
+    size_t accum_frames = 0;
+    const size_t max_packets = 4096;
+
+    for (int pass = 0; pass < 2; ++pass) {
+        while (packets_read < max_packets) {
+            int rr = (pass == 0) ? av_read_frame(fmt, pkt) : AVERROR_EOF;
+            if (pass == 0 && rr < 0) {
+                break;
+            }
+            if (pass == 0) {
+                if (pkt->stream_index != stream_idx) {
+                    av_packet_unref(pkt);
+                    continue;
+                }
+                ++packets_read;
+            }
+            int s_rc = avcodec_send_packet(ctx, (pass == 0) ? pkt : NULL);
+            if (pass == 0) {
+                av_packet_unref(pkt);
+            }
+            if (s_rc < 0 && pass == 1) {
+                break;
+            }
+            while (avcodec_receive_frame(ctx, frm) >= 0) {
+                total_samples += frm->nb_samples;
+                float p = audio_frame_peak_norm(frm, channels);
+                if (p > accum_peak) accum_peak = p;
+                ++accum_frames;
+                if (chunk_count < DM_WAVE_CHUNK_CAP) {
+                    chunk_peaks[chunk_count++] = p;
+                } else {
+                    size_t slot = chunk_count % DM_WAVE_CHUNK_CAP;
+                    if (p > chunk_peaks[slot]) chunk_peaks[slot] = p;
+                    ++chunk_count;
+                }
+            }
+            if (pass == 1) {
+                break;
+            }
+        }
+    }
+
+    size_t used_chunks = chunk_count < DM_WAVE_CHUNK_CAP ? chunk_count : DM_WAVE_CHUNK_CAP;
+    float global_max = 0.001f;
+    for (size_t i = 0; i < used_chunks; ++i) {
+        if (chunk_peaks[i] > global_max) {
+            global_max = chunk_peaks[i];
+        }
+    }
+
+    if (used_chunks > 0) {
+        for (size_t b = 0; b < DM_AUDIO_WAVEFORM_BINS; ++b) {
+            size_t start = (b * used_chunks) / DM_AUDIO_WAVEFORM_BINS;
+            size_t end = ((b + 1u) * used_chunks) / DM_AUDIO_WAVEFORM_BINS;
+            if (end <= start) end = start + 1u;
+            if (end > used_chunks) end = used_chunks;
+            float bin_peak = 0.0f;
+            for (size_t j = start; j < end; ++j) {
+                if (chunk_peaks[j] > bin_peak) bin_peak = chunk_peaks[j];
+            }
+            float norm = (accum_peak > 0.002f) ? (bin_peak / global_max) : 0.0f;
+            if (norm > 1.0f) norm = 1.0f;
+            int val = (int)(norm * 239.0f) + 16;
+            if (accum_peak <= 0.002f) val = 12;
+            if (val > 255) val = 255;
+            out_wave->peaks[b] = (uint8_t)val;
+        }
+    }
+
+    int64_t calc_dur_ms = (total_samples > 0 && sample_rate > 0)
+        ? (total_samples * 1000LL) / (int64_t)sample_rate
+        : 0;
+    out_wave->duration_ms = (fmt->duration > 0) ? (fmt->duration / 1000) : calc_dur_ms;
+    out_wave->sample_rate = sample_rate;
+    out_wave->channels = channels;
+    dm_copy_str(out_wave->codec_label, sizeof(out_wave->codec_label), codec->name ? codec->name : "audio");
+    out_wave->valid = (used_chunks > 0 || accum_frames > 0);
+
+    free(chunk_peaks);
+    av_packet_free(&pkt);
+    av_frame_free(&frm);
+    avcodec_free_context(&ctx);
+    avformat_close_input(&fmt);
+    return out_wave->valid;
 }
 
 typedef struct DmThumbHeader {

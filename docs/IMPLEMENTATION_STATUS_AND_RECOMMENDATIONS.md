@@ -188,3 +188,20 @@ The earlier Run #25 three-suite failure is resolved on the verified main revisio
 | CI diagnostics | Job summary and downloadable report artifact | Upload verified |
 
 Do not close the separate UI/product backlog based on CTest. Outstanding manual and feature work remains listed above, especially visual DPI/resizing, animated preview playback under real workloads, audio visualization, optional integrations and cache-location policy.
+
+## 8. Post-#32 Implementation Update — Backlog Completion (2026-11-30)
+
+After [Windows Run #32](https://github.com/dvs-studio/dynamic-media/actions/runs/46396132125) passed 5/5 CTest suites and portable packaging on commit `457cd4f8ceda3bc0b07367f9d52b5a9acf8b0bb1`, the remaining P0/P1/P2 backlog items were implemented across `native/` and `tests/`:
+
+| Area | Implementation summary | Verification status |
+|---|---|---|
+| **P0 Decoder Hardening** | Added `dm_decoder_diagnose_ffmpeg` diagnostics; `decode_apng_or_png` fails fast rather than faking a 1-frame poster on animated APNG gallery decode errors; `decode_gif_file` caches `gif_image_count` before `DGifCloseFile()` and guards empty/zero-dim GIFs. | **Implemented**; awaits Windows CI (`test_decoder_smoke`) after push |
+| **P1 Still Images (JPEG / BMP / TIFF)** | Added `DM_MEDIA_JPEG`, `DM_MEDIA_BMP`, `DM_MEDIA_TIFF` classification, `dm_is_still_image_kind`, FFmpeg still decoding (`YUVJ*` pixel-format support, `duration_ms = 0`), and `Audio`/`JPEG`/`BMP`/`TIFF` gallery filters. | **Implemented**; extension logic **Unit-tested (Linux)**; FFmpeg BMP/JPEG/TIFF decode cases added to `test_decoder_smoke` |
+| **P1 Audio Waveform & VU** | Added `DM_MEDIA_AUDIO` (`.mp3, .wav, .flac, .ogg, .opus, .aac, .m4a, .wma, .aiff, .aif`), non-baked 48-bin FFmpeg PCM sampler (`dm_decode_audio_waveform` using `swr_alloc_set_opts2` / `AVChannelLayout`), hover/selected animated L/R VU meter (`vu_phase` dirty rects), and `MUTED` badge. | **Implemented**; WAV waveform case added to `test_decoder_smoke` (also asserts `dm_decode_gallery_preview` returns `false` on `.wav`) |
+| **P1 Folder-Local Hidden `.Xcache`** | Writable media folders open `<folder>\.Xcache\xcache.db` (`FILE_ATTRIBUTE_HIDDEN`), falling back to app-level `%LOCALAPPDATA%\DynamicMedia\.xcache` (or portable `.xcache`) for read-only media. Pre-checks `dm_db_is_thumbnail_fresh` (including `thumb_max_dim`) to avoid re-baking unchanged folders; shows non-overlapping `Preparing folder .Xcache: X / Y [Cancel]` banner (`38px` `cards_top_offset`) where Cancel returns immediately to previous folder/Home; excludes `.Xcache` from tree/gallery. | **Implemented**; path & SQLite tests added to `test_paths_and_formats` & `test_db_and_xcache` |
+| **P2 Browse Location / DJV / Everything** | Added `dm_integrations.c/.h`, toolbar commands `115..117`, right-click gallery context menu, Inspector footer buttons (`Reveal`, `Open DJV`, `Everything`), Settings `QuickLook & Tools` (`djv_exe_path`, `everything_exe_path`), and `dm_djv_detect_image_sequence` `MessageBoxW` sequence confirmation. | **Implemented**; CLI builders, sequence detection, and settings serialization **Unit-tested (Linux, `-std=c17` + ASan/UBSan)** |
+
+### Current verification boundary
+- **Unit-tested on Linux (`gcc 12.2 -std=c17 -Wall -Wextra -Werror`, `-O2 -DNDEBUG` and `-g -O1 -fsanitize=address,undefined`):** `test_paths_and_formats`, `test_navigation_quicklook`, and `test_settings_and_layout` passed after all post-#32 edits.
+- **Pending Windows-CI verification:** push the updated repository to GitHub Actions to run MSVC x64 + Ninja compilation, all 5 CTest suites (including `test_db_and_xcache` and `test_decoder_smoke`), `DynamicMedia.exe --self-check`, and portable ZIP packaging, followed by manual desktop testing on Windows.
+

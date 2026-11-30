@@ -104,6 +104,27 @@ bool dm_is_video_candidate_ext(const char *path) {
     return false;
 }
 
+bool dm_is_audio_ext(const char *path) {
+    if (!path || !*path) {
+        return false;
+    }
+    const char *dot = strrchr(path, '.');
+    if (!dot || dot[1] == '\0') {
+        return false;
+    }
+    const char *ext = dot + 1;
+    static const char *const kAudioExts[] = {
+        "mp3", "wav", "flac", "ogg", "opus",
+        "aac", "m4a", "wma", "aiff", "aif"
+    };
+    for (size_t i = 0; i < sizeof(kAudioExts) / sizeof(kAudioExts[0]); ++i) {
+        if (dm_strcasecmp_ascii(ext, kAudioExts[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static uint32_t read_be32(const uint8_t b[4]) {
     return ((uint32_t)b[0] << 24) |
            ((uint32_t)b[1] << 16) |
@@ -179,6 +200,18 @@ DmMediaKind dm_detect_media_kind(const char *path) {
     if (dm_strcasecmp_ascii(ext, "png") == 0) {
         return DM_MEDIA_PNG;
     }
+    if (dm_strcasecmp_ascii(ext, "jpg") == 0 || dm_strcasecmp_ascii(ext, "jpeg") == 0) {
+        return DM_MEDIA_JPEG;
+    }
+    if (dm_strcasecmp_ascii(ext, "bmp") == 0) {
+        return DM_MEDIA_BMP;
+    }
+    if (dm_strcasecmp_ascii(ext, "tif") == 0 || dm_strcasecmp_ascii(ext, "tiff") == 0) {
+        return DM_MEDIA_TIFF;
+    }
+    if (dm_is_audio_ext(path)) {
+        return DM_MEDIA_AUDIO;
+    }
     if (dm_is_video_candidate_ext(path)) {
         return DM_MEDIA_VIDEO;
     }
@@ -192,6 +225,17 @@ bool dm_is_animatable_kind(DmMediaKind kind) {
            kind == DM_MEDIA_APNG;
 }
 
+bool dm_is_still_image_kind(DmMediaKind kind) {
+    return kind == DM_MEDIA_PNG ||
+           kind == DM_MEDIA_JPEG ||
+           kind == DM_MEDIA_BMP ||
+           kind == DM_MEDIA_TIFF;
+}
+
+bool dm_is_audio_kind(DmMediaKind kind) {
+    return kind == DM_MEDIA_AUDIO;
+}
+
 const char *dm_media_kind_label(DmMediaKind kind) {
     switch (kind) {
         case DM_MEDIA_VIDEO:  return "VIDEO";
@@ -200,6 +244,10 @@ const char *dm_media_kind_label(DmMediaKind kind) {
         case DM_MEDIA_PNG:    return "PNG";
         case DM_MEDIA_APNG:   return "APNG";
         case DM_MEDIA_FOLDER: return "FOLDER";
+        case DM_MEDIA_JPEG:   return "JPEG";
+        case DM_MEDIA_BMP:    return "BMP";
+        case DM_MEDIA_TIFF:   return "TIFF";
+        case DM_MEDIA_AUDIO:  return "AUDIO";
         default:              return "OTHER";
     }
 }
@@ -357,7 +405,18 @@ bool dm_path_is_absolute(const char *path) {
         return true;
     }
     if ((path[0] == '\\' && path[1] == '\\') || (path[0] == '/' && path[1] == '/')) {
-        return true;
+        const char *p = path + 2;
+        if (*p == '\0' || *p == '\\' || *p == '/') {
+            return false;
+        }
+        while (*p && *p != '\\' && *p != '/') {
+            ++p;
+        }
+        if (*p != '\\' && *p != '/') {
+            return false;
+        }
+        ++p;
+        return (*p != '\0' && *p != '\\' && *p != '/');
     }
 #ifdef _WIN32
     return false;
@@ -457,6 +516,46 @@ bool dm_resolve_defaults_ini_path(char *out_path, size_t out_cap) {
 #endif
     dm_copy_str(out_path, out_cap, "resources/defaults.ini");
     return true;
+}
+
+bool dm_is_xcache_dir_name(const char *name) {
+    if (!name || !*name) {
+        return false;
+    }
+    return dm_strcasecmp_ascii(name, ".Xcache") == 0;
+}
+
+bool dm_resolve_folder_xcache_root(const char *folder_path, char *out_root, size_t out_cap) {
+    if (!folder_path || !*folder_path || !out_root || out_cap < 16) {
+        return false;
+    }
+    char norm[DM_MAX_PATH];
+    if (!dm_normalize_path(folder_path, norm, sizeof(norm))) {
+        return false;
+    }
+    return dm_path_join(norm, ".Xcache", out_root, out_cap);
+}
+
+bool dm_mark_dir_hidden(const char *dir_path) {
+    if (!dir_path || !*dir_path) {
+        return false;
+    }
+#ifdef _WIN32
+    wchar_t wdir[DM_MAX_PATH];
+    if (MultiByteToWideChar(CP_UTF8, 0, dir_path, -1, wdir, DM_MAX_PATH) <= 0) {
+        return false;
+    }
+    DWORD attrs = GetFileAttributesW(wdir);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+    if ((attrs & FILE_ATTRIBUTE_HIDDEN) == 0) {
+        return SetFileAttributesW(wdir, attrs | FILE_ATTRIBUTE_HIDDEN) != 0;
+    }
+    return true;
+#else
+    return true;
+#endif
 }
 
 bool dm_resolve_xcache_root(char *out_root, size_t out_cap) {

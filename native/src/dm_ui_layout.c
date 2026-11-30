@@ -210,7 +210,7 @@ void dm_ui_compute_layout(const DmUiLayoutParams *p, DmUiLayout *out) {
         if (out->cols < 1) out->cols = 1;
     }
 
-    int32_t header_offset = p->is_home_view ? dm_ui_scale_px(44, dpi, sc) : pad;
+    int32_t header_offset = p->is_home_view ? dm_ui_scale_px(44, dpi, sc) : (p->show_prep_banner ? dm_ui_scale_px(38, dpi, sc) : pad);
     out->cards_top_offset = header_offset;
     size_t rows = (p->item_count == 0) ? 0 : ((p->item_count + (size_t)out->cols - 1) / (size_t)out->cols);
     int32_t total_h = header_offset + pad;

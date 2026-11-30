@@ -28,6 +28,7 @@ typedef struct DmUiLayoutParams {
     int32_t scroll_y;
     const DmCommandId *toolbar_items;
     size_t toolbar_count;
+    bool show_prep_banner;
 } DmUiLayoutParams;
 
 typedef struct DmUiLayout {

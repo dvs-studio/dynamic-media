@@ -71,9 +71,11 @@ int main(void) {
     memset(&store, 0, sizeof(store));
     store.pairs[store.count++] = (MockKvPair){ "gallery.target_fps", "999" }; /* invalid -> fallback/keep valid */
     store.pairs[store.count++] = (MockKvPair){ "appearance.tile_size", "small" }; /* store overrides INI */
-    store.pairs[store.count++] = (MockKvPair){ "toolbar.layout", "sep,back,sep,sep,back,bogus_cmd,settings,sep" };
+    store.pairs[store.count++] = (MockKvPair){ "toolbar.layout", "sep,back,sep,sep,back,browse_location,djv,everything,bogus_cmd,settings,sep" };
     store.pairs[store.count++] = (MockKvPair){ "gallery_preview_seconds", "30" };
     store.pairs[store.count++] = (MockKvPair){ "gallery_preview_muted", "false" };
+    store.pairs[store.count++] = (MockKvPair){ "integrations.djv_exe_path", "C:\\Tools\\DJV2\\bin\\djv.exe" };
+    store.pairs[store.count++] = (MockKvPair){ "integrations.everything_exe_path", "C:\\Tools\\Everything\\Everything.exe" };
 
     DmSettings s;
     DM_CHECK(dm_settings_load_all(&s, ini_path, mock_get_fn, &store));
@@ -85,22 +87,32 @@ int main(void) {
     DM_CHECK(s.target_fps == DM_GALLERY_DEFAULT_FPS); /* invalid 999 falls back cleanly to default 15 */
     DM_CHECK(s.tile_size == DM_TILE_SMALL);
     DM_CHECK(s.history_limit == 5); /* clamped from 1 to min 5 */
+    DM_CHECK(strcmp(s.djv_exe_path, "C:\\Tools\\DJV2\\bin\\djv.exe") == 0);
+    DM_CHECK(strcmp(s.everything_exe_path, "C:\\Tools\\Everything\\Everything.exe") == 0);
 
     /* Toolbar deduplication & separator cleanup */
-    DM_CHECK(s.toolbar_count == 3);
+    DM_CHECK(s.toolbar_count == 6);
     DM_CHECK(s.toolbar_items[0] == DM_CMD_BACK);
     DM_CHECK(s.toolbar_items[1] == DM_CMD_SEPARATOR);
-    DM_CHECK(s.toolbar_items[2] == DM_CMD_SETTINGS);
+    DM_CHECK(s.toolbar_items[2] == DM_CMD_BROWSE_LOCATION);
+    DM_CHECK(s.toolbar_items[3] == DM_CMD_DJV);
+    DM_CHECK(s.toolbar_items[4] == DM_CMD_EVERYTHING);
+    DM_CHECK(s.toolbar_items[5] == DM_CMD_SETTINGS);
 
     char csv[256];
     DM_CHECK(dm_toolbar_serialize_layout(s.toolbar_items, s.toolbar_count, csv, sizeof(csv)));
-    DM_CHECK(strcmp(csv, "back,sep,settings") == 0);
+    DM_CHECK(strcmp(csv, "back,sep,browse_location,djv,everything,settings") == 0);
 
     /* Category reset isolation */
     s.confirm_clear_cache = false;
     s.show_hidden = true;
     dm_settings_reset_category(&s, DM_SCAT_NAVIGATION);
     DM_CHECK(s.show_hidden == false);
+    DM_CHECK(s.confirm_clear_cache == false);
+
+    dm_settings_reset_category(&s, DM_SCAT_QUICKLOOK);
+    DM_CHECK(s.djv_exe_path[0] == '\0');
+    DM_CHECK(s.everything_exe_path[0] == '\0');
     DM_CHECK(s.confirm_clear_cache == false);
 
     dm_settings_reset_all(&s);

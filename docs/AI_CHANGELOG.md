@@ -1,4 +1,24 @@
 
+## 2026-11-30 (post-#32) — P0/P1/P2 backlog completion: stills, audio waveform/VU, folder-local hidden .Xcache, Browse/DJV/Everything & expanded CTest
+- **Decoder hardening (`native/src/dm_decoder.c/.h`, `dm_paths.c/.h`, `dm_types.h`)**:
+  - Implemented `dm_decoder_diagnose_ffmpeg` and updated `decode_apng_or_png` so animated APNG gallery requests fail fast instead of faking a 1-frame poster when FFmpeg animation decode fails.
+  - Hardened `decode_gif_file` bounds (`gif_image_count` cached before `DGifCloseFile()`, empty/zero-dim validation).
+  - Added still-image support for `DM_MEDIA_JPEG` (`.jpg/.jpeg`), `DM_MEDIA_BMP` (`.bmp`), and `DM_MEDIA_TIFF` (`.tif/.tiff`) via FFmpeg (including `YUVJ*` pixel formats and `duration_ms = 0`).
+  - Added `DM_MEDIA_AUDIO` (`.mp3,.wav,.flac,.ogg,.opus,.aac,.m4a,.wma,.aiff,.aif`) and non-baked 48-bin FFmpeg PCM sampler `dm_decode_audio_waveform` using `swr_alloc_set_opts2` + `AVChannelLayout`.
+- **Folder-local hidden `.Xcache` (`native/src/dm_db.c/.h`, `dm_paths.c/.h`, `dm_ui_layout.c/.h`, `dm_main.c`)**:
+  - Added `thumb_max_dim` column/migration and `dm_db_is_thumbnail_fresh`, plus `dm_resolve_folder_xcache_root` / `dm_mark_dir_hidden` (`FILE_ATTRIBUTE_HIDDEN`) opening writable media folder `.Xcache\xcache.db` with automatic fallback to app-level `.xcache` for non-writable/portable paths.
+  - Added `dm_main.c` pre-hydration (skips re-baking unchanged folders), worker-thread DB handle isolation inside `thumb_worker_proc`, unconditional `.Xcache` filtering from tree/gallery, and non-overlapping `show_prep_banner` (`38px` `cards_top_offset`) displaying `Preparing folder .Xcache: X / Y [Cancel]` where clicking Cancel returns immediately to previous folder/Home without terminating already-started jobs.
+- **Audio VU rendering & optional integrations (`dm_integrations.c/.h`, `dm_settings.c/.h`, `dm_dialogs.c`, `dm_main.c`, `resources/defaults.ini`)**:
+  - Rendered lightweight 48-bin waveforms + hover/selected animated stereo L/R VU meters (`vu_phase` dirty-rect updates) and `MUTED` badge in gallery & Inspector without writing `.dmthumb` audio files.
+  - Added toolbar commands `115..117` (`browse_location`, `djv`, `everything`), gallery right-click context menu, Inspector footer actions, Settings `QuickLook & Tools` (`djv_exe_path`, `everything_exe_path`), and `dm_djv_detect_image_sequence` confirmation prompt.
+- **CTest, web console & docs (`tests/*.c`, `CMakeLists.txt`, `src/App.tsx`, `docs/*.md`, `AGENTS.md`)**:
+  - Expanded all 5 CTest suites (`JPEG/BMP/TIFF/audio/.Xcache/malformed UNC`, DJV sequence & Everything/Browse CLI, `QuickLook & Tools` settings, `thumb_max_dim` + folder-local `.Xcache` purge isolation, embedded JPEG/BMP/raw-RGB24 TIFF + 16kHz PCM WAV waveform fixtures).
+  - Updated `src/App.tsx` and documentation to reflect Run #32 green baseline (`457cd4f8ceda3bc0b07367f9d52b5a9acf8b0bb1`) and post-#32 completion.
+- **Verification**:
+  - Pure-C17 suites (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) compiled and passed on Linux under `gcc -std=c17 -Wall -Wextra -Werror` with both `-O2 -DNDEBUG` and `-g -O1 -fsanitize=address,undefined`.
+  - Validated `vcpkg.json` and 54-key `resources/defaults.ini` schema via Python.
+  - **Status:** Post-#32 additions are implemented and pure-C17 unit-tested on Linux; full MSVC x64 + Ninja compilation, all 5 CTest executables (`test_db_and_xcache`, `test_decoder_smoke`), `--self-check`, packaging, and manual Windows desktop checks remain pending the next GitHub push CI run.
+
 ## Verified Windows CI — Run #32 (2026-11-30)
 
 **Current status: Windows x64 CI GREEN for the exact commit below.** This section supersedes earlier pending/failing Run #25 repair queues; those remain historical evidence.

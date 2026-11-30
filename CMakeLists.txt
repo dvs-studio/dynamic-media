@@ -22,6 +22,7 @@ add_library(dm_core STATIC
     native/src/dm_settings.c
     native/src/dm_navigation.c
     native/src/dm_quicklook.c
+    native/src/dm_integrations.c
     native/src/dm_preview_scheduler.c
     native/src/dm_ui_layout.c
     native/src/dm_db.c
@@ -114,6 +115,7 @@ if(BUILD_TESTING)
         native/src/dm_settings.c
         native/src/dm_navigation.c
         native/src/dm_quicklook.c
+        native/src/dm_integrations.c
     )
     target_include_directories(test_navigation_quicklook PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native/include")
     set_target_properties(test_navigation_quicklook PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)

@@ -86,6 +86,7 @@ int main(void) {
     dm_copy_str(rec.cache_file, sizeof(rec.cache_file), thumb_name);
     rec.width = 16;
     rec.height = 16;
+    rec.thumb_max_dim = 256;
     rec.cache_bytes = bytes_written;
     DM_CHECK(dm_db_upsert_thumbnail(db, &rec));
 
@@ -94,6 +95,11 @@ int main(void) {
     DM_CHECK(dm_db_get_thumbnail(db, "C:\\Projects\\Renders\\shot.mp4", &loaded, &found));
     DM_CHECK(found);
     DM_CHECK(loaded.width == 16 && loaded.height == 16);
+    DM_CHECK(loaded.thumb_max_dim == 256);
+    DM_CHECK(dm_db_is_thumbnail_fresh(&loaded, 1000, 2048, 256));
+    DM_CHECK(!dm_db_is_thumbnail_fresh(&loaded, 1000, 2048, 512));
+    DM_CHECK(!dm_db_is_thumbnail_fresh(&loaded, 1001, 2048, 256));
+    DM_CHECK(!dm_db_is_thumbnail_fresh(&loaded, 1000, 4096, 256));
 
     uint8_t *loaded_bgra = NULL;
     int32_t lw = 0, lh = 0;
@@ -131,6 +137,28 @@ int main(void) {
     DM_CHECK(stats.entry_count == 1);
     DM_CHECK(stats.total_bytes == bytes_written);
     DM_CHECK(stats.bookmark_count == 1);
+
+    /* Separate folder-local .Xcache store leaves app DB bookmarks & settings untouched */
+    char folder_xcache[DM_MAX_PATH];
+    DM_CHECK(dm_resolve_folder_xcache_root(xcache_dir, folder_xcache, sizeof(folder_xcache)));
+    DmDatabase *fdb = NULL;
+    DM_CHECK(dm_db_open(folder_xcache, &fdb));
+    DM_CHECK(dm_db_upsert_thumbnail(fdb, &rec));
+    DM_CHECK(dm_db_get_cache_stats(fdb, &stats));
+    DM_CHECK(stats.entry_count == 1);
+    DM_CHECK(dm_db_clear_all_thumbnails(fdb, NULL));
+    DM_CHECK(dm_db_get_cache_stats(fdb, &stats));
+    DM_CHECK(stats.entry_count == 0);
+    dm_db_close(fdb);
+
+    /* Invalid / non-writable folder .Xcache path must fail cleanly for app-cache fallback */
+    DmDatabase *bad_db = NULL;
+#ifdef _WIN32
+    DM_CHECK(!dm_db_open("C:\\Invalid|Path\\:.Xcache", &bad_db));
+#else
+    DM_CHECK(!dm_db_open("/proc/1/invalid_dm_xcache/.Xcache", &bad_db));
+#endif
+    DM_CHECK(bad_db == NULL);
 
     int64_t removed_files = 0;
     DM_CHECK(dm_db_clear_all_thumbnails(db, &removed_files));

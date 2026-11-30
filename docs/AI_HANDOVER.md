@@ -84,6 +84,14 @@ The immediate code-repair queue and evidence-backed recommendations are in [BUIL
 4. **GIF object lifetime:** `gif->ImageCount` is cached while the giflib handle is alive and used after `DGifCloseFile()`; the closed handle is not dereferenced.
 5. **CI reporting:** the workflow emits a job summary and uploads a diagnostic bundle alongside the portable application ZIP.
 
-### Remaining product validation
+### Remaining product validation & post-#32 updates (2026-11-30)
 
-This run proves the Windows CI build/test/package path, not visual correctness on every Windows version, DPI scale or display. Manually verify Win32 navigation, resizing, toolbar overflow/customization, Settings persistence, animated preview timing, stale-worker rejection, QuickLook handoff and shutdown during background work. Audio waveform/VU, broader still-image format coverage, optional DJV/Everything/Browse Location integrations, and the folder-local hidden `.Xcache` requirement remain separate backlog items. Any later source/dependency/workflow change requires a new successful Windows run.
+Run #32 proved the baseline Windows CI build/test/package path (`457cd4f8ceda3bc0b07367f9d52b5a9acf8b0bb1`), not visual correctness across every Windows DPI scale/display.
+
+Since Run #32, all P0/P1/P2 backlog items have been **implemented** in `native/`, `resources/defaults.ini`, `CMakeLists.txt`, `src/App.tsx`, and `tests/` (see [IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md)):
+- P0 hardening: `dm_decoder_diagnose_ffmpeg`, APNG fail-fast on broken animated decode, GIF bounds/lifetime hardening.
+- P1 formats & audio: `DM_MEDIA_JPEG`, `DM_MEDIA_BMP`, `DM_MEDIA_TIFF` stills, non-baked 48-bin audio waveform (`DM_MEDIA_AUDIO`) with hover/selected animated L/R VU meter.
+- P1 cache ownership: folder-local hidden `.Xcache` (`<folder>\.Xcache\xcache.db`, pre-checked for unchanged `thumb_max_dim`/mtime/size, non-overlapping `Preparing folder .Xcache: X / Y [Cancel]` banner, app-level fallback for unwritable/portable paths).
+- P2 optional tools: `dm_integrations.c/.h` for Browse Location, DJV image-sequence detection/prompt/launch, and Everything Search (`djv_exe_path`, `everything_exe_path`).
+
+**Verification status:** Pure-C17 tests (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) pass locally on Linux (`gcc -std=c17 -Wall -Wextra -Werror`, both `-O2 -DNDEBUG` and `-g -O1 -fsanitize=address,undefined`). Push the repository to trigger a fresh Windows GitHub Actions run verifying MSVC x64 compilation, all 5 CTest suites (`test_db_and_xcache`, `test_decoder_smoke`), `--self-check`, and ZIP packaging, then manually test Win32 resizing, toolbar overflow/customization, `.Xcache` cancel/revisit, audio VU animation, DJV sequence prompt, QuickLook handoff, and worker shutdown.

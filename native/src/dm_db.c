@@ -138,6 +138,12 @@ bool dm_db_open(const char *xcache_root, DmDatabase **out_db) {
         return false;
     }
 
+    char base_name[DM_MAX_NAME];
+    if (dm_path_basename(db->xcache_root, base_name, sizeof(base_name)) &&
+        dm_is_xcache_dir_name(base_name)) {
+        dm_mark_dir_hidden(db->xcache_root);
+    }
+
 #ifdef _WIN32
     InitializeCriticalSection(&db->lock);
 #else
@@ -182,6 +188,7 @@ bool dm_db_open(const char *xcache_root, DmDatabase **out_db) {
         "  cache_file TEXT NOT NULL,"
         "  width INTEGER NOT NULL,"
         "  height INTEGER NOT NULL,"
+        "  thumb_max_dim INTEGER NOT NULL DEFAULT 256,"
         "  cache_bytes INTEGER NOT NULL,"
         "  updated_at INTEGER NOT NULL"
         ");"
@@ -194,6 +201,9 @@ bool dm_db_open(const char *xcache_root, DmDatabase **out_db) {
         dm_db_close(db);
         return false;
     }
+
+    /* Compatibility migration for pre-existing xcache.db files created before thumb_max_dim */
+    exec_sql(db->conn, "ALTER TABLE thumbnails ADD COLUMN thumb_max_dim INTEGER NOT NULL DEFAULT 256;");
 
     *out_db = db;
     return true;
@@ -390,7 +400,7 @@ bool dm_db_get_thumbnail(DmDatabase *db, const char *source_path, DmThumbnailRec
     }
 
     const char *sql =
-        "SELECT id, source_path, source_mtime, source_size, cache_file, width, height, cache_bytes, updated_at "
+        "SELECT id, source_path, source_mtime, source_size, cache_file, width, height, thumb_max_dim, cache_bytes, updated_at "
         "FROM thumbnails WHERE source_path = ?1;";
 
     db_lock(db);
@@ -409,13 +419,33 @@ bool dm_db_get_thumbnail(DmDatabase *db, const char *source_path, DmThumbnailRec
         dm_copy_str(out_rec->cache_file, sizeof(out_rec->cache_file), (const char *)sqlite3_column_text(stmt, 4));
         out_rec->width = sqlite3_column_int(stmt, 5);
         out_rec->height = sqlite3_column_int(stmt, 6);
-        out_rec->cache_bytes = sqlite3_column_int64(stmt, 7);
-        out_rec->updated_at = sqlite3_column_int64(stmt, 8);
+        out_rec->thumb_max_dim = sqlite3_column_int(stmt, 7);
+        out_rec->cache_bytes = sqlite3_column_int64(stmt, 8);
+        out_rec->updated_at = sqlite3_column_int64(stmt, 9);
         *out_found = true;
     }
     sqlite3_finalize(stmt);
     db_unlock(db);
     return (rc == SQLITE_ROW || rc == SQLITE_DONE);
+}
+
+bool dm_db_is_thumbnail_fresh(
+    const DmThumbnailRecord *rec,
+    int64_t source_mtime,
+    int64_t source_size,
+    int32_t expected_thumb_max_dim
+) {
+    if (!rec || !rec->cache_file[0]) {
+        return false;
+    }
+    if (rec->source_mtime != source_mtime || rec->source_size != source_size) {
+        return false;
+    }
+    if (expected_thumb_max_dim > 0 && rec->thumb_max_dim > 0 &&
+        rec->thumb_max_dim != expected_thumb_max_dim) {
+        return false;
+    }
+    return true;
 }
 
 bool dm_db_upsert_thumbnail(DmDatabase *db, const DmThumbnailRecord *rec) {
@@ -427,18 +457,20 @@ bool dm_db_upsert_thumbnail(DmDatabase *db, const DmThumbnailRecord *rec) {
         return false;
     }
     int64_t ts = rec->updated_at > 0 ? rec->updated_at : now_epoch_sec();
+    int32_t tdim = rec->thumb_max_dim > 0 ? rec->thumb_max_dim : DM_THUMB_MAX_DIM;
 
     const char *sql =
         "INSERT INTO thumbnails "
-        "(source_path, source_mtime, source_size, cache_file, width, height, cache_bytes, updated_at) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) "
+        "(source_path, source_mtime, source_size, cache_file, width, height, thumb_max_dim, cache_bytes, updated_at) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) "
         "ON CONFLICT(source_path) DO UPDATE SET "
-        "source_mtime = excluded.source_mtime, "
-        "source_size = excluded.source_size, "
-        "cache_file = excluded.cache_file, "
-        "width = excluded.width, "
-        "height = excluded.height, "
-        "cache_bytes = excluded.cache_bytes, "
+        "source_mtime = excluded.source_mtime,"
+        "source_size = excluded.source_size,"
+        "cache_file = excluded.cache_file,"
+        "width = excluded.width,"
+        "height = excluded.height,"
+        "thumb_max_dim = excluded.thumb_max_dim,"
+        "cache_bytes = excluded.cache_bytes,"
         "updated_at = excluded.updated_at;";
 
     db_lock(db);
@@ -451,8 +483,9 @@ bool dm_db_upsert_thumbnail(DmDatabase *db, const DmThumbnailRecord *rec) {
         sqlite3_bind_text(stmt, 4, rec->cache_file, -1, SQLITE_TRANSIENT);
         sqlite3_bind_int(stmt, 5, rec->width);
         sqlite3_bind_int(stmt, 6, rec->height);
-        sqlite3_bind_int64(stmt, 7, rec->cache_bytes);
-        sqlite3_bind_int64(stmt, 8, ts);
+        sqlite3_bind_int(stmt, 7, tdim);
+        sqlite3_bind_int64(stmt, 8, rec->cache_bytes);
+        sqlite3_bind_int64(stmt, 9, ts);
         ok = (sqlite3_step(stmt) == SQLITE_DONE);
         sqlite3_finalize(stmt);
     }

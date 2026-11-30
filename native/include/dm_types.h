@@ -16,6 +16,7 @@
 #define DM_GALLERY_DEFAULT_MAX_DIM 320
 #define DM_GALLERY_DEFAULT_JOBS 4
 #define DM_MAX_ANIM_FRAMES 240
+#define DM_AUDIO_WAVEFORM_BINS 48
 #define DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES (128ULL * 1024ULL * 1024ULL)
 
 typedef enum DmMediaKind {
@@ -25,7 +26,11 @@ typedef enum DmMediaKind {
     DM_MEDIA_WEBP = 3,
     DM_MEDIA_PNG = 4,
     DM_MEDIA_APNG = 5,
-    DM_MEDIA_FOLDER = 6
+    DM_MEDIA_FOLDER = 6,
+    DM_MEDIA_JPEG = 7,
+    DM_MEDIA_BMP = 8,
+    DM_MEDIA_TIFF = 9,
+    DM_MEDIA_AUDIO = 10
 } DmMediaKind;
 
 typedef enum DmSortKey {
@@ -66,6 +71,7 @@ typedef struct DmThumbnailRecord {
     char cache_file[DM_MAX_NAME];
     int32_t width;
     int32_t height;
+    int32_t thumb_max_dim;
     int64_t cache_bytes;
     int64_t updated_at;
 } DmThumbnailRecord;
@@ -97,6 +103,15 @@ typedef struct DmDecodedMedia {
     char codec_label[64];
 } DmDecodedMedia;
 
+typedef struct DmAudioWaveform {
+    bool valid;
+    int32_t sample_rate;
+    int32_t channels;
+    int64_t duration_ms;
+    char codec_label[64];
+    uint8_t peaks[DM_AUDIO_WAVEFORM_BINS];
+} DmAudioWaveform;
+
 typedef struct DmCardPreviewState {
     uint64_t active_request_id;
     bool loading;
@@ -123,6 +138,8 @@ typedef struct DmMediaEntry {
     bool thumb_failed;
     bool live_updated;
     DmCardPreviewState preview;
+    DmAudioWaveform audio_wave;
+    uint32_t vu_phase;
 } DmMediaEntry;
 
 #endif /* DM_TYPES_H */

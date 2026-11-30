@@ -1,3 +1,4 @@
+#include "dm_integrations.h"
 #include "dm_navigation.h"
 #include "dm_paths.h"
 #include "dm_quicklook.h"
@@ -74,20 +75,33 @@ int main(void) {
     DM_CHECK(dm_nav_history_push(&hist, "C:\\H"));
     DM_CHECK(hist.count == 5);
 
-    /* 2. Breadcrumbs splitting: Windows drive, UNC, POSIX */
+    /* 2. Breadcrumbs splitting: Windows drive, UNC, POSIX (labels + full paths) */
     DmBreadcrumb crumbs[DM_NAV_MAX_BREADCRUMBS];
     size_t ccount = 0;
     DM_CHECK(dm_nav_split_breadcrumbs("C:\\Projects\\Demo\\Shots", crumbs, DM_NAV_MAX_BREADCRUMBS, &ccount));
     DM_CHECK(ccount == 4);
     DM_CHECK(strcmp(crumbs[0].label, "C:") == 0);
     DM_CHECK(strcmp(crumbs[3].label, "Shots") == 0);
+#ifdef _WIN32
+    DM_CHECK(strcmp(crumbs[0].full_path, "C:\\") == 0);
+    DM_CHECK(strcmp(crumbs[1].full_path, "C:\\Projects") == 0);
+    DM_CHECK(strcmp(crumbs[3].full_path, "C:\\Projects\\Demo\\Shots") == 0);
+#else
+    DM_CHECK(strcmp(crumbs[0].full_path, "C:/") == 0);
+    DM_CHECK(strcmp(crumbs[1].full_path, "C:/Projects") == 0);
+    DM_CHECK(strcmp(crumbs[3].full_path, "C:/Projects/Demo/Shots") == 0);
+#endif
 
     DM_CHECK(dm_nav_split_breadcrumbs("\\\\nas01\\media\\renders", crumbs, DM_NAV_MAX_BREADCRUMBS, &ccount));
     DM_CHECK(ccount == 2);
 #ifdef _WIN32
     DM_CHECK(strcmp(crumbs[0].label, "\\\\nas01\\media") == 0);
+    DM_CHECK(strcmp(crumbs[0].full_path, "\\\\nas01\\media") == 0);
+    DM_CHECK(strcmp(crumbs[1].full_path, "\\\\nas01\\media\\renders") == 0);
 #else
     DM_CHECK(strcmp(crumbs[0].label, "//nas01/media") == 0);
+    DM_CHECK(strcmp(crumbs[0].full_path, "//nas01/media") == 0);
+    DM_CHECK(strcmp(crumbs[1].full_path, "//nas01/media/renders") == 0);
 #endif
     DM_CHECK(strcmp(crumbs[1].label, "renders") == 0);
 
@@ -96,6 +110,7 @@ int main(void) {
     DM_CHECK(dm_nav_split_breadcrumbs("/home/artist/clips", crumbs, DM_NAV_MAX_BREADCRUMBS, &ccount));
     DM_CHECK(ccount == 4);
     DM_CHECK(strcmp(crumbs[0].label, "/") == 0);
+    DM_CHECK(strcmp(crumbs[0].full_path, "/") == 0);
     DM_CHECK(strcmp(crumbs[3].label, "clips") == 0);
 #endif
 
@@ -176,6 +191,56 @@ int main(void) {
         cmdline,
         sizeof(cmdline)
     ));
+
+    /* 5. Browse Location, DJV sequence detection/launch & Everything Search CLI */
+    char browse_args[1024];
+    DM_CHECK(dm_browse_build_args("C:\\Media Folder\\shot 01.mp4", browse_args, sizeof(browse_args)));
+#ifdef _WIN32
+    DM_CHECK(strcmp(browse_args, "/select,\"C:\\Media Folder\\shot 01.mp4\"") == 0);
+#else
+    DM_CHECK(strcmp(browse_args, "/select,\"C:/Media Folder/shot 01.mp4\"") == 0);
+#endif
+    DM_CHECK(!dm_browse_build_args("relative\\shot.mp4", browse_args, sizeof(browse_args)));
+
+    DmMediaEntry seq_items[5];
+    seq_items[0] = make_entry("shot_0001.png", DM_MEDIA_PNG, 100, 1);
+    seq_items[1] = make_entry("shot_0002.png", DM_MEDIA_PNG, 100, 2);
+    seq_items[2] = make_entry("shot_0003.png", DM_MEDIA_PNG, 100, 3);
+    seq_items[3] = make_entry("other_plate.jpg", DM_MEDIA_JPEG, 100, 4);
+    seq_items[4] = make_entry("hero_0010.png", DM_MEDIA_PNG, 100, 5);
+
+    DmImageSequenceInfo seq_info;
+    DM_CHECK(dm_djv_detect_image_sequence(seq_items, 5, 1, &seq_info));
+    DM_CHECK(seq_info.is_sequence);
+    DM_CHECK(seq_info.frame_count == 3);
+    DM_CHECK(seq_info.first_frame == 1);
+    DM_CHECK(seq_info.last_frame == 3);
+    DM_CHECK(strstr(seq_info.pattern_path, "shot_[0001-0003].png") != NULL);
+
+    DM_CHECK(!dm_djv_detect_image_sequence(seq_items, 5, 4, &seq_info));
+    DM_CHECK(!seq_info.is_sequence); /* single frame does not trigger sequence prompt */
+    DM_CHECK(seq_info.frame_count == 1);
+
+    DM_CHECK(dm_djv_build_command_line(
+        "C:\\Program Files\\DJV2\\bin\\djv.exe",
+        "C:\\Renders\\shot_0001.png",
+        cmdline,
+        sizeof(cmdline)
+    ));
+    DM_CHECK(strstr(cmdline, "\"C:\\Program Files\\DJV2\\bin\\djv.exe\"") != NULL);
+    DM_CHECK(strstr(cmdline, "\"C:\\Renders\\shot_0001.png\"") != NULL);
+
+    DM_CHECK(dm_everything_build_command_line(
+        "C:\\Program Files\\Everything\\Everything.exe",
+        "C:\\Renders\\Demo Project",
+        "hero",
+        cmdline,
+        sizeof(cmdline)
+    ));
+    DM_CHECK(strstr(cmdline, "\"C:\\Program Files\\Everything\\Everything.exe\"") != NULL);
+    DM_CHECK(strstr(cmdline, "-path \"") != NULL);
+    DM_CHECK(strstr(cmdline, "-search ") != NULL);
+    DM_CHECK(strstr(cmdline, "hero") != NULL);
 
     printf("test_navigation_quicklook: PASSED\n");
     return 0;

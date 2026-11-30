@@ -80,7 +80,7 @@ Then verify the installed executable, required third-party DLLs, `resources/defa
 
 ## Current CI status
 
-The Ninja workflow compiles and links the native targets, but the latest Windows Run [#25](https://github.com/dvs-studio/dynamic-media/actions/runs/46276958650) failed CTest 2/5; three suites failed and install/package/artifact steps were skipped. Run #17 failed the same assertions. Read [docs/BUILD_DIAGNOSTICS.md](docs/BUILD_DIAGNOSTICS.md) and [docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md) before further work.
+Windows x64 Run [#32](https://github.com/dvs-studio/dynamic-media/actions/runs/46396132125) passed 5/5 CTest suites, `--self-check`, and portable ZIP packaging on commit `457cd4f8ceda3bc0b07367f9d52b5a9acf8b0bb1`. Post-#32 P0/P1/P2 backlog additions are now implemented locally (pure-C17 tests passing on Linux + ASan/UBSan) and await a fresh Windows CI run on push. Read [docs/BUILD_DIAGNOSTICS.md](docs/BUILD_DIAGNOSTICS.md) and [docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md) before further work.
 
 ## Desktop UI, navigation and media-preview changes
 
@@ -101,7 +101,7 @@ The Ninja workflow compiles and links the native targets, but the latest Windows
 
 ## Latest implementation status
 
-Do not describe the redesign as fully complete. Run #25 (and earlier Run #17 on the same source) compiled successfully but failed CTest 3/5; APNG remains broken/unverified and the GIF path has a confirmed use-after-free. Audio visualization, DJV, Everything Search, Browse Location, expanded still-image coverage and the requested folder-local `.Xcache` behavior remain open. Follow the prioritized plan in `docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md`.
+Run #32 verified the baseline native build, APNG zlib FFmpeg decode, GIF lifetime fix, and Windows path guards. Subsequent P0/P1/P2 backlog items (JPEG/BMP/TIFF stills, non-baked audio waveform & hover/selected L/R VU meter, folder-local hidden `.Xcache` with incremental bake & cancelable banner, and optional Browse Location / DJV / Everything Search integrations) are implemented and pure-C17 tested locally, awaiting Windows push CI and manual desktop verification. See Section 8 of `docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md`.
 
 
 ## Latest Windows CI audit — Run #25 (2026-11-29)
@@ -223,4 +223,4 @@ The previously recorded product gaps remain open until implemented and verified:
 
 ### Remaining product validation
 
-This run proves the Windows CI build/test/package path, not visual correctness on every Windows version, DPI scale or display. Manually verify Win32 navigation, resizing, toolbar overflow/customization, Settings persistence, animated preview timing, stale-worker rejection, QuickLook handoff and shutdown during background work. Audio waveform/VU, broader still-image format coverage, optional DJV/Everything/Browse Location integrations, and the folder-local hidden `.Xcache` requirement remain separate backlog items. Any later source/dependency/workflow change requires a new successful Windows run.
+Run #32 proved the baseline Windows CI build/test/package path (`457cd4f8ceda3bc0b07367f9d52b5a9acf8b0bb1`). With P0/P1/P2 backlog items now implemented on top of that baseline, push to trigger a fresh Windows CI build (verifying all 5 expanded CTest suites including `test_db_and_xcache` and `test_decoder_smoke`) and manually verify Win32 navigation, resizing, toolbar overflow/customization, Settings persistence, animated preview timing, audio waveform/VU updates, folder-local `.Xcache` preparation/Cancel, DJV sequence prompt, QuickLook handoff, and shutdown during background work.
