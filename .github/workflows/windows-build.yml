@@ -142,68 +142,8 @@ jobs:
             Tee-Object -FilePath "$env:RUNNER_TEMP\ctest.log"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Generate CI failure report
-        if: always()
-        env:
-          CONFIGURE_OUTCOME: ${{ steps.configure.outcome }}
-          BUILD_OUTCOME: ${{ steps.build.outcome }}
-          TEST_OUTCOME: ${{ steps.tests.outcome }}
-        shell: pwsh
-        run: |
-          $reportDir = Join-Path $env:GITHUB_WORKSPACE "ci-diagnostics"
-          New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
-          $reportPath = Join-Path $reportDir "CI_REPORT.md"
-          $lines = @(
-            "# Dynamic Media Windows CI report",
-            "",
-            "- Commit: $env:GITHUB_SHA",
-            "- Branch: $env:GITHUB_REF_NAME",
-            "- Run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID",
-            "- CMake configure: **$env:CONFIGURE_OUTCOME**",
-            "- MSVC/Ninja build: **$env:BUILD_OUTCOME**",
-            "- CTest: **$env:TEST_OUTCOME**",
-            ""
-          )
-          $failedTests = "build/Testing/Temporary/LastTestsFailed.log"
-          if (Test-Path $failedTests) {
-            $lines += @("## Failed CTest cases", "", (Get-Content $failedTests), "")
-          } else {
-            $lines += @("## Failed CTest cases", "", "No LastTestsFailed.log was produced.", "")
-          }
-          $lastTest = "build/Testing/Temporary/LastTest.log"
-          if (Test-Path $lastTest) {
-            $lines += @("## CTest diagnostic log (tail)", "")
-            $lines += Get-Content $lastTest -Tail 160
-            $lines += ""
-          }
-          foreach ($logName in @("cmake-configure.log", "cmake-build.log", "ctest.log")) {
-            $logPath = Join-Path $env:RUNNER_TEMP $logName
-            if (Test-Path $logPath) {
-              $lines += @("## $logName (error-focused excerpt)", "")
-              $matches = Select-String -Path $logPath -Pattern "error:|fatal error|FAILED|Error|CMake Error|not found" | Select-Object -Last 80
-              if ($matches) { $lines += $matches.Line } else { $lines += "No matching error lines." }
-              $lines += ""
-            }
-          }
-          $lines | Set-Content -Path $reportPath -Encoding utf8
-          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-
-      - name: Upload CI diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: dynamic-media-ci-diagnostics-${{ github.run_number }}
-          path: |
-            ci-diagnostics/**
-            ${{ runner.temp }}\cmake-configure.log
-            ${{ runner.temp }}\cmake-build.log
-            ${{ runner.temp }}\ctest.log
-            build/Testing/Temporary/LastTest.log
-            build/Testing/Temporary/LastTestsFailed.log
-          if-no-files-found: warn
-          retention-days: 30
-
       - name: Install application
+        id: install
         shell: pwsh
         run: |
           cmake --install build --prefix package
@@ -219,6 +159,7 @@ jobs:
           }
 
       - name: Verify executable, runtime dependencies, and self-check
+        id: self_check
         shell: pwsh
         run: |
           $exe = Join-Path "${{ github.workspace }}\package" "DynamicMedia.exe"
@@ -270,6 +211,7 @@ jobs:
             Select-Object FullName, Length
 
       - name: Verify packaged docs and gallery preview defaults
+        id: package_checks
         shell: pwsh
         run: |
           $pkgRoot = Join-Path "${{ github.workspace }}" "package"
@@ -301,6 +243,7 @@ jobs:
           }
 
       - name: Create portable release archive
+        id: archive
         shell: pwsh
         run: |
           if (Test-Path "Dynamic-Media-Windows-x64.zip") {
@@ -321,6 +264,7 @@ jobs:
           }
 
       - name: Upload Windows build artifact
+        id: release_upload
         uses: actions/upload-artifact@v4
         with:
           name: Dynamic-Media-Windows-x64
@@ -328,3 +272,75 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+      - name: Generate CI failure report
+        if: always()
+        env:
+          CONFIGURE_OUTCOME: ${{ steps.configure.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          SELF_CHECK_OUTCOME: ${{ steps.self_check.outcome }}
+          PACKAGE_CHECKS_OUTCOME: ${{ steps.package_checks.outcome }}
+          ARCHIVE_OUTCOME: ${{ steps.archive.outcome }}
+          RELEASE_UPLOAD_OUTCOME: ${{ steps.release_upload.outcome }}
+        shell: pwsh
+        run: |
+          $reportDir = Join-Path $env:GITHUB_WORKSPACE "ci-diagnostics"
+          New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
+          $reportPath = Join-Path $reportDir "CI_REPORT.md"
+          $lines = @(
+            "# Dynamic Media Windows CI report",
+            "",
+            "- Commit: $env:GITHUB_SHA",
+            "- Branch: $env:GITHUB_REF_NAME",
+            "- Run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID",
+            "- CMake configure: **$env:CONFIGURE_OUTCOME**",
+            "- MSVC/Ninja build: **$env:BUILD_OUTCOME**",
+            "- CTest: **$env:TEST_OUTCOME**",
+            "- Install: **$env:INSTALL_OUTCOME**",
+            "- Runtime self-check: **$env:SELF_CHECK_OUTCOME**",
+            "- Package checks: **$env:PACKAGE_CHECKS_OUTCOME**",
+            "- Release archive: **$env:ARCHIVE_OUTCOME**",
+            "- Release upload: **$env:RELEASE_UPLOAD_OUTCOME**",
+            ""
+          )
+          $failedTests = "build/Testing/Temporary/LastTestsFailed.log"
+          if (Test-Path $failedTests) {
+            $lines += @("## Failed CTest cases", "", (Get-Content $failedTests), "")
+          } else {
+            $lines += @("## Failed CTest cases", "", "No LastTestsFailed.log was produced.", "")
+          }
+          $lastTest = "build/Testing/Temporary/LastTest.log"
+          if (Test-Path $lastTest) {
+            $lines += @("## CTest diagnostic log (tail)", "")
+            $lines += Get-Content $lastTest -Tail 160
+            $lines += ""
+          }
+          foreach ($logName in @("cmake-configure.log", "cmake-build.log", "ctest.log")) {
+            $logPath = Join-Path $env:RUNNER_TEMP $logName
+            if (Test-Path $logPath) {
+              $lines += @("## $logName (error-focused excerpt)", "")
+              $matches = Select-String -Path $logPath -Pattern "error:|fatal error|FAILED|Error|CMake Error|not found" | Select-Object -Last 80
+              if ($matches) { $lines += $matches.Line } else { $lines += "No matching error lines." }
+              $lines += ""
+            }
+          }
+          $lines | Set-Content -Path $reportPath -Encoding utf8
+          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload CI diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dynamic-media-ci-diagnostics-${{ github.run_number }}
+          path: |
+            ci-diagnostics/**
+            ${{ runner.temp }}\cmake-configure.log
+            ${{ runner.temp }}\cmake-build.log
+            ${{ runner.temp }}\ctest.log
+            build/Testing/Temporary/LastTest.log
+            build/Testing/Temporary/LastTestsFailed.log
+          if-no-files-found: warn
+          retention-days: 30
+
