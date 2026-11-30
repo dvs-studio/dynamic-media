@@ -239,3 +239,8 @@ All drag/drop, audio hover playback, PNG resampler repair/high-res inspector pat
 Run [#35](https://github.com/dvs-studio/dynamic-media/actions/runs/46455126031) compiled and linked successfully, but `test_decoder_smoke` exited with Windows status `0xc0000374` (`STATUS_HEAP_CORRUPTION`). The remaining four CTest suites passed. Install, self-check and packaging were skipped. Run #34 on the preceding application-source commit passed all five suites; the intervening commit was documentation-only. This is therefore an unexplained intermittent/environment-sensitive decoder test failure, not a confirmed new defect from the UI specification. It remains unresolved and must be investigated before the Windows build is called green. Details and repair sequence are in `docs/BUILD_DIAGNOSTICS.md`.
 
 The expanded visual/interaction requirements in Sections 14–15 of `VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` are still specification only. Do not combine this decoder heap investigation with the redesign implementation; isolate and fix the reliability defect first.
+
+
+## 12. Run #36 Windows retest — green (2026-11-30)
+
+[Run #36](https://github.com/dvs-studio/dynamic-media/actions/runs/46458713252) passed all five CTest suites, including `test_decoder_smoke`; install, packaged runtime self-check, portable ZIP creation and artifact uploads also passed. This run used the same native application-source tree as Run #35, so the earlier `0xc0000374` heap-corruption failure did not reproduce. Do not describe its root cause as fixed: a single passing rerun establishes non-reproduction only. Keep the anomaly under observation during future decoder changes.

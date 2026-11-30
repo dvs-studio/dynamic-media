@@ -120,3 +120,8 @@ New requirements also include non-destructive OLE drag/drop from Explorer; Effic
 ## Windows CI caution — Run #35
 
 Run #35 built the executable but `test_decoder_smoke` terminated with `0xc0000374` (`STATUS_HEAP_CORRUPTION`); four other suites passed and downstream package steps were skipped. Run #34 had passed on the same application-source tree, because the intervening commit changed docs only. Do not assume the new redesign specification caused the crash. Inspect the diagnostic artifact, isolate the decoder smoke case, audit all partial decode cleanup paths and confirm the result of Run #36. Current Windows CI status is not green until the crash is resolved or conclusively explained.
+
+
+## Run #36 result
+
+The retest on the same application-source tree passed 5/5 CTest suites, packaged self-check and portable ZIP upload. The Run #35 `test_decoder_smoke` heap-corruption exception (`0xc0000374`) did not reproduce. It remains a historical unexplained anomaly rather than a confirmed repair. Continue to monitor decoder smoke stability on subsequent source commits.

@@ -241,3 +241,8 @@ Read `docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` Sections 14–15 before 
 ## Windows CI follow-up — Run #35 (2026-11-30)
 
 Run [#35](https://github.com/dvs-studio/dynamic-media/actions/runs/46455126031) configured and built the native application successfully, but CTest passed only 4/5 suites. `test_decoder_smoke` exited with `0xc0000374` (`STATUS_HEAP_CORRUPTION`); install, runtime self-check and packaging were skipped. The other four CTest suites passed. Run #34 on the immediately preceding application-source revision passed 5/5. The commits between those runs changed documentation only, so this is currently an intermittent/unexplained decoder-smoke heap failure, not a demonstrated code regression from the redesign docs. Treat Windows CI as not green until reproduced and fixed or convincingly isolated. Inspect the diagnostic artifact and decoder test cleanup/ownership, then repeat the new Run #36 before making status claims. See `docs/BUILD_DIAGNOSTICS.md`.
+
+
+## Windows CI retest — Run #36 (2026-11-30)
+
+[Run #36](https://github.com/dvs-studio/dynamic-media/actions/runs/46458713252) passed CMake, MSVC/Ninja build, all 5/5 CTest suites (including `test_decoder_smoke`), install, packaged `--self-check`, portable ZIP creation and both artifact uploads on the same application-source tree as Run #35. The `0xc0000374` heap-corruption failure from Run #35 did not reproduce on this rerun. Keep Run #35 as a historical unresolved/intermittent anomaly; one passing rerun is evidence of non-reproduction, not proof of root cause or fix. Latest docs-only commit may have another CI run queued; check its status before making a fresh build claim.

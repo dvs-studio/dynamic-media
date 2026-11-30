@@ -303,3 +303,18 @@ This run proves the Windows CI build/test/package path, not visual correctness o
 6. Re-run all five CTest suites, install, runtime self-check, package checks and ZIP creation after the root cause is fixed. Until then classify Windows CI as **not green**.
 
 Run #36 was queued on the following documentation commit and is a retest opportunity, but its result must be checked independently. Do not mark Run #35 successful because its four other suites passed.
+
+
+## Run #36 retest — heap failure not reproduced (2026-11-30)
+
+- Workflow: [Windows x64 Run #36](https://github.com/dvs-studio/dynamic-media/actions/runs/46458713252)
+- Run ID: `46458713252`
+- Commit: `ad2b8a97e79ffa8853b5e821e62cc15aaaf026ce` (documentation-only; same application-source tree as Run #35)
+- Job ID: `141988713431`
+- CMake configuration and MSVC/Ninja build: passed
+- CTest: **5/5 passed**, including `test_decoder_smoke`
+- Install and packaged `DynamicMedia.exe --self-check`: passed
+- Portable Windows ZIP creation and upload: passed (artifact `Dynamic-Media-Windows-x64.zip`, [download from Run #36](https://github.com/dvs-studio/dynamic-media/actions/runs/46458713252/artifacts/15398400282))
+- Diagnostic artifact: uploaded ([Run #36 diagnostics](https://github.com/dvs-studio/dynamic-media/actions/runs/46458713252/artifacts/15396593566))
+
+**Interpretation:** the `0xc0000374` heap-corruption exception from Run #35 did not reproduce in this subsequent Windows run on the same application-source tree. This is a successful retest, but it does not prove why Run #35 crashed or demonstrate that an underlying intermittent memory-safety issue is fixed. Keep the Run #35 anomaly in the historical record; repeat decoder smoke tests during the next source changes and investigate if it recurs.

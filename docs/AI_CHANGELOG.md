@@ -151,3 +151,9 @@ This run proves the Windows CI build/test/package path, not visual correctness o
 
 - Recorded Run #35: CMake configuration and native build/link passed; CTest passed 4/5; `test_decoder_smoke` terminated with `0xc0000374` (`STATUS_HEAP_CORRUPTION`). Install, self-check and packaging were skipped; diagnostic artifact uploaded.
 - Compared with Run #34: the intervening commit was documentation-only, so no application-source change explains the failure. Classified as unresolved intermittent/environment-sensitive heap failure pending reproduction and decoder ownership audit.
+
+
+## 2026-11-30 — Run #36 Windows retest result recorded
+
+- Run #36 passed MSVC/Ninja build, all 5/5 CTest suites including `test_decoder_smoke`, install, packaged runtime self-check, portable ZIP and artifact uploads.
+- The Run #35 `0xc0000374` decoder smoke heap-corruption failure did not reproduce on the same application-source tree. Recorded as a successful retest, not a proven root-cause fix.
