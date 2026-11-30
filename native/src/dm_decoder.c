@@ -5,6 +5,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/avutil.h>
+#include <libavutil/error.h>
 #include <libavutil/imgutils.h>
 #include <libswscale/swscale.h>
 #include <png.h>
@@ -428,6 +429,7 @@ static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames
 
     int32_t cw = gif->SWidth;
     int32_t ch = gif->SHeight;
+    const int gif_image_count = gif->ImageCount;
     size_t canvas_bytes = (size_t)cw * (size_t)ch * 4u;
     uint8_t *canvas = (uint8_t *)calloc(1, canvas_bytes);
     uint8_t *prev_canvas = (uint8_t *)calloc(1, canvas_bytes);
@@ -440,8 +442,8 @@ static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames
     }
 
     size_t limit = max_frames > 0 ? max_frames : DM_MAX_ANIM_FRAMES;
-    if ((size_t)gif->ImageCount < limit) {
-        limit = (size_t)gif->ImageCount;
+    if ((size_t)gif_image_count < limit) {
+        limit = (size_t)gif_image_count;
     }
 
     DmFrame *frames = (DmFrame *)calloc(limit, sizeof(DmFrame));
@@ -546,7 +548,8 @@ static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames
     out->source_width = cw;
     out->source_height = ch;
     out->duration_ms = total_ms;
-    out->is_animated = (gif->ImageCount > 1 && decoded_count > 1);
+    /* giflib owns gif; use the cached count after DGifCloseFile has released it. */
+    out->is_animated = (gif_image_count > 1 && decoded_count > 1);
     out->loop_count = out->is_animated ? loop_count : -1;
     out->has_audio_stream = false;
     out->frame_count = decoded_count;
@@ -642,6 +645,12 @@ bool dm_probe_video_file(const char *file_path, DmVideoProbeInfo *out_info) {
     return opened;
 }
 
+static void dm_log_apng_av_error(const char *stage, int error_code) {
+    char error_text[AV_ERROR_MAX_STRING_SIZE] = { 0 };
+    av_strerror(error_code, error_text, sizeof(error_text));
+    fprintf(stderr, "APNG FFmpeg %s failed: %s (%d)\n", stage, error_text, error_code);
+}
+
 static bool decode_ffmpeg_stream(
     const char *path,
     DmMediaKind target_kind,
@@ -653,10 +662,14 @@ static bool decode_ffmpeg_stream(
     DmDecodedMedia *out
 ) {
     AVFormatContext *fmt = NULL;
-    if (avformat_open_input(&fmt, path, NULL, NULL) < 0) {
+    int open_rc = avformat_open_input(&fmt, path, NULL, NULL);
+    if (open_rc < 0) {
+        if (target_kind == DM_MEDIA_APNG) dm_log_apng_av_error("open_input", open_rc);
         return false;
     }
-    if (avformat_find_stream_info(fmt, NULL) < 0) {
+    int info_rc = avformat_find_stream_info(fmt, NULL);
+    if (info_rc < 0) {
+        if (target_kind == DM_MEDIA_APNG) dm_log_apng_av_error("find_stream_info", info_rc);
         avformat_close_input(&fmt);
         return false;
     }
@@ -665,6 +678,9 @@ static bool decode_ffmpeg_stream(
     bool has_audio = false;
     int stream_idx = find_real_video_stream(fmt, &codec, &has_audio);
     if (stream_idx < 0 || !codec) {
+        if (target_kind == DM_MEDIA_APNG) {
+            fprintf(stderr, "APNG FFmpeg found no decodable video stream (stream_count=%u).\n", fmt->nb_streams);
+        }
         avformat_close_input(&fmt);
         return false;
     }
@@ -682,9 +698,14 @@ static bool decode_ffmpeg_stream(
         avformat_close_input(&fmt);
         return false;
     }
-    if (avcodec_parameters_to_context(ctx, stream->codecpar) < 0 ||
-        avcodec_open2(ctx, codec, NULL) < 0 ||
-        ctx->width <= 0 || ctx->height <= 0) {
+    int params_rc = avcodec_parameters_to_context(ctx, stream->codecpar);
+    int codec_rc = params_rc < 0 ? params_rc : avcodec_open2(ctx, codec, NULL);
+    if (params_rc < 0 || codec_rc < 0 || ctx->width <= 0 || ctx->height <= 0) {
+        if (target_kind == DM_MEDIA_APNG) {
+            if (params_rc < 0) dm_log_apng_av_error("copy_codec_parameters", params_rc);
+            else if (codec_rc < 0) dm_log_apng_av_error("open_decoder", codec_rc);
+            else fprintf(stderr, "APNG FFmpeg decoder reported invalid dimensions %dx%d.\n", ctx->width, ctx->height);
+        }
         avcodec_free_context(&ctx);
         avformat_close_input(&fmt);
         return false;
@@ -701,6 +722,9 @@ static bool decode_ffmpeg_stream(
         SWS_BILINEAR, NULL, NULL, NULL
     );
     if (!sws) {
+        if (target_kind == DM_MEDIA_APNG) {
+            fprintf(stderr, "APNG FFmpeg could not create pixel conversion context (format=%d, size=%dx%d).\n", ctx->pix_fmt, sw, sh);
+        }
         avcodec_free_context(&ctx);
         avformat_close_input(&fmt);
         return false;
@@ -851,6 +875,10 @@ static bool decode_ffmpeg_stream(
     avformat_close_input(&fmt);
 
     if (count == 0) {
+        if (target_kind == DM_MEDIA_APNG) {
+            fprintf(stderr, "APNG FFmpeg decoded zero frames (codec=%s, stream=%d).\n",
+                    codec->name ? codec->name : "unknown", stream_idx);
+        }
         dm_decoded_media_free(out);
         return false;
     }

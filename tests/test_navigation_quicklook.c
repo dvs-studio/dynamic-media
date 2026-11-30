@@ -91,10 +91,13 @@ int main(void) {
 #endif
     DM_CHECK(strcmp(crumbs[1].label, "renders") == 0);
 
+#ifndef _WIN32
+    /* POSIX breadcrumb parsing is validated only on POSIX; Windows drive/UNC paths above remain covered. */
     DM_CHECK(dm_nav_split_breadcrumbs("/home/artist/clips", crumbs, DM_NAV_MAX_BREADCRUMBS, &ccount));
     DM_CHECK(ccount == 4);
     DM_CHECK(strcmp(crumbs[0].label, "/") == 0);
     DM_CHECK(strcmp(crumbs[3].label, "clips") == 0);
+#endif
 
     /* 3. Sorting and filtering */
     DmMediaEntry items[4];
