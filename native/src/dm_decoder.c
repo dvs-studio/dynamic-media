@@ -558,7 +558,7 @@ static bool decode_gif_file(const char *path, int32_t max_dim, size_t max_frames
     return true;
 }
 
-static int find_real_video_stream(AVFormatContext *fmt, const AVCodec **out_codec, bool *out_has_audio) {
+static int find_real_video_stream(AVFormatContext *fmt, const AVCodec **out_codec, bool *out_has_audio, bool allow_attached_picture) {
     if (out_codec) *out_codec = NULL;
     if (out_has_audio) *out_has_audio = false;
     if (!fmt) return -1;
@@ -574,7 +574,7 @@ static int find_real_video_stream(AVFormatContext *fmt, const AVCodec **out_code
             continue;
         }
         if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
-            (st->disposition & AV_DISPOSITION_ATTACHED_PIC) == 0 &&
+            (allow_attached_picture || (st->disposition & AV_DISPOSITION_ATTACHED_PIC) == 0) &&
             best_idx < 0) {
             const AVCodec *c = avcodec_find_decoder(st->codecpar->codec_id);
             if (c) {
@@ -588,7 +588,7 @@ static int find_real_video_stream(AVFormatContext *fmt, const AVCodec **out_code
         const AVCodec *fallback_c = NULL;
         int idx = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &fallback_c, 0);
         if (idx >= 0 && fallback_c &&
-            (fmt->streams[idx]->disposition & AV_DISPOSITION_ATTACHED_PIC) == 0) {
+            (allow_attached_picture || (fmt->streams[idx]->disposition & AV_DISPOSITION_ATTACHED_PIC) == 0)) {
             best_idx = idx;
             best_codec = fallback_c;
         }
@@ -615,7 +615,7 @@ bool dm_probe_video_file(const char *file_path, DmVideoProbeInfo *out_info) {
 
     const AVCodec *codec = NULL;
     bool has_audio = false;
-    int stream_idx = find_real_video_stream(fmt, &codec, &has_audio);
+    int stream_idx = find_real_video_stream(fmt, &codec, &has_audio, false);
     out_info->has_audio_stream = has_audio;
 
     if (stream_idx < 0 || !codec) {
@@ -676,7 +676,7 @@ static bool decode_ffmpeg_stream(
 
     const AVCodec *codec = NULL;
     bool has_audio = false;
-    int stream_idx = find_real_video_stream(fmt, &codec, &has_audio);
+    int stream_idx = find_real_video_stream(fmt, &codec, &has_audio, target_kind == DM_MEDIA_APNG);
     if (stream_idx < 0 || !codec) {
         if (target_kind == DM_MEDIA_APNG) {
             fprintf(stderr, "APNG FFmpeg found no decodable video stream (stream_count=%u).\n", fmt->nb_streams);
