@@ -115,3 +115,8 @@ New source-audited findings: static PNG and one-frame APNG pass through `decode_
 Audio currently produces an in-memory waveform and VU animation only. No audio output service was found. Preserve the focus animation and add a separate hover-only audio stream for `DM_MEDIA_AUDIO`; one stream, 300 ms dwell, 5 s sample cap, modest app gain and stop/fade on leave. Video and all non-audio media remain silent.
 
 New requirements also include non-destructive OLE drag/drop from Explorer; Efficient/Balanced/High/Custom memory profiles; Mica main-window material and Acrylic transient surfaces using documented DWM APIs with a solid fallback; and a full font-combination selector. These are specification only, not implemented source features.
+
+
+## Windows CI caution — Run #35
+
+Run #35 built the executable but `test_decoder_smoke` terminated with `0xc0000374` (`STATUS_HEAP_CORRUPTION`); four other suites passed and downstream package steps were skipped. Run #34 had passed on the same application-source tree, because the intervening commit changed docs only. Do not assume the new redesign specification caused the crash. Inspect the diagnostic artifact, isolate the decoder smoke case, audit all partial decode cleanup paths and confirm the result of Run #36. Current Windows CI status is not green until the crash is resolved or conclusively explained.

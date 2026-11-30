@@ -145,3 +145,9 @@ This run proves the Windows CI build/test/package path, not visual correctness o
 - Confirmed audio files currently have waveform/VU display but no audio output service. Specified a dedicated FFmpeg/libswresample + WASAPI streaming path while preserving the existing visual focus animation and keeping video muted.
 - Added recommended Balanced default: 256 px poster, 320 px preview, 15 fps, 2 workers and 96 MiB preview budget; clarified separate Efficient/High/Custom profiles and pre-allocation memory reservation.
 - Added documented DWM material and OLE drag/drop references. No application source, generated icon/branding assets or build workflow changed; these features remain specified, not implemented.
+
+
+## 2026-11-30 — Run #35 Windows decoder smoke failure recorded
+
+- Recorded Run #35: CMake configuration and native build/link passed; CTest passed 4/5; `test_decoder_smoke` terminated with `0xc0000374` (`STATUS_HEAP_CORRUPTION`). Install, self-check and packaging were skipped; diagnostic artifact uploaded.
+- Compared with Run #34: the intervening commit was documentation-only, so no application-source change explains the failure. Classified as unresolved intermittent/environment-sensitive heap failure pending reproduction and decoder ownership audit.

@@ -232,3 +232,10 @@ Balanced: 256 px persistent poster, 320 px animated preview, 15 fps, 2 concurren
 
 ### New feature status
 All drag/drop, audio hover playback, PNG resampler repair/high-res inspector path, quality presets, material surfaces and font combination settings remain **specified, not implemented** as of this documentation revision. They require Windows CI and interactive validation. Do not report them as complete based on this document.
+
+
+## 11. Windows decoder smoke status update — Run #35 (2026-11-30)
+
+Run [#35](https://github.com/dvs-studio/dynamic-media/actions/runs/46455126031) compiled and linked successfully, but `test_decoder_smoke` exited with Windows status `0xc0000374` (`STATUS_HEAP_CORRUPTION`). The remaining four CTest suites passed. Install, self-check and packaging were skipped. Run #34 on the preceding application-source commit passed all five suites; the intervening commit was documentation-only. This is therefore an unexplained intermittent/environment-sensitive decoder test failure, not a confirmed new defect from the UI specification. It remains unresolved and must be investigated before the Windows build is called green. Details and repair sequence are in `docs/BUILD_DIAGNOSTICS.md`.
+
+The expanded visual/interaction requirements in Sections 14–15 of `VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` are still specification only. Do not combine this decoder heap investigation with the redesign implementation; isolate and fix the reliability defect first.

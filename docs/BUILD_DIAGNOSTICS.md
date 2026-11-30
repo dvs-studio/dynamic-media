@@ -272,3 +272,34 @@ The pinned vcpkg FFmpeg port uses --disable-autodetect. Its zlib feature adds --
 ### Remaining product validation
 
 This run proves the Windows CI build/test/package path, not visual correctness on every Windows version, DPI scale or display. Manually verify Win32 navigation, resizing, toolbar overflow/customization, Settings persistence, animated preview timing, stale-worker rejection, QuickLook handoff and shutdown during background work. Audio waveform/VU, broader still-image format coverage, optional DJV/Everything/Browse Location integrations, and the folder-local hidden `.Xcache` requirement remain separate backlog items. Any later source/dependency/workflow change requires a new successful Windows run.
+
+
+## Windows Run #35 — decoder smoke heap-corruption failure (2026-11-30)
+
+- Workflow: [Windows x64 Run #35](https://github.com/dvs-studio/dynamic-media/actions/runs/46455126031)
+- Run ID: `46455126031`
+- Commit: `8baca7018668ba693fe9b65f6e4a4163c655c7e7` (documentation-only update; application source matches the immediately preceding verified source revision)
+- Job: `Build Dynamic Media (Windows x64)`, job ID `141975899680`
+- Toolchain: Windows x64, MSVC x64, CMake + Ninja, vcpkg `x64-windows`
+- CMake configure: passed
+- Native application build/link: passed
+- CTest: **4/5 passed, 1 failed**
+- Passing suites: `test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`, `test_db_and_xcache`
+- Failing suite: `test_decoder_smoke` — process exited with `0xc0000374` (`STATUS_HEAP_CORRUPTION`), reported by CTest as an exception after 1.00 sec
+- Install, executable/runtime self-check, packaged docs/defaults verification and portable ZIP: skipped because CTest failed
+- Diagnostic report artifact upload: passed; [Run #35 diagnostic artifact](https://github.com/dvs-studio/dynamic-media/actions/runs/46455126031/artifacts/15394779734)
+
+### Interpretation
+
+[Run #34](https://github.com/dvs-studio/dynamic-media/actions/runs/46451960467), on source commit `ae6c40f9863b5aa06832a636e502c32e60ba1242`, passed. The intervening commit `8baca7018668ba693fe9b65f6e4a4163c655c7e7` changed Markdown documentation only; no decoder source, tests, CMake, dependency manifest or workflow code changed between these two commits. Therefore Run #35 does not establish a newly introduced source regression. It does establish that the Windows decoder smoke test can terminate with a heap-corruption status on a revision whose prior run passed. Treat this as an unresolved intermittent or environment-sensitive test/runtime defect, not as harmless flakiness.
+
+### Required investigation
+
+1. Inspect the complete `test_decoder_smoke` log and Run #35 diagnostic artifact. Identify the last printed test case/stage before process termination.
+2. Re-run `test_decoder_smoke` repeatedly on the exact same Windows build without changing source. If it fails intermittently, preserve the executable, fixture and log from each iteration.
+3. Audit ownership and cleanup in decoder paths touched by the expanded smoke suite: FFmpeg packet/frame/context/format and SwsContext, PNG/libpng setjmp cleanup, WebP decoder/file buffers, GIF canvas/frame buffers, audio waveform decode buffers, and every `DmDecodedMedia` partial-failure path. Look for double-free, stale pointer, incomplete initialization and mismatched allocator ownership. Do not assume the fault is in the most recently edited decoder branch without evidence.
+4. Add focused test isolation or per-case diagnostic output so the failing media fixture is known. Where supported, run an AddressSanitizer build on a compatible platform and use MSVC AddressSanitizer/PageHeap or Application Verifier for the Windows binary where available.
+5. Verify that test fixture files and temporary paths are unique per process and that no test shares global FFmpeg/decoder state unsafely.
+6. Re-run all five CTest suites, install, runtime self-check, package checks and ZIP creation after the root cause is fixed. Until then classify Windows CI as **not green**.
+
+Run #36 was queued on the following documentation commit and is a retest opportunity, but its result must be checked independently. Do not mark Run #35 successful because its four other suites passed.
