@@ -84,3 +84,8 @@ All top-bar actions use unified owner-drawn rectangles solved in `dm_ui_compute_
 
 The baseline redesign specification passed Windows x64 CI on Run #32 (`457cd4f8ceda3bc0b07367f9d52b5a9acf8b0bb1`). Subsequent P0/P1/P2 features (APNG fail-fast, GIF cleanup hardening, JPEG/BMP/TIFF stills, non-baked audio waveform/VU meter, folder-local hidden `.Xcache` with cancelable prep banner, and optional Browse Location / DJV / Everything Search integrations) are implemented in `native/` and `tests/`, with pure-C17 suites (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) passing locally on Linux (`gcc -std=c17` + ASan/UBSan). Full Windows CI and interactive Win32 desktop verification remain required after pushing to GitHub.
 
+
+
+## 2026-11-30 — Visual system extension
+
+Use docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md as the contract for the next native visual pass. Preserve the Win32 back buffer, dirty-rectangle gallery invalidation, DPI-aware geometry, icon-only toolbar sizing and overflow. Adopt a professional media-workstation aesthetic, semantic theme tokens, five presets (Graphite Studio, Arctic Slate, Carbon Cyan, Forest Night, Warm Sand), automatic text contrast by default, Segoe UI Variable/Segoe UI and Cascadia Mono/Consolas fallbacks, and a consistent local 24-unit vector icon family with tooltips and accessibility names. Splash and skeleton states must use real progress and never freeze the UI thread. Cache GDI resources and rebuild only on theme/DPI changes; geometry code must not paint.

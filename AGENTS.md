@@ -224,3 +224,10 @@ The previously recorded product gaps remain open until implemented and verified:
 ### Remaining product validation
 
 Run #32 proved the baseline Windows CI build/test/package path (`457cd4f8ceda3bc0b07367f9d52b5a9acf8b0bb1`). With P0/P1/P2 backlog items now implemented on top of that baseline, push to trigger a fresh Windows CI build (verifying all 5 expanded CTest suites including `test_db_and_xcache` and `test_decoder_smoke`) and manually verify Win32 navigation, resizing, toolbar overflow/customization, Settings persistence, animated preview timing, audio waveform/VU updates, folder-local `.Xcache` preparation/Cancel, DJV sequence prompt, QuickLook handoff, and shutdown during background work.
+
+
+## Professional visual redesign and infinite live-preview loop
+
+Before changing native appearance, playback looping, icons, splash/loading UI or settings presentation, read docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md in full. It is a source-audited specification based on main commit ae6c40f9863b5aa06832a636e502c32e60ba1242.
+
+Key invariants: work on native Win32/C17 under native/; src/App.tsx is only the separate setup console. Preserve bounded scheduling, decoded-frame reuse, dirty-rectangle painting, five-second muted video segment, cache and navigation contracts. Infinite video preview repeats the already-decoded five-second segment; it does not decode the full source or reopen FFmpeg on each loop. Add five semantic theme presets, editable colours and automatic text contrast by default. Use local generated icons with tooltips/accessibility names. Add a non-blocking splash/preloader using real progress. “Code injection” means modular source integration only; never use runtime process/DLL injection or API hooking. Implement in phases with C17 tests.

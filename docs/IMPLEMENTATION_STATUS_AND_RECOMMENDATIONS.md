@@ -205,3 +205,12 @@ After [Windows Run #32](https://github.com/dvs-studio/dynamic-media/actions/runs
 - **Unit-tested on Linux (`gcc 12.2 -std=c17 -Wall -Wextra -Werror`, `-O2 -DNDEBUG` and `-g -O1 -fsanitize=address,undefined`):** `test_paths_and_formats`, `test_navigation_quicklook`, and `test_settings_and_layout` passed after all post-#32 edits.
 - **Pending Windows-CI verification:** push the updated repository to GitHub Actions to run MSVC x64 + Ninja compilation, all 5 CTest suites (including `test_db_and_xcache` and `test_decoder_smoke`), `DynamicMedia.exe --self-check`, and portable ZIP packaging, followed by manual desktop testing on Windows.
 
+
+
+## 9. Professional visual redesign and infinite preview — specification added (2026-11-30)
+
+A source-audited brief is available at docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md, based on main commit ae6c40f9863b5aa06832a636e502c32e60ba1242.
+
+Source-confirmed findings: video currently decodes a bounded five-second silent segment and the scheduler holds its final frame; infinite video repeat is not implemented. GIF/WebP/APNG uses loop_animated_images and embedded loop_count. The 16 ms gallery timer uses clamped elapsed time and dirty-rectangle invalidation. Appearance has Dark/System/Light and five accents but no full palette editor, text-colour mode or font settings. Settings uses fixed GDI brushes/text colours. Toolbar supports Automatic/Icons/Icons and text and overflow. Existing .Xcache preparation banner should be extended for loading feedback.
+
+This documentation update does not implement the new loop policy, theme engine, custom colours, auto contrast, typography, generated icons, workspace restyling or splash/preloader. Recommended order: loop policy/tests; semantic theme module/migration; apply readable palette to every window; font and Appearance dialogue; icon assets/tooltips/accessibility; workspace refinement; splash/preloader; Windows CI and manual DPI/performance verification. CI green does not prove visual quality or long-running loop stability.

@@ -225,3 +225,10 @@ The current defaults.ini contains only thumb_max_dim, max_anim_frames, live_watc
 - [ ] QuickLook/Bridge paths are validated and Unicode-safe.
 - [ ] Gallery remains exactly five seconds and always muted.
 - [ ] Settings window is keyboard accessible and PerMonitorV2 DPI aware.
+
+
+## 2026-11-30 — Appearance and continuous preview extension
+
+See docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md. Extend existing settings categories and SQLite persistence. Appearance adds five theme preset cards, semantic custom palette editor with HEX/RGB/native picker, text colour mode Automatic (default)/Light/Dark/Custom, icon colour mode, Segoe UI Variable/Segoe UI font selection and 90–130% font sizing, plus live preview. Preserve Apply, Save & Close, Cancel and reset semantics.
+
+Gallery & Playback adds Source / Loop / Infinite / Off policy. Infinite repeats already-decoded frames; for video this is the existing five-second muted segment, not the entire source. Optional boundary blending comes later and is off by default. Migrate gallery.loop_animated_images and existing appearance.theme/accent_color safely. New controls must be functional and persisted, not decorative.

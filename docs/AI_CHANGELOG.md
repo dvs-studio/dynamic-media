@@ -127,3 +127,12 @@ This run proves the Windows CI build/test/package path, not visual correctness o
 - **Windows Explorer Context Menu**: Implemented user-scoped HKCU shell verb registration (native/src/dm_shell.c) and --bookmark WM_COPYDATA IPC.
 - **Build, Tests, & CI/CD**: Created vcpkg.json, root CMakeLists.txt, resources, three CTest suites in tests/, .github/workflows/windows-build.yml, AGENTS.md, and docs/*.
 - **Companion Web Console**: Built interactive GitHub Export & CI/CD dashboard in src/App.tsx for previewing repository setup and architecture in AI Studio.
+
+
+## 2026-11-30 — Native desktop visual redesign and continuous preview specification
+
+- Audited the native desktop architecture and playback/theme/settings integration points at main commit ae6c40f9863b5aa06832a636e502c32e60ba1242.
+- Added docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md covering infinite live preview loops, source-aware loop policy, five colour themes, editable palettes, automatic text contrast, typography, icon specifications, workspace hierarchy, startup preloader, modular C17 integration and acceptance tests.
+- Confirmed video scheduler currently stops at the five-second muted preview segment; animated GIF/WebP/APNG uses a boolean loop setting and embedded loop metadata. Infinite video repeat is not implemented.
+- Confirmed Appearance lacks a full palette editor, text contrast mode and font settings; native Settings uses fixed GDI brushes/text colours.
+- No application source code, assets or workflow were changed. All new redesign features remain specified, not implemented or visually verified.

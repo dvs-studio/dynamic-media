@@ -95,3 +95,12 @@ Since Run #32, all P0/P1/P2 backlog items have been **implemented** in `native/`
 - P2 optional tools: `dm_integrations.c/.h` for Browse Location, DJV image-sequence detection/prompt/launch, and Everything Search (`djv_exe_path`, `everything_exe_path`).
 
 **Verification status:** Pure-C17 tests (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) pass locally on Linux (`gcc -std=c17 -Wall -Wextra -Werror`, both `-O2 -DNDEBUG` and `-g -O1 -fsanitize=address,undefined`). Push the repository to trigger a fresh Windows GitHub Actions run verifying MSVC x64 compilation, all 5 CTest suites (`test_db_and_xcache`, `test_decoder_smoke`), `--self-check`, and ZIP packaging, then manually test Win32 resizing, toolbar overflow/customization, `.Xcache` cancel/revisit, audio VU animation, DJV sequence prompt, QuickLook handoff, and worker shutdown.
+
+
+## 2026-11-30 — Visual redesign and continuous preview handover
+
+See docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md for the source-audited brief based on main commit ae6c40f9863b5aa06832a636e502c32e60ba1242. It covers Infinite live preview looping, five theme presets, editable palette, automatic text contrast, typography, generated icons, workspace hierarchy and staged startup preloader.
+
+Current findings: dm_scheduler_step_card_playback currently stops video at the five-second preview boundary; GIF/WebP/APNG uses loop_animated_images plus embedded loop_count. The gallery timer already uses clamped elapsed time and dirty-rectangle invalidation. Appearance offers Dark/System/Light and five accents but no complete palette editor, text contrast or font controls. Settings uses fixed GDI brushes/text colours. Toolbar already supports icon-only mode and overflow. Existing .Xcache preparation banner is the base for loading feedback.
+
+Status: specification only. No source implementation of infinite video loop, theme engine, icon assets or startup splash is included in this documentation update. Keep CI and manual verification status separate.
