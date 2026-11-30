@@ -20,7 +20,7 @@ permissions:
 
 concurrency:
   group: dynamic-media-windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   windows-build:
@@ -102,6 +102,7 @@ jobs:
           cl
 
       - name: Configure project with Ninja and MSVC
+        id: configure
         shell: pwsh
         run: |
           # A CMake build tree cannot be reused after changing generators.
@@ -116,14 +117,20 @@ jobs:
             -DVCPKG_TARGET_TRIPLET=x64-windows `
             -DCMAKE_BUILD_TYPE=Release `
             -DBUILD_TESTING=ON `
-            -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}\package"
+            -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}\package" 2>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP\cmake-configure.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build application
+        id: build
         shell: pwsh
         run: |
-          cmake --build build --parallel
+          cmake --build build --parallel 2>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP\cmake-build.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run automated tests
+        id: tests
         shell: pwsh
         run: |
           $vcpkgBin = "${{ github.workspace }}\build\vcpkg_installed\x64-windows\bin"
@@ -131,7 +138,70 @@ jobs:
             $env:PATH = "$vcpkgBin;$env:PATH"
           }
 
-          ctest --test-dir build --output-on-failure
+          ctest --test-dir build --output-on-failure 2>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP\ctest.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Generate CI failure report
+        if: always()
+        env:
+          CONFIGURE_OUTCOME: ${{ steps.configure.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+        shell: pwsh
+        run: |
+          $reportDir = Join-Path $env:GITHUB_WORKSPACE "ci-diagnostics"
+          New-Item -ItemType Directory -Force -Path $reportDir | Out-Null
+          $reportPath = Join-Path $reportDir "CI_REPORT.md"
+          $lines = @(
+            "# Dynamic Media Windows CI report",
+            "",
+            "- Commit: $env:GITHUB_SHA",
+            "- Branch: $env:GITHUB_REF_NAME",
+            "- Run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID",
+            "- CMake configure: **$env:CONFIGURE_OUTCOME**",
+            "- MSVC/Ninja build: **$env:BUILD_OUTCOME**",
+            "- CTest: **$env:TEST_OUTCOME**",
+            ""
+          )
+          $failedTests = "build/Testing/Temporary/LastTestsFailed.log"
+          if (Test-Path $failedTests) {
+            $lines += @("## Failed CTest cases", "", (Get-Content $failedTests), "")
+          } else {
+            $lines += @("## Failed CTest cases", "", "No LastTestsFailed.log was produced.", "")
+          }
+          $lastTest = "build/Testing/Temporary/LastTest.log"
+          if (Test-Path $lastTest) {
+            $lines += @("## CTest diagnostic log (tail)", "")
+            $lines += Get-Content $lastTest -Tail 160
+            $lines += ""
+          }
+          foreach ($logName in @("cmake-configure.log", "cmake-build.log", "ctest.log")) {
+            $logPath = Join-Path $env:RUNNER_TEMP $logName
+            if (Test-Path $logPath) {
+              $lines += @("## $logName (error-focused excerpt)", "")
+              $matches = Select-String -Path $logPath -Pattern "error:|fatal error|FAILED|Error|CMake Error|not found" | Select-Object -Last 80
+              if ($matches) { $lines += $matches.Line } else { $lines += "No matching error lines." }
+              $lines += ""
+            }
+          }
+          $lines | Set-Content -Path $reportPath -Encoding utf8
+          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload CI diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dynamic-media-ci-diagnostics-${{ github.run_number }}
+          path: |
+            ci-diagnostics/**
+            ${{ runner.temp }}\cmake-configure.log
+            ${{ runner.temp }}\cmake-build.log
+            ${{ runner.temp }}\ctest.log
+            build/Testing/Temporary/LastTest.log
+            build/Testing/Temporary/LastTestsFailed.log
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Install application
         shell: pwsh
