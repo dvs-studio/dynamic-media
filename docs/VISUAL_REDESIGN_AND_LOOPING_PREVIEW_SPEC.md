@@ -255,3 +255,218 @@ Definition of done: Infinite works for video and animated formats using already-
 ## 13. Implementing-agent handoff
 
 Read AGENTS.md, AI_HANDOVER.md, GUI_RETOUCHING.md, SETTINGS_MENU_SPEC.md, DESKTOP_REDESIGN_IMPLEMENTATION.md and this document before coding. Treat this as an implementation contract, not a mock-up request. Work in the native C17 desktop target. Preserve the working preview engine and add functionality incrementally. Build and test each phase, migrate settings safely, update docs and distinguish implemented, unit-tested, Windows-CI-verified and manually verified status. Never claim visual validation without running the executable on Windows.
+## 14. New source-audited requirements — drag/drop, audio hover, PNG sharpness, quality and material surfaces
+
+**Audit revision:** 2026-11-30, main commit `8baca7018668ba693fe9b65f6e4a4163c655c7e7`.
+**Status:** specification only. These additions do not implement source code or generate asset files.
+
+### 14.1 Drag-and-drop support
+
+Dynamic Media should accept practical Windows Explorer drag-and-drop operations throughout the native workspace. Treat the application as a media browser, not a file importer: the default operation is to navigate to, select or bookmark a filesystem path. It must never silently copy, move, rename, delete or modify dropped source files.
+
+**Preferred implementation:** a dedicated C17 module, `native/include/dm_dragdrop.h` and `native/src/dm_dragdrop.c`, implementing the COM `IDropTarget` interface. Register the main window with `RegisterDragDrop`, consume the Shell `CF_HDROP` format through `IDataObject`, and use Unicode paths throughout. The Shell drag/drop documentation requires OLE initialization for this path; use `OleInitialize` on the UI STA instead of treating the existing plain `CoInitializeEx` call as sufficient for OLE drag/drop, and pair initialization with `OleUninitialize`. Revoke the target before window destruction. A `WM_DROPFILES`/`DragAcceptFiles` fallback may be used only if OLE registration is unavailable, but it provides less nuanced target feedback.
+
+**Target behavior:**
+- Drop one folder onto a navigation-tree folder row or the empty gallery background: navigate to that folder and highlight its tree node.
+- Drop one folder onto the Quick Access/bookmarks region or a clearly marked bookmark target: add it as a bookmark. Show a non-modal success indication; do not navigate unless the user drops onto the gallery/navigation target.
+- Drop one supported media file onto the gallery or inspector: navigate to its containing folder and select that file. If it is already in the current folder, change selection without reloading the folder.
+- Drop several files from the same parent folder: navigate to the shared parent and select/highlight the dropped entries. Preserve the existing file sort order; do not reorder the user's files.
+- Drop items from multiple parent folders: do not silently choose one. Show a concise notification that the selection spans multiple folders and ask the user to drop one folder group at a time. A future temporary multi-folder collection view is optional, not a first-release requirement.
+- Drop unsupported file types: allow navigation and selection where the file is a normal filesystem item, then show the existing unsupported-preview state. Do not execute the dropped file.
+- Drop onto an invalid/destructive/unmapped surface: return `DROPEFFECT_NONE` and display the normal forbidden cursor.
+
+**Drag feedback and safety:**
+- Use `DragEnter`, `DragOver`, `DragLeave` and `Drop` for clear target highlighting. Highlight only the current target region (tree row, bookmark target, gallery or inspector), with an accessible label such as `Open folder`, `Bookmark folder` or `Preview file`.
+- Return a non-destructive effect (`DROPEFFECT_LINK` for the browse/reference behavior, or `DROPEFFECT_NONE` when invalid). Never advertise Move. Do not use `DROPEFFECT_MOVE` or modify the Shell source data object.
+- Accept `CF_HDROP` with Unicode `DragQueryFileW`-equivalent extraction. Validate path lengths, item count, existence and file/directory attributes. Set a conservative batch limit (for example 256 paths) and show a friendly message for larger batches.
+- Normalize paths using existing `dm_paths` routines; compare paths case-insensitively with the existing Windows-aware helpers. Respect UNC and removable-drive paths.
+- Never recursively scan an arbitrary dropped directory during `DragOver`; perform navigation/enumeration only after Drop is committed.
+- Avoid blocking the UI thread while enumerating a large folder. Hand off work through the existing worker/generation system and reject stale results.
+- Provide keyboard alternatives already supported by the app (Open, Add Bookmark, QuickLook) so drag/drop is not the only route.
+
+**Integration locations:** register/revoke in `native/src/dm_main.c` during main-window creation/destruction; keep OLE COM interface and data-object handling in `dm_dragdrop.c`; delegate navigation and bookmarking to existing `dm_navigation`, database and main-window action functions. Add the new module to `dm_core` in `CMakeLists.txt`. Do not put COM/drop logic into `dm_ui_layout.c`.
+
+**Tests:** pure helper tests for path grouping, mixed-parent rejection, extension-independent selection, Unicode path conversion, duplicate paths and invalid paths; a Windows manual test matrix for Explorer file/folder drag, UNC paths, removable drives, multiple files, cancellation, tree/bookmark/gallery/inspector targets and app shutdown while a folder load is running.
+
+### 14.2 Audio file hover playback — audio files only
+
+**Current source finding:** audio is presently visual-only. `dm_decode_audio_waveform()` in `native/src/dm_decoder.c` uses FFmpeg to produce an in-memory waveform summary; `dm_main.c` updates the existing VU/wave animation on hover/selection. No actual audio output service was found. The current inspector metadata describes audio as `Muted Preview`, and the gallery badge logic treats audio and video as muted together. This must change when hover playback is implemented.
+
+**Desired interaction:**
+- Enable automatic audio hover preview by default on first launch, because it is an explicit product requirement. Add an easy global `Audio hover preview` toggle and a visible per-card speaker/mute control.
+- Start only when the pointer remains over an actual `DM_MEDIA_AUDIO` card for about 300 ms. The dwell delay prevents accidental sounds while the user moves across a busy grid.
+- Play a short preview segment from the beginning (recommended default: maximum 5 seconds). Do not loop the audio clip. Re-entering the card may start the sample again; remaining over a card after the sample completes must not restart it repeatedly.
+- When the pointer leaves the card, moves to another item, the user scrolls away, navigates to another folder, minimizes/deactivates the app or toggles mute, fade/stop the active sample promptly (recommended fade 80–120 ms).
+- Allow exactly one audio preview stream at a time. Hovering a second audio card cancels/fades the first and schedules the new one after the dwell delay. Never overlap multiple hover previews.
+- Keep gallery video previews strictly muted. Never play video audio, even when the source video contains an audio stream. Never play sounds when hovering PNG/JPEG/BMP/TIFF, GIF, APNG, WebP, folders or other non-audio entries.
+- Do not start audio on app launch, folder load, selection alone, keyboard navigation or a stationary pointer over a non-audio item. The trigger is sustained pointer hover over audio only.
+- Use a conservative app-level preview gain (recommended default 30%, adjustable 0–100%) without changing the Windows master volume. Keep a mute toggle available outside Settings.
+- If the user disables audio hover preview, there is no sound output but the current waveform/VU focus animation remains as it is today.
+
+**Preserve the existing focus animation:** the current audio waveform and animated L/R VU appearance is liked by the user and is not to be redesigned or removed. Continue its current hover/selected-card activation and dirty-rectangle update pattern. While real audio is playing, a small speaker/active indicator may be added; optionally drive the existing meter envelope from the actual playback stream, but keep its shape, position, animation character and colours consistent with the current focus treatment. If playback is disabled or the device is unavailable, the existing visual-only animation still works.
+
+**Recommended implementation:** add `native/include/dm_audio_preview.h` and `native/src/dm_audio_preview.c`. Use FFmpeg to demux/decode the selected audio file and `libswresample` to convert decoded samples into a fixed output format (for example 48 kHz stereo float PCM). Render through Windows WASAPI shared mode (`IAudioClient`/`IAudioRenderClient`) so the app participates in the normal Windows audio mix. Keep the decode and playback thread separate from the UI thread. Use a small bounded PCM ring buffer (roughly 200–300 ms, not a whole-file buffer); decode only the required preview segment. Do not use `PlaySound` for this job: it is intended for small waveform files and loads the sound data into memory. Handle endpoint invalidation/device removal gracefully and stop without crashing.
+
+Suggested settings keys: `audio.hover_preview_enabled=1`, `audio.preview_duration_ms=5000`, `audio.preview_volume_pct=30`, `audio.hover_delay_ms=300`, `audio.stop_fade_ms=100`. Validate and clamp values. Keep playback streaming state separate from the waveform cache; do not bake audio, PCM or waveform data into `.Xcache` thumbnails.
+
+**Concurrency and cleanup:** a new hover event increments an audio request token. The audio worker must check that token before opening, decoding, queueing and rendering samples. On card exit, selection/folder change, app deactivation or shutdown, signal cancellation, drain/stop the render stream, release COM interfaces and buffers, and reject late callbacks. No worker may retain a pointer to a freed `DmMediaEntry`.
+
+**UI changes:** remove the `MUTED` badge from audio cards. Keep `MUTED` on video only. Audio cards should show a speaker glyph whose states are `Preview on hover`, `Playing preview`, `Muted` and `Audio unavailable`. Inspector metadata should say `Hover preview` or `Preview muted` as appropriate, not `Muted Preview` unconditionally. Preserve the current waveform stage and add a small progress treatment only if it fits without clutter.
+
+**Tests:** no playback from non-audio media; no playback until dwell threshold; start once per hover; no restart while stationary after the 5 s clip ends; stop on leave; one stream only; mute prevents output; app inactive/minimized stops; hover-to-hover handoff; decoder/device error fallback; ring-buffer bound; no whole-file PCM allocation; existing waveform/VU animation tests remain valid.
+
+### 14.3 Static PNG / non-animated APNG sharpness — confirmed defect and repair
+
+**High-confidence source finding:** `scale_bgra_bilinear()` in `native/src/dm_decoder.c` is named as a bilinear resampler, but its current sampling logic computes `sx = (x * sw) / dw` and `sy = (y * sh) / dh` and copies one source pixel. That is nearest-neighbour/point sampling, not bilinear interpolation. The ordinary PNG path calls this helper from `decode_png_file()`. `decode_apng_or_png()` routes ordinary PNG and a one-frame/poster request through `decode_png_file()`; only an identified multi-frame APNG gallery request uses the FFmpeg animation path.
+
+Second contributing factor: `dm_decode_thumbnail()` calls `dm_decode_media_file(..., max_frames=1, ...)`, and the shipped default `thumb_max_dim` is 256 px. The main window's `blit_bgra_fit()` uses `SetStretchBltMode(HALFTONE)` for the final GDI fit, but static PNG is not scheduled as an animated preview. The selected inspector can therefore display the cached 256 px poster instead of a selected-image decode sized for the larger inspector stage. Stretching a small already-downsampled source cannot restore missing detail.
+
+**Required repair — do not apply a sharpening filter as a substitute:**
+1. Replace `scale_bgra_bilinear()` with a correctly implemented resampler or a wrapper over the already-linked libswscale. Rename the function to match its actual algorithm. Never use point/nearest sampling for photographic or general PNG thumbnails.
+2. Use a fast, good-quality reduction path for small cached posters (for example `SWS_AREA` or `SWS_BICUBIC`), and a higher-quality option such as `SWS_LANCZOS` for high-quality selected-image resampling. Use `SWS_BICUBIC`/bilinear when enlarging only if enlargement is unavoidable; prefer not to upscale decoded images in the decoder. The exact choice should be benchmarked and tested. FFmpeg documents point as nearest-neighbour, area as area averaging and Lanczos as windowed-sinc resampling.
+3. Preserve aspect ratio. Do not stretch to fill a non-matching box. Keep `blit_bgra_fit()`'s contain/fit behavior. If source dimensions are smaller than the target, display at native pixel size or use a deliberate user-selected upscale mode; do not claim extra detail.
+4. Correctly handle alpha during filtering. For translucent PNG edges, filter premultiplied colour and alpha (or use a verified alpha-aware path) to avoid dark/bright fringes. Preserve the PNG alpha channel.
+5. Keep color handling consistent. Test embedded sRGB/gamma/profile cases and ensure BGRA channel order is correct. Do not silently discard transparency.
+6. Add a dedicated asynchronous selected-still-image preview for PNG, JPEG, BMP and TIFF. The gallery can continue to use the low-memory poster thumbnail; when a still image becomes selected, decode a higher-resolution image for the inspector stage and replace the poster when ready. Do not make every item full-resolution during folder scan.
+7. Compute the selected preview target from the inspector stage's physical pixel size and DPI (for example, fit at up to 1.5–2× displayed stage dimensions, with a safe default long-edge ceiling around 1280 px and a configurable upper ceiling up to 2048 px). Keep original source dimensions in metadata. Do not decode multi-hundred-megapixel images into an unbounded full-size BGRA buffer; enforce maximum source dimensions/pixel count and a preview memory budget.
+8. On selection change, cancel or invalidate the previous request using a selected-preview generation/request token. Show the existing poster immediately, then replace it with the higher-resolution result. Release the high-resolution buffer when the selection changes, or retain only a very small LRU (for example current plus one previous item) under a strict memory cap.
+9. Keep the 256 px poster cache as a separate resource from selected preview. This makes the folder scan affordable while allowing a sharp inspector view. A user-selected larger poster-bake size remains optional, not the only way to improve inspector sharpness.
+10. Update the `.Xcache` thumbnail algorithm version/freshness contract. Existing thumbnails made by nearest-neighbour sampling must be marked stale and regenerated gradually. Add a `thumbnail_resampler_version`/algorithm version to cache metadata or version the poster cache key. Do not wipe bookmarks, app settings, folder databases or source media. Do not make the same old cached image appear fresh merely because its dimensions and source mtime match.
+
+**Important cache/memory observation:** folder loading currently checks the thumbnail database and loads cached BGRA thumbnail pixels into each `DmMediaEntry`. Do not respond to the inspector blur by blindly increasing every poster to 1024 px; that would multiply the number of thumbnail bytes resident for an entire folder. Keep posters modest and add a selected-image decode/LRU instead. Consider a bounded in-memory poster LRU that prioritizes visible cards and the selected item, while keeping all valid poster files on disk.
+
+**PNG regression matrix:** normal RGB PNG, RGBA transparent PNG, grayscale, palette PNG, 16-bit PNG, large photographic PNG, line art/text PNG, one-frame APNG, valid multi-frame APNG, corrupt/truncated PNG and non-sRGB PNG. Use checkerboard/one-pixel lines, gradients, diagonals and text edges to detect point sampling, aliasing and alpha halos. Compare output dimensions, aspect ratio, alpha and sharpness. The ordinary still PNG must remain `is_animated=false`; only a valid multi-frame APNG gets animation. Keep the multi-frame APNG decoder path separate.
+
+### 14.4 Quality and memory presets — preserve smoothness without unbounded RAM
+
+Separate three things in Settings; they are not one slider:
+- **Poster bake resolution:** persistent `.dmthumb` image edge stored on disk and later loaded for gallery cards.
+- **Live animated/video preview quality:** maximum edge, target frame rate and retained preview-frame limit for the five-second segment.
+- **Selected inspector still quality:** on-demand resolution for the one selected image; this must not force every gallery poster to be high resolution.
+
+Add `Performance & Preview Quality` preset: Efficient / Balanced / High / Custom. Recommended initial default is **Balanced**, retaining the current smoothness target of 320 px and 15 fps while lowering concurrent decode jobs from the current four to two and setting a 96 MiB decoded-preview working budget. This is a conservative default: it avoids a large drop in visible smoothness while giving more predictable memory use. The poster cache stays 256 px by default; selected stills get their own on-demand high-resolution path.
+
+| Preset | Poster bake edge | Live preview edge | Target FPS | Concurrent decode jobs | Suggested live-frame budget |
+|---|---:|---:|---:|---:|---:|
+| Efficient | 192 px | 240 px | 12 fps | 1 | 48 MiB |
+| **Balanced (default)** | **256 px** | **320 px** | **15 fps** | **2** | **96 MiB** |
+| High | 384 px | 480 px | 24 fps | 1 | 128 MiB |
+| Custom | User-selected, bounded | User-selected, bounded | 8–30 fps | 1–4 (hard cap) | 32–256 MiB |
+
+These are starting caps, not promises of a particular decode speed. Profile on low-memory Windows hardware and tune only with measured CPU/RAM results. Never exceed the selected memory cap just because a profile has more frame capacity.
+
+**Frame memory estimate:** use `width × height × 4 × retained_frame_count` plus a safety factor for frame tables, scaler buffers and in-flight decode. For a square worst-case preview and a five-second segment, Balanced at 320 px/15 fps/approximately 77 frames is about 30 MiB for one retained sequence, about 60 MiB for two, before overhead; a 96 MiB cap provides modest headroom. High at 480 px/24 fps/approximately 122 frames is about 107 MiB for one sequence, which is why High is limited to one active job and a 128 MiB ceiling. Real landscape video consumes less than the square worst case.
+
+**Enforce budgets before allocation:** reserve estimated decode memory when a job is admitted, including in-flight worker allocations. Release the reservation on success, error, cancellation or stale-result discard. Existing scheduler accounting after decoding is not enough to guarantee peak-memory bounds if several workers simultaneously allocate large frame arrays.
+
+Apply target-FPS sampling to retained GIF/WebP/APNG frames as well as FFmpeg video frames. For GIF, continue compositing source frames correctly for disposal/transparency, but retain only the time samples needed for playback. Preserve timestamps/delays and the loop boundary. Do not simply discard arbitrary input frames without updating timing. Use an upper frame count no greater than `ceil(target_fps × 5 seconds) + a small timing safety margin` for the live segment, while keeping a defensive absolute cap.
+
+Keep `thumb_max_dim=256` as the balanced poster default until the visible-card LRU is in place. High poster resolution is an optional disk-quality preference; never use it to solve the selected-inspector problem. Keep the five-second video segment, always-muted video and decoded-frame reuse rules fixed in every profile.
+
+### 14.5 Material appearance — solid colour, Mica and Acrylic
+
+Add an Appearance control named **Surface Material** or **Material Appearance** with an enable switch and a choice of:
+
+| Mode | Intended surfaces | Behavior |
+|---|---|---|
+| Solid (default/fallback) | Entire app or selected panel | Fully opaque theme colour, including user-edited background colour. |
+| Windows Mica | Main long-lived application window/title surface | Windows 11 system backdrop, subtly wallpaper-tinted and opaque; preferred classy main-window material. |
+| Windows Acrylic | Transient menus, context menus, flyouts and optional small tool panels | Frosted, semi-transparent background. Keep text/control surfaces readable. |
+| Custom tinted surface | Navigation/inspector/header panels | User-selected solid/tinted colour with conservative tint opacity over the chosen supported material. |
+
+Do not label a fully transparent, unpainted window as the standard option. The intended visual effect is a **frosted/blurred material**, not invisible controls over an arbitrary desktop. Keep media preview cards and the selected media stage opaque/neutral so the image itself remains accurate and readable.
+
+**Windows implementation:** this is a classic Win32/GDI application. Use the documented DWM system-backdrop API when available: `DwmSetWindowAttribute` with `DWMWA_SYSTEMBACKDROP_TYPE`; `DWMSBT_MAINWINDOW` maps to Mica for a long-lived window and `DWMSBT_TRANSIENTWINDOW` maps to Desktop Acrylic for transient windows on Windows 11. Microsoft documents this enum with a minimum supported client of Windows 11 build 22621 and `dwmapi.h`. Link `dwmapi` in the Windows target. Feature-detect at runtime by checking API availability/return HRESULT and fall back to Solid; never assume the current OS supports it.
+
+**Critical GDI integration detail:** the current `dm_main.c` paint helpers fill the title, toolbar, location and pane rectangles with opaque solid brushes. If these opaque fills remain unchanged, the DWM backdrop may be completely hidden. The material implementation must intentionally let the backdrop show through designated shell surfaces or draw a controlled tint overlay using a verified premultiplied-alpha surface. Do not make the entire UI transparent by removing all background painting. Keep controls, filenames, selected states and media preview stages opaque enough for contrast.
+
+Use Mica as the main window foundation and Acrylic only for transient surfaces; do not use Acrylic blur behind every gallery card or every continuously repainting region. Avoid custom per-pixel blur kernels or a costly screenshot blur loop. Respect the Windows Transparency Effects preference and gracefully fall back to solid surfaces in unsupported configurations, including older Windows builds, Remote Desktop/virtualized environments or systems where effects are unavailable. The user's Solid/custom-colour choice must always work.
+
+Suggested settings: `appearance.material_enabled`, `appearance.material_mode` (solid/mica/acrylic), `appearance.material_tint_enabled`, `appearance.material_tint_hex`, `appearance.material_tint_opacity_pct`, `appearance.material_scope` (window/chrome/panels/transient). Validate supported combinations. Do not offer a blur-intensity slider unless the chosen supported API truly exposes that control. Provide a small preview sample in Settings and a fallback status such as `Mica unavailable — using Solid`.
+
+### 14.6 Full interface and statistics/telemetry requirements
+
+The full redesign applies to the entire native application, not only the toolbar. Update all of these areas with the same palette, icon family, spacing, focus states, typography and interaction language:
+- Main title/application strip and standard Windows window controls.
+- Primary command bar, separators, tooltips, overflow menu and toolbar customizer.
+- Breadcrumb/address row and search field, including edit/focus/error states.
+- Left Quick Access/tree/drives/navigation pane and bookmark targets.
+- Central gallery: folders, still images, video, animated image and audio cards; selected/hovered/disabled/loading/error states; preview overlays.
+- Right inspector: larger still-image preview, animated/video stage, audio waveform/VU, metadata and action row.
+- Bottom status bar, operation progress, cache-preparation banner and non-modal notifications.
+- Settings categories, controls, colour picker, font picker, preview cards, buttons, reset confirmation and Diagnostics.
+- Context menus, overflow popups, drag/drop target feedback, startup splash, skeleton cards, empty folder, unsupported preview and error states.
+
+**User-facing folder statistics:** show truthful counts such as total folders, total media items, selected items and visible/filtered items. Where the current scan already has the data, show file-type totals (images, video, audio, animated) and selected file size. Do not perform an expensive deep scan just to populate decorative statistics.
+
+**Inspector metadata:** show only fields actually known for the selected entry: dimensions, pixel format/bit depth if available, frame rate/duration/codec for video, sample rate/channel count/duration/codec for audio, file size/modified date/path and cache/preview status. Do not infer missing fps, bitrate or dimensions. Keep full path and technical detail in a collapsible Details section.
+
+**Performance diagnostics:** the Diagnostics settings page may show preview queue length, active/in-flight workers, current frame-buffer bytes and configured budget, resident thumbnail bytes/LRU usage, cache path/size/count, decoder availability and last preview error. Distinguish estimated from measured values. Update expensive metrics at a modest interval or on state changes, not on every 16 ms animation tick. Provide Copy Diagnostics; never upload local file paths or media metadata automatically.
+
+### 14.7 Font combination profiles
+
+Extend the earlier font guidance into a visible **Font Combination** selector with profiles:
+
+| Profile | UI / controls | Headings | Technical values |
+|---|---|---|---|
+| **Windows Fluent (default)** | Segoe UI Variable Text, fallback Segoe UI | Segoe UI Variable Display/Semibold, fallback Segoe UI Semibold | Cascadia Mono, fallback Consolas |
+| Classic Windows | Segoe UI | Segoe UI Semibold | Consolas |
+| Compact Studio | Segoe UI Variable/Segoe UI with slightly tighter metrics | Segoe UI Semibold | Cascadia Mono/Consolas |
+| Custom | Installed UI font chosen by user | Installed heading font | Installed monospace font |
+
+Expose UI scale/size independently from font-family profile (90%, 100%, 110%, 120%, 130%). Do not assume fonts are installed: enumerate or verify installed families and fall back without downloading fonts. Keep ordinary filenames and labels in the UI font; use monospace only for paths, codec strings, numerical values and diagnostics. Apply the same font trio to the main window, settings, toolbar customizer, popups, tooltips and splash. Respect DPI once; do not apply font scaling twice.
+
+### 14.8 Where generated artwork and code belong
+
+Generate artwork as individual local assets, not as a single screenshot of the interface:
+
+| Asset | Canonical source location | Runtime output location |
+|---|---|---|
+| Application mark / wordmark lockup | `resources/branding/source/` | `resources/branding/` (SVG/PNG/ICO) |
+| Toolbar/navigation/settings icons | `resources/icons/source/` | `resources/icons/16/`, `resources/icons/20/`, `resources/icons/24/` |
+| Loading/splash motif | `resources/branding/source/` | `resources/branding/` |
+| Optional empty/error illustrations | `resources/illustrations/source/` | `resources/illustrations/` |
+
+Keep icon source as SVG paths where possible and export transparent PNG/ICO sizes for Win32. Generate one symbol per file with the consistent 24-unit artboard/stroke contract in Section 5.2. Do not generate text labels inside icon images; render all words using native text so they localize and adapt to font settings. Do not use large decorative wallpaper imagery behind the gallery. If a subtle splash illustration is generated, use it only in the splash and keep it small, lightweight and optional.
+
+**Code integration points:**
+- `dm_dragdrop.c/h`: COM drop target, OLE registration and path grouping.
+- `dm_audio_preview.c/h`: FFmpeg decode/resample + WASAPI streaming preview.
+- `dm_theme.c/h`: semantic colour palette, text contrast and material mode.
+- `dm_icons.c/h`: icon ID registry, loading/drawing, tooltip/accessibility strings.
+- `dm_splash.c/h`: startup splash/stage reporting.
+- `dm_still_preview.c/h` (or a clearly named existing decoder API): selected high-resolution still-image requests, generation tokens and bounded preview memory.
+- `dm_preview_scheduler.c/h`: loop policy, frame sampling and memory reservation.
+- `dm_settings.c/h` and `dm_dialogs.c`: settings persistence and Appearance/Playback controls.
+- `dm_main.c`: orchestration, hover hit-testing, drag/drop registration, state messages, loading and dirty-rectangle invalidation.
+- `dm_ui_layout.c/h`: geometry only; add rectangles for controls/states but do not add COM, audio, decoder or paint code here.
+- `CMakeLists.txt`: add new C17 modules and Windows system libraries only when needed (`dwmapi` for DWM; OLE/COM is already part of the Windows link set; verify WASAPI/UUID library requirements with MSVC).
+- `resources/dynamic_media.rc`: embed native icon resources and app branding where appropriate.
+- `resources/defaults.ini`: ship validated default presets and settings; keep SQLite user overrides higher priority.
+
+Treat “code injection” as normal source integration at these interfaces. Do not use runtime DLL injection, process injection, API hooking, patching other programs or injecting code into Explorer. Those approaches are unrelated to this native application feature.
+
+### 14.9 Combined acceptance checklist
+
+- [ ] Explorer drag/drop works on tree, gallery, inspector and bookmark targets; it never copies/moves/deletes source files.
+- [ ] OLE initialization/registration/revocation is correct; Unicode/UNC/removable paths work; invalid/mixed-parent drops give clear feedback.
+- [ ] Audio preview starts only after sustained hover on an audio card, plays no more than the configured sample, uses one bounded stream and stops promptly on exit/deactivation.
+- [ ] Video remains muted; non-audio media never produces sound; the existing audio focus animation is preserved.
+- [ ] Static PNG uses true interpolation/area resampling, not nearest-neighbour; old `.Xcache` posters regenerate using a resampler version change.
+- [ ] Selected static PNG/JPEG/BMP/TIFF gets a higher-resolution inspector decode; the whole folder is not upgraded to high-resolution posters.
+- [ ] Efficient/Balanced/High presets obey pre-allocation memory reservations, frame caps, worker limits and the five-second video segment limit.
+- [ ] Five original theme palettes/custom text contrast/font combinations remain; material style can be enabled or disabled and falls back to solid when unsupported.
+- [ ] Mica/Acrylic only appears on suitable surfaces; gallery/media-stage contrast is preserved; no unsupported or undocumented blur API is introduced.
+- [ ] All status/statistics are based on real measurements; Diagnostics does not collect or transmit user content.
+- [ ] Windows MSVC/Ninja build, all CTest suites, package/self-check and manual Windows DPI/material/audio/drag-drop tests pass.
+
+## 15. Research references for the implementing agent
+
+- Windows DWM backdrop type, including `DWMSBT_MAINWINDOW` (Mica), `DWMSBT_TRANSIENTWINDOW` (Desktop Acrylic), `dwmapi.h` and the Windows 11 build 22621 requirement: https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwm_systembackdrop_type
+- Microsoft system backdrop design guidance: Mica is recommended as a performant base for long-lived windows; Acrylic is intended for transient flyouts/context menus: https://learn.microsoft.com/en-us/windows/apps/develop/ui/system-backdrops
+- Win32 Shell drag-and-drop and OLE data object flow: https://learn.microsoft.com/en-us/windows/win32/shell/dragdrop
+- `RegisterDragDrop` API: https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-registerdragdrop
+- WASAPI audio sessions and shared-mode rendering: https://learn.microsoft.com/en-us/windows/win32/coreaudio/wasapi and https://learn.microsoft.com/en-us/windows/win32/coreaudio/rendering-a-stream
+- FFmpeg libswscale algorithms and their semantics (bilinear, bicubic, nearest/point, area, Lanczos): https://www.ffmpeg.org/ffmpeg-scaler.html
+
+These references support the recommended native APIs and resampling choices. The source findings about this repository are based on the files and functions audited above, not on assumptions from the external documentation.

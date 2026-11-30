@@ -232,3 +232,16 @@ The current defaults.ini contains only thumb_max_dim, max_anim_frames, live_watc
 See docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md. Extend existing settings categories and SQLite persistence. Appearance adds five theme preset cards, semantic custom palette editor with HEX/RGB/native picker, text colour mode Automatic (default)/Light/Dark/Custom, icon colour mode, Segoe UI Variable/Segoe UI font selection and 90–130% font sizing, plus live preview. Preserve Apply, Save & Close, Cancel and reset semantics.
 
 Gallery & Playback adds Source / Loop / Infinite / Off policy. Infinite repeats already-decoded frames; for video this is the existing five-second muted segment, not the entire source. Optional boundary blending comes later and is off by default. Migrate gallery.loop_animated_images and existing appearance.theme/accent_color safely. New controls must be functional and persisted, not decorative.
+
+
+## 2026-11-30 — New interaction and appearance controls
+
+Extend existing settings with the full detail in `VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` Sections 14–15:
+
+**Appearance & Layout:** Material Appearance enable; Solid/Mica/Acrylic mode; optional custom tint and scope; Windows Fluent / Classic Windows / Compact Studio / Custom font combination; UI font scale; continue automatic text contrast by default. Mica/Acrylic must fall back to solid when unsupported.
+
+**Gallery & Playback:** retain Source/Loop/Infinite/Off for image/video preview (infinite video repeats only the predecoded five-second muted segment). Add Efficient/Balanced/High/Custom quality profile. Balanced recommended default: poster bake 256 px, live preview 320 px at 15 fps, 2 concurrent jobs and 96 MiB preview memory budget. Keep poster resolution distinct from selected inspector still-image resolution.
+
+**Audio Preview:** `audio.hover_preview_enabled` defaults on; playback only for `DM_MEDIA_AUDIO` after approximately 300 ms hover, 5-second sample cap, 30% app gain, one stream, fade/stop on leave. Add mute and volume controls. Preserve current focus waveform/VU animation. Video remains muted and all non-audio media stays silent.
+
+**Drag/drop:** no preference is needed for basic Explorer drop; all default operations are navigation/select/bookmark, never implicit file transfer. Settings may expose “Enable drag and drop” only if it genuinely disables the OLE target.

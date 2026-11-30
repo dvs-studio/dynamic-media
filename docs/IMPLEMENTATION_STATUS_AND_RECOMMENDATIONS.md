@@ -214,3 +214,21 @@ A source-audited brief is available at docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_
 Source-confirmed findings: video currently decodes a bounded five-second silent segment and the scheduler holds its final frame; infinite video repeat is not implemented. GIF/WebP/APNG uses loop_animated_images and embedded loop_count. The 16 ms gallery timer uses clamped elapsed time and dirty-rectangle invalidation. Appearance has Dark/System/Light and five accents but no full palette editor, text-colour mode or font settings. Settings uses fixed GDI brushes/text colours. Toolbar supports Automatic/Icons/Icons and text and overflow. Existing .Xcache preparation banner should be extended for loading feedback.
 
 This documentation update does not implement the new loop policy, theme engine, custom colours, auto contrast, typography, generated icons, workspace restyling or splash/preloader. Recommended order: loop policy/tests; semantic theme module/migration; apply readable palette to every window; font and Appearance dialogue; icon assets/tooltips/accessibility; workspace refinement; splash/preloader; Windows CI and manual DPI/performance verification. CI green does not prove visual quality or long-running loop stability.
+
+
+## 10. Additional source audit and redesign requirements — 2026-11-30
+
+Detailed implementation contract: `docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md`, Sections 14–15.
+
+### Newly confirmed issues and gaps
+- **PNG quality defect:** `scale_bgra_bilinear()` copies one source sample using integer floor coordinates; it is nearest-neighbour, not bilinear. `decode_png_file()` uses it for still PNG and still/poster APNG. `dm_decode_thumbnail()` passes default 256 px `thumb_max_dim`. Static PNGs are not animated preview jobs, and the selected inspector may reuse the small poster. This is a confirmed likely source of softness/aliasing and insufficient inspector detail. Replace the resampler, version cache freshness, and add an on-demand selected-still decode. Do not raise all folder poster resolutions as the only fix.
+- **Audio output gap:** current code generates waveform/VU graphics but does not play audio. The inspector text and shared muted badge currently describe audio as muted. Add an audio-only hover preview service; preserve the current focus animation and keep video muted.
+- **Drag/drop gap:** no first-class OLE drop target has been specified/implemented yet. Add non-destructive Explorer navigation/selection/bookmark drop behavior through a separate module.
+- **Material gap:** existing fixed opaque GDI fills must be integrated with DWM surface backdrops deliberately; merely calling DwmSetWindowAttribute will not be enough if every surface paints an opaque fill.
+- **Memory/quality gap:** current controls expose preview edge/FPS/jobs but not a coordinated preset or pre-allocation peak-memory budget. Distinguish persistent poster bake, animated preview frame buffer and selected high-res still preview.
+
+### Recommended default resource profile
+Balanced: 256 px persistent poster, 320 px animated preview, 15 fps, 2 concurrent decode jobs, 96 MiB preview working budget, bounded 5-second segments and retained frame count derived from target FPS. This maintains the current 320/15 visual target while reducing simultaneous preview memory pressure. Efficient/High/Custom choices are detailed in the specification. Reserve estimated frame memory before worker allocation, not only after a decode completes.
+
+### New feature status
+All drag/drop, audio hover playback, PNG resampler repair/high-res inspector path, quality presets, material surfaces and font combination settings remain **specified, not implemented** as of this documentation revision. They require Windows CI and interactive validation. Do not report them as complete based on this document.

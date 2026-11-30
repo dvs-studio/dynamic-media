@@ -104,3 +104,14 @@ See docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md for the source-audited brie
 Current findings: dm_scheduler_step_card_playback currently stops video at the five-second preview boundary; GIF/WebP/APNG uses loop_animated_images plus embedded loop_count. The gallery timer already uses clamped elapsed time and dirty-rectangle invalidation. Appearance offers Dark/System/Light and five accents but no complete palette editor, text contrast or font controls. Settings uses fixed GDI brushes/text colours. Toolbar already supports icon-only mode and overflow. Existing .Xcache preparation banner is the base for loading feedback.
 
 Status: specification only. No source implementation of infinite video loop, theme engine, icon assets or startup splash is included in this documentation update. Keep CI and manual verification status separate.
+
+
+## 2026-11-30 — Drag/drop, audio hover, PNG quality and materials handover
+
+The full requirements are in Sections 14–15 of `VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md`.
+
+New source-audited findings: static PNG and one-frame APNG pass through `decode_png_file()`; `scale_bgra_bilinear()` actually performs nearest-neighbour sampling; poster thumbnails default to 256 px; static items can use that poster in the larger inspector because the animated preview scheduler is not used for stills. The main UI's final GDI fit uses HALFTONE, but this cannot restore detail already lost in the decoder or poster cache. Bump a resampler version and regenerate stale posters, then add a selected-still high-resolution path rather than making all cached posters huge.
+
+Audio currently produces an in-memory waveform and VU animation only. No audio output service was found. Preserve the focus animation and add a separate hover-only audio stream for `DM_MEDIA_AUDIO`; one stream, 300 ms dwell, 5 s sample cap, modest app gain and stop/fade on leave. Video and all non-audio media remain silent.
+
+New requirements also include non-destructive OLE drag/drop from Explorer; Efficient/Balanced/High/Custom memory profiles; Mica main-window material and Acrylic transient surfaces using documented DWM APIs with a solid fallback; and a full font-combination selector. These are specification only, not implemented source features.

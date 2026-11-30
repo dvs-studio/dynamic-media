@@ -136,3 +136,12 @@ This run proves the Windows CI build/test/package path, not visual correctness o
 - Confirmed video scheduler currently stops at the five-second muted preview segment; animated GIF/WebP/APNG uses a boolean loop setting and embedded loop metadata. Infinite video repeat is not implemented.
 - Confirmed Appearance lacks a full palette editor, text contrast mode and font settings; native Settings uses fixed GDI brushes/text colours.
 - No application source code, assets or workflow were changed. All new redesign features remain specified, not implemented or visually verified.
+
+
+## 2026-11-30 — Drag/drop, audio hover, PNG quality, memory presets and material surfaces specification
+
+- Extended `docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` with a source-grounded drag/drop contract, audio-only hover playback, PNG resampling diagnosis and high-resolution selected still preview, quality/memory profiles, Mica/Acrylic surface settings, statistics/telemetry, font combination profiles, asset locations and C17 module integration points.
+- Confirmed `scale_bgra_bilinear()` currently samples one source pixel per destination coordinate (nearest-neighbour), despite its name. Static PNG and poster APNG use this function. The default 256 px poster may also be enlarged in the inspector; the high-resolution selected-still path is specified.
+- Confirmed audio files currently have waveform/VU display but no audio output service. Specified a dedicated FFmpeg/libswresample + WASAPI streaming path while preserving the existing visual focus animation and keeping video muted.
+- Added recommended Balanced default: 256 px poster, 320 px preview, 15 fps, 2 workers and 96 MiB preview budget; clarified separate Efficient/High/Custom profiles and pre-allocation memory reservation.
+- Added documented DWM material and OLE drag/drop references. No application source, generated icon/branding assets or build workflow changed; these features remain specified, not implemented.

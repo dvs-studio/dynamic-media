@@ -89,3 +89,14 @@ The baseline redesign specification passed Windows x64 CI on Run #32 (`457cd4f8c
 ## 2026-11-30 — Visual system extension
 
 Use docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md as the contract for the next native visual pass. Preserve the Win32 back buffer, dirty-rectangle gallery invalidation, DPI-aware geometry, icon-only toolbar sizing and overflow. Adopt a professional media-workstation aesthetic, semantic theme tokens, five presets (Graphite Studio, Arctic Slate, Carbon Cyan, Forest Night, Warm Sand), automatic text contrast by default, Segoe UI Variable/Segoe UI and Cascadia Mono/Consolas fallbacks, and a consistent local 24-unit vector icon family with tooltips and accessibility names. Splash and skeleton states must use real progress and never freeze the UI thread. Cache GDI resources and rebuild only on theme/DPI changes; geometry code must not paint.
+
+
+## 2026-11-30 — Drag/drop, media preview and native material extension
+
+See Sections 14–15 of `VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` for the full technical contract. Important specifics:
+- OLE `IDropTarget`/`CF_HDROP` drag/drop; navigation, selection and bookmarks only; no implicit file copy/move/delete.
+- Audio-only hover playback after a dwell delay; retain the existing waveform/VU focus animation; no audio for video/images.
+- Static PNG path currently uses a nearest-neighbour routine misnamed as bilinear and 256 px poster in inspector fallback. Use libswscale Area/Bicubic/Lanczos as benchmarked, add a selected-still decode and resampler-version cache invalidation.
+- Performance profiles govern poster pixels, live-preview edge/FPS/jobs and memory cap separately. Balanced default: 256 px posters, 320 px/15 fps, 2 jobs, 96 MiB preview budget.
+- Surface materials: Solid fallback, Mica for main window, Acrylic for transient surfaces; DWM API only where available. Current opaque GDI fills must be revised carefully or the material will be hidden.
+- Add actual folder/media/performance statistics; do not fabricate metadata or refresh expensive metrics every animation tick.

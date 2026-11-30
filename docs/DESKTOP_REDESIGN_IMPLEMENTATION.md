@@ -348,3 +348,12 @@ Important corrections to earlier completion assumptions:
 - Back-buffer painting, dirty-rectangle invalidation and bounded preview scheduling are implemented architecturally, but real interactive flicker/performance behavior still needs manual Windows validation.
 
 Do not mark the checklist in this specification complete merely because the corresponding source module exists. Require passing tests and, for UI behavior, manual verification in the Windows desktop application.
+
+
+## 2026-11-30 — Visual redesign addendum: interactions, media fidelity and materials
+
+The next full interface upgrade must include all requirements in `docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` Sections 14–15. These extend, rather than replace, the existing navigation, gallery, inspector, toolbar, settings and preview architecture.
+
+New specifics: OLE `IDropTarget` for non-destructive Explorer drops; audio-only hover preview with a short dwell and one WASAPI stream while retaining current focus animation; correction of the PNG scaler misnamed as bilinear (it is nearest-neighbour) and a separate high-resolution selected still-image pipeline; Efficient/Balanced/High/Custom poster/FPS/edge/worker/memory profiles; DWM Mica/Acrylic with fallback and deliberate alpha/tint treatment; folder and preview statistics; font-combination profiles; and exact asset directories plus C17 module boundaries.
+
+The PNG issue is source-grounded: still PNG goes through `decode_png_file()` and `scale_bgra_bilinear()`; thumbnail bake defaults to 256 px; the inspector can show that poster for still media. The final GDI fit uses HALFTONE but cannot recover information from an already downsampled source. The audio issue is also source-grounded: waveform/VU is decoded/rendered, but there is no audio output service. All new items remain specifications until the source changes are made and Windows/manual tests pass.
