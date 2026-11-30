@@ -12,7 +12,8 @@
         "avcodec",
         "avformat",
         "swscale",
-        "swresample"
+        "swresample",
+        "zlib"
       ]
     },
     "libwebp",

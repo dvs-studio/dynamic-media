@@ -1,7 +1,7 @@
 # Windows CI Build Diagnostics — Dynamic Media
 
-**Current status:** MSVC/Ninja native compilation verified; latest Run #25 failed CTest 2/5 and is not release-verified  
-**Last inspected:** 2026-11-29  
+**Current status:** MSVC/Ninja compilation verified; Run #31 passed 4/5 CTest suites after two Windows test fixes; APNG decoder was absent from the FFmpeg build. The vcpkg zlib feature is being enabled; not release-verified.  
+**Last inspected:** 2026-11-30  
 **Branch:** `main`
 
 ## Failed run
@@ -223,3 +223,25 @@ Source review confirms this order:
 Do not use a green unit-test result as proof of visual desktop quality. After the CI blockers are fixed, manually verify the native Win32 workspace at common DPI scales and window sizes: navigation/inspector resizing, toolbar overflow and customization, settings persistence after restart, gallery preview pacing/muting, selection changes while preview jobs are queued, Quick Look handoff, and shutdown while background work is active. Keep these manual checks separate from CTest claims.
 
 The previously recorded product gaps remain open until implemented and verified: audio waveform/VU visualization, JPEG/common still-image support, optional DJV/Everything/Browse Location actions, and the decision on folder-local hidden `.Xcache` versus the current application-level SQLite cache. Do not silently change cache ownership or migrate user data as part of the CI fix.
+
+
+## Latest CI diagnostic automation and APNG dependency finding — 2026-11-30
+
+The Windows workflow now writes a job summary and uploads a 30-day diagnostic artifact containing the CI report, CMake/build/CTest logs, and CTest failure logs. The report identifies the commit, workflow run, configure/build/test/package step outcomes and failing test cases. The workflow does not commit generated reports back to main; keeping them as run artifacts avoids a commit-triggered CI loop. The Dynamic Media concurrency policy no longer cancels an active build when a newer push arrives.
+
+### Verified repair progress
+
+- [Run #29](https://github.com/dvs-studio/dynamic-media/actions/runs/46394847437): MSVC/Ninja configuration and compile succeeded; the two POSIX-only test assumptions were fixed; 4/5 CTest suites passed.
+- [Run #30](https://github.com/dvs-studio/dynamic-media/actions/runs/46395137476): same four suites passed. Diagnostic output showed the APNG demuxer and one video stream were available, but the FFmpeg APNG decoder was missing: avcodec_find_decoder(AV_CODEC_ID_APNG) returned NULL.
+- [Run #31](https://github.com/dvs-studio/dynamic-media/actions/runs/46395609201): confirmed the stream metadata: demuxer apng, stream type video, codec apng, decoder missing.
+
+The pinned vcpkg FFmpeg port uses --disable-autodetect. Its zlib feature adds --enable-zlib; without the feature it adds --disable-zlib. FFmpeg's APNG decoder is conditionally compiled with zlib support. The project manifest previously omitted this feature, explaining why the demuxer was present but no APNG decoder was registered.
+
+**Implemented dependency correction:** add the vcpkg FFmpeg zlib feature in vcpkg.json. The manifest hash changes the Windows workflow's vcpkg cache key, forcing the FFmpeg package to be rebuilt with zlib enabled. The next run must verify avcodec_find_decoder(AV_CODEC_ID_APNG) returns a decoder, the two-frame fixture produces at least two frames with valid timing, and all five tests pass.
+
+### Other source repairs included
+
+- POSIX-only /tmp and /home/... expectations are now guarded out of Windows tests; Windows drive/UNC assertions remain active.
+- GIF animation count is cached before DGifCloseFile(), eliminating the confirmed post-close object access.
+- APNG failure diagnostics now report the demuxer, stream type, codec ID, disposition and decoder availability.
+- Do not mark APNG complete until the next Windows CI run passes the multi-frame smoke test and release packaging.

@@ -12,13 +12,13 @@
 
 | Port | Features | CMake discovery | Linked targets / variables | Purpose |
 |---|---|---|---|---|
-| ffmpeg | default-features: false, avcodec, avformat, swscale, swresample | find_package(FFMPEG REQUIRED) | FFMPEG_LIBRARIES | Video demuxing, decoding, BGRA scaling |
+| ffmpeg | default-features: false, avcodec, avformat, swscale, swresample, zlib | find_package(FFMPEG REQUIRED) | FFMPEG_LIBRARIES | Video demuxing, decoding, BGRA scaling |
 | libwebp | Default | find_package(WebP CONFIG REQUIRED) | WebP::webp, WebP::webpdemux | Static and animated WebP decoding |
 | giflib | Default | find_package(GIF REQUIRED) | GIF::GIF | GIF frame compositing |
 | libpng | Default | find_package(PNG REQUIRED) | PNG::PNG | PNG decoding and test generation |
 | sqlite3 | Default | find_package(unofficial-sqlite3 CONFIG REQUIRED) | unofficial::sqlite3::sqlite3 | SQLite .xcache database |
 
-The first CI run confirms that vcpkg completed installation of the declared dependencies. That does not prove CMake package discovery, native linking, or runtime packaging: configuration stopped at generator selection before those stages.
+The FFmpeg vcpkg port is configured with --disable-autodetect. Its zlib feature explicitly adds --enable-zlib; omitting that feature adds --disable-zlib. FFmpeg's APNG decoder depends on its zlib support, so zlib is required in the manifest alongside avcodec and avformat. The Windows CI diagnostic on Run #31 confirmed the APNG demuxer and stream were present but avcodec_find_decoder(AV_CODEC_ID_APNG) returned no decoder. The manifest now enables the vcpkg zlib feature; the next CI run must verify the decoder becomes available and returns multiple frames.
 
 ## Windows system libraries
 These are Windows SDK libraries and should remain system dependencies, not be copied into the portable package:
