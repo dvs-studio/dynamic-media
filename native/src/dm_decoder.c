@@ -679,7 +679,22 @@ static bool decode_ffmpeg_stream(
     int stream_idx = find_real_video_stream(fmt, &codec, &has_audio, target_kind == DM_MEDIA_APNG);
     if (stream_idx < 0 || !codec) {
         if (target_kind == DM_MEDIA_APNG) {
-            fprintf(stderr, "APNG FFmpeg found no decodable video stream (stream_count=%u).\n", fmt->nb_streams);
+            fprintf(stderr, "APNG FFmpeg found no decodable video stream (demuxer=%s, stream_count=%u).\n",
+                    (fmt->iformat && fmt->iformat->name) ? fmt->iformat->name : "unknown", fmt->nb_streams);
+            for (unsigned i = 0; i < fmt->nb_streams; ++i) {
+                AVStream *candidate = fmt->streams[i];
+                if (!candidate || !candidate->codecpar) continue;
+                const AVCodec *available = avcodec_find_decoder(candidate->codecpar->codec_id);
+                const char *media_type = av_get_media_type_string(candidate->codecpar->codec_type);
+                fprintf(stderr,
+                        "APNG stream[%u]: type=%s codec=%s codec_id=%d disposition=0x%x decoder=%s\n",
+                        i,
+                        media_type ? media_type : "unknown",
+                        avcodec_get_name(candidate->codecpar->codec_id),
+                        (int)candidate->codecpar->codec_id,
+                        candidate->disposition,
+                        available ? "available" : "missing");
+            }
         }
         avformat_close_input(&fmt);
         return false;
