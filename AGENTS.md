@@ -246,3 +246,10 @@ Run [#35](https://github.com/dvs-studio/dynamic-media/actions/runs/46455126031) 
 ## Windows CI retest — Run #36 (2026-11-30)
 
 [Run #36](https://github.com/dvs-studio/dynamic-media/actions/runs/46458713252) passed CMake, MSVC/Ninja build, all 5/5 CTest suites (including `test_decoder_smoke`), install, packaged `--self-check`, portable ZIP creation and both artifact uploads on the same application-source tree as Run #35. The `0xc0000374` heap-corruption failure from Run #35 did not reproduce on this rerun. Keep Run #35 as a historical unresolved/intermittent anomaly; one passing rerun is evidence of non-reproduction, not proof of root cause or fix. Latest docs-only commit may have another CI run queued; check its status before making a fresh build claim.
+
+
+## Additional Windows Shell interaction requirements — drag files out and reveal in Explorer
+
+The redesign specification explicitly requires outbound drag-and-drop as well as inbound drops. Users must drag one or multiple selected media files from the gallery into compatible external Windows applications. Implement native OLE DoDragDrop with an IDataObject advertising original Unicode filesystem paths through CF_HDROP; default to copy/reference semantics and never move or delete originals. Keep the data object and path storage alive for the full drag session, support cancellation and multi-selection, and avoid holding decoder resources during the OLE loop.
+
+Also add Ctrl+click on a media card to reveal its original location in Windows Explorer and a right-click Show in File Explorer command. Both call one shared Shell helper, select files in their containing folder, open folders directly, handle Unicode/UNC paths and stale paths, and never reveal thumbnail/cache paths. Since Ctrl+click commonly means multi-select, make it configurable and exclude explicit card controls. Full details and acceptance criteria are in docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md, Sections 16–17.

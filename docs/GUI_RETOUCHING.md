@@ -100,3 +100,12 @@ See Sections 14–15 of `VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` for the fu
 - Performance profiles govern poster pixels, live-preview edge/FPS/jobs and memory cap separately. Balanced default: 256 px posters, 320 px/15 fps, 2 jobs, 96 MiB preview budget.
 - Surface materials: Solid fallback, Mica for main window, Acrylic for transient surfaces; DWM API only where available. Current opaque GDI fills must be revised carefully or the material will be hidden.
 - Add actual folder/media/performance statistics; do not fabricate metadata or refresh expensive metrics every animation tick.
+
+
+## Outbound file hand-off and Explorer reveal controls
+
+- Support dragging selected original media files from the gallery into compatible Windows applications. Use OLE DoDragDrop, IDataObject and Unicode CF_HDROP; preserve original paths, multi-selection, copy semantics, Escape cancellation and the existing card focus animation.
+- This is separate from inbound drop support: both directions are required.
+- Add Ctrl+click on a card to reveal its source file in Explorer, with a Settings toggle because Ctrl+click normally means multi-select. Explicit controls retain their own actions.
+- Add a right-click Show in File Explorer command with a folder-open/search icon. Both entry points call one Shell helper. Files are selected in their parent folder; folder items open the folder itself.
+- Use original filesystem paths only, never thumbnail or .Xcache paths. See redesign specification Sections 16–17.

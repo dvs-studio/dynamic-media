@@ -125,3 +125,12 @@ Run #35 built the executable but `test_decoder_smoke` terminated with `0xc000037
 ## Run #36 result
 
 The retest on the same application-source tree passed 5/5 CTest suites, packaged self-check and portable ZIP upload. The Run #35 `test_decoder_smoke` heap-corruption exception (`0xc0000374`) did not reproduce. It remains a historical unexplained anomaly rather than a confirmed repair. Continue to monitor decoder smoke stability on subsequent source commits.
+
+
+## New interaction requirements: outbound drag and Explorer reveal
+
+Implement both drag directions. In addition to accepting files dropped into Dynamic Media, allow gallery selections to be dragged out into compatible external Windows applications using native OLE DoDragDrop, an IDataObject and Unicode CF_HDROP paths. Default to copy/reference semantics; never move or delete originals. Preserve multi-selection and cancellation.
+
+Add Ctrl+click on a file card to reveal its original file in Windows Explorer, plus a right-click Show in File Explorer command. Both invoke one shared Shell helper. Ctrl+click must be configurable because it conflicts with common multi-select expectations; explicit card controls must not trigger it. Folder items open directly; files are selected in their containing directory. Never reveal cache/thumbnail paths.
+
+See docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md, Sections 16–17, for native API guidance, code placement, edge cases and acceptance tests.

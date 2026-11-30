@@ -157,3 +157,11 @@ This run proves the Windows CI build/test/package path, not visual correctness o
 
 - Run #36 passed MSVC/Ninja build, all 5/5 CTest suites including `test_decoder_smoke`, install, packaged runtime self-check, portable ZIP and artifact uploads.
 - The Run #35 `0xc0000374` decoder smoke heap-corruption failure did not reproduce on the same application-source tree. Recorded as a successful retest, not a proven root-cause fix.
+
+
+## 2026-11-30 — Outbound drag-and-drop and Explorer reveal specification
+
+- Added Sections 16–17 to the visual redesign specification.
+- Specified dragging original file locations from the gallery into compatible external Windows applications using OLE DoDragDrop, IDataObject and Unicode CF_HDROP; multi-file support, copy semantics, drag imagery, cancellation, COM lifetime and tests are included.
+- Specified Ctrl+click and right-click Show in File Explorer, with one shared Shell helper, correct file selection/folder opening, configurable Ctrl+click semantics and original-path-only guarantees.
+- Updated AGENTS.md, GUI_RETOUCHING.md and AI_HANDOVER.md so implementation agents treat both interactions as requirements, not optional polish.

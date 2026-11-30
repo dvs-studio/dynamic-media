@@ -470,3 +470,113 @@ Treat “code injection” as normal source integration at these interfaces. Do 
 - FFmpeg libswscale algorithms and their semantics (bilinear, bicubic, nearest/point, area, Lanczos): https://www.ffmpeg.org/ffmpeg-scaler.html
 
 These references support the recommended native APIs and resampling choices. The source findings about this repository are based on the files and functions audited above, not on assumptions from the external documentation.
+---
+
+## 16. Native drag-out: send files from Dynamic Media to other Windows applications
+
+This is a separate, required direction of drag-and-drop. The inbound feature for accepting files dropped into Dynamic Media does not cover dragging media out. Implement both directions.
+
+### 16.1 User-facing behaviour
+
+Users can select one or more media files in the gallery and drag them directly onto compatible Windows applications, including image, video, audio, 3D, office, messaging and desktop-publishing tools, plus Windows Explorer. The receiving application gets the original filesystem location(s), not a thumbnail, preview bitmap, cache path, temporary export or database identifier. The receiving application decides what to do. Dynamic Media must not move, rename, delete or silently duplicate the original.
+
+### 16.2 Native Win32/OLE implementation
+
+- Implement drag-out using OLE DoDragDrop, an IDataObject and an IDropSource.
+- Advertise CF_HDROP with a correctly constructed DROPFILES structure and a double-null-terminated Unicode WCHAR path list.
+- Default to DROPEFFECT_COPY. Never offer MOVE by default; a receiving application must not be able to remove the source through Dynamic Media's drag source.
+- Keep the IDataObject, path buffer and immutable selection snapshot alive for the entire OLE drag operation. Release COM references and allocations on success, cancellation and every error path.
+- Initialize OLE on the relevant UI thread and balance OleInitialize/OleUninitialize correctly. Prevent nested or concurrent drag sessions.
+- Support Unicode, multi-selection, UNC paths and long paths where supported elsewhere in the application.
+- Verify every selected path still exists immediately before constructing the data object. Never substitute a thumbnail or cache file for a missing original.
+- Do not hold decoder locks, file handles or preview-frame buffers while waiting inside the modal OLE drag loop.
+- Retain CF_HDROP as the baseline interoperability format if future target-specific formats are added.
+
+### 16.3 Interaction and visual feedback
+
+- Begin only after the pointer crosses the Windows system drag threshold while the primary button remains held; an ordinary click remains a click.
+- Show a drag ghost using the first selected item's existing thumbnail or a neutral file-type icon, with a count badge for multi-selection.
+- Use IDragSourceHelper/native OLE drag imagery where available, with a cursor/count fallback.
+- Show copy feedback for compatible targets and a not-allowed cursor for unsupported targets.
+- Escape cancels without changing files or clearing selection.
+- Preserve gallery selection and focus after the drop; do not navigate away.
+- Support dragging from a dedicated drag handle where present, and from the non-interactive card body after the threshold.
+- Do not initiate from play/pause, favourite, checkbox, context-menu or other explicit controls.
+- Dragging a selected card carries the current selection; dragging an unselected card selects it as the sole item unless the existing multi-select modifier is explicitly held.
+- Preserve the existing in-focus animation and restore its state after cancellation, drop, deactivation or capture loss.
+
+### 16.4 Safety and tests
+
+This is a path hand-off, not an export workflow. Do not create temporary copies merely to support external drops. If a target rejects the data, leave application state unchanged and do not show a success message. Test single and multiple files, Unicode names, UNC paths, deleted files, Escape cancellation, repeated sessions and COM cleanup.
+
+### 16.5 Code placement
+
+- native/include/dm_drag_source.h — small public C-facing API and result definitions.
+- native/src/dm_drag_source.c — OLE IDataObject, IDropSource, CF_HDROP construction and drag lifecycle.
+- native/src/dm_gallery_input.c (or the existing gallery input/controller module) — pointer threshold, capture, selection snapshot and initiation.
+- Add source files and required Windows libraries to the existing CMake target, following C17 conventions. Keep COM interface details private to the drag-source module.
+
+Suggested API shape, adapted to actual naming conventions:
+
+    typedef enum DmDragResult {
+        DM_DRAG_RESULT_DROPPED,
+        DM_DRAG_RESULT_CANCELLED,
+        DM_DRAG_RESULT_UNAVAILABLE,
+        DM_DRAG_RESULT_FAILED
+    } DmDragResult;
+
+    DmDragResult dm_drag_source_begin_files(
+        HWND owner,
+        const wchar_t *const *paths,
+        size_t path_count);
+
+Validate count, integer overflow and path-buffer size before allocation.
+
+---
+
+## 17. Open containing location in Windows Explorer
+
+Provide two discoverable ways to reveal an item's real filesystem location: Ctrl+click and a right-click context-menu command. Both must call the same shared helper.
+
+### 17.1 Ctrl+click
+
+- Ctrl+click on the non-control body of a file card/row opens Explorer at the containing directory and selects that exact file.
+- Do not open the preview, launch the associated application or change Dynamic Media's current folder.
+- Explicit controls (checkbox, favourite, play/pause, toolbar button, menu item) retain their normal action and never trigger Explorer.
+- Ctrl+click is commonly used for multi-selection. Document this deliberate shortcut and provide a Settings toggle. When disabled, Ctrl+click retains the application's ordinary multi-select behaviour. It must not be the only route to reveal a file.
+- For a folder card, Ctrl+click opens that folder itself.
+- Do not repurpose middle-click.
+
+### 17.2 Right-click context menu
+
+Add a visible, accessible **Show in File Explorer** command to the media-item context menu, using a folder-open or folder-search icon. Place it near Open/Open with, not hidden in a submenu. For a file, select it in its parent folder. For a folder, open the folder itself.
+
+For multiple selected files in different directories, reveal the primary clicked item's location only; do not spawn multiple Explorer windows. The menu must not imply that all cross-folder items were selected in one Explorer window.
+
+### 17.3 Shared implementation and error handling
+
+- Implement one helper, for example dm_shell_reveal_path_in_explorer(const wchar_t *path), used by both Ctrl+click and the context menu.
+- Prefer SHOpenFolderAndSelectItems with parsed PIDLs for file selection where practical; alternatively use a carefully quoted explorer.exe /select invocation.
+- Use Unicode Shell APIs, correct COM initialization/cleanup and safe argument handling. Do not concatenate untrusted paths into an unquoted command line.
+- Verify the path immediately before launch. Handle deleted/renamed items with a concise non-modal message.
+- For files, reveal the canonical original path, not a thumbnail or .Xcache path. For directories, open the directory itself.
+- Launch non-blockingly; do not wait for Explorer to exit.
+
+### 17.4 Code placement
+
+- native/include/dm_shell_actions.h — shared reveal-location API.
+- native/src/dm_shell_actions.c — Shell PIDL/reveal helper and error mapping.
+- native/src/dm_gallery_input.c — Ctrl+click handling and explicit-control exclusions.
+- Existing context-menu controller — adds Show in File Explorer and calls the shared helper.
+- Link Shell32/Ole32 or other Windows libraries only where required by the implementation; do not scatter ShellExecute calls across UI event handlers.
+
+### 17.5 Acceptance criteria
+
+- Dragging one file passes its original absolute Unicode path to a compatible external application.
+- Multi-selection passes each selected original path exactly once.
+- Cancelling a drag changes no files and preserves selection.
+- No drag operation moves or deletes source files.
+- Ctrl+click and the context-menu command reveal the original item in Explorer; files are selected and folders open directly.
+- Both reveal methods call the same helper and behave identically.
+- Neither feature ever uses preview, cache, .Xcache or temporary-export paths.
+- Interactions remain responsive and preserve the existing card focus animation.
