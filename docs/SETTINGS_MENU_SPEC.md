@@ -285,3 +285,7 @@ See [FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md](FOCUS_PLAYBACK_AUDIO
 Suggested cache presets: Economy 160 px / 6 FPS; Balanced 240 px / 8 FPS; High 480 px / 15 FPS. Keep the FPS and pixel numeric fields visible and editable; do not hide them behind Custom-only UI. Selecting a named preset repopulates both. Editing either field selects Custom while preserving the entered value.
 
 Do not repurpose gallery.target_fps, gallery.max_preview_dim or cache.thumb_max_dim. New persistent keys are video.cache_preset, video.cache_fps and video.cache_max_dim_px. Add defaults.ini, SQLite/INI load-save, validation, migration, category reset and settings round-trip tests. Theme/audio/toolbar changes must not invalidate video cache.
+
+## Image sequence video export settings
+
+The export dialog is job-scoped by default; do not clutter global Settings with every codec control. Persist only user convenience defaults (last preset, last FPS, last output folder, sizing preference) if appropriate. See IMAGE_SEQUENCE_TO_VIDEO_SPEC.md for preset/manual controls, sizing and validation.

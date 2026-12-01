@@ -72,3 +72,7 @@ No new external dependency is recommended for the missing audio visualization or
 ## Verified APNG dependency — Windows CI Run #32 (2026-11-30)
 
 The `ffmpeg` vcpkg feature list includes `zlib` alongside `avcodec`, `avformat`, `swscale` and `swresample`. This is required because the pinned FFmpeg port disables autodetection and conditionally builds APNG decoding with zlib support. The previous failure was a missing decoder registration, not a corrupt project path. Run #32 passed the two-frame APNG smoke test and all five CTest suites. Preserve this feature and keep the APNG regression test.
+
+## Image sequence video export
+
+FFmpeg is already a native dependency for decode/probe; this does not prove that desired encoders/muxers are enabled. Read [IMAGE_SEQUENCE_TO_VIDEO_SPEC.md](IMAGE_SEQUENCE_TO_VIDEO_SPEC.md) before adding a right-click sequence-to-video command. Audit the actual vcpkg FFmpeg feature set and runtime encoder/muxer availability. Keep encoding off the UI thread, with progress, cancellation, temporary output, validation and safe finalization.

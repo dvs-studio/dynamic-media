@@ -300,3 +300,7 @@ For final media compatibility work, agents MUST read:
 - [Copy-ready finalization prompt](.github/prompts/dm-media-finalization.prompt.md)
 
 These documents cover exact DJV Open With, PNG alpha compositing, Show other files and Shell thumbnail/icon fallback, real OLE copy/move, Shift navigation, 3D model thumbnails/.xpng/custom per-model PNG, Explorer thumbnail-provider isolation, and no-active-card-ceiling HOT/WARM preview continuity. They are specifications only; do not report features implemented until native source and verification are complete.
+
+## 2026-12-01 — Image sequence video export requirements
+
+Agents must read docs/IMAGE_SEQUENCE_TO_VIDEO_SPEC.md. Add a right-click Render Image Sequence to Video command, sequence review, Simplified Preset and Manual dialogs, Auto-size and Ignore source-size differences, runtime-verified codecs, background FFmpeg encoding with a persistent loader/progress/cancel, output probing and atomic finalization. Keep the UI responsive and source frames untouched. Do not claim implementation from this documentation.

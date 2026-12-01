@@ -151,3 +151,7 @@ The consolidated requirements now live in [FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME
 - Continue folder-wide baking for every eligible video, including off-screen entries, regardless of scroll. Baking is not the same as live viewport playback. Use compressed five-second muted clips, atomic cache writes and source/settings fingerprint invalidation.
 
 Do not mark these upgrades implemented until the automated multi-card, one-row warm-zone, cache, settings persistence and Windows desktop tests in the consolidated spec pass.
+
+## Image sequence encoder integration
+
+Folder-wide preview baking and user-requested sequence-to-video export are separate jobs. The former creates compact gallery cache previews; the latter creates a user-selected full output video with explicit codec, FPS, dimensions and optional audio. Both must use fair background scheduling and must not starve HOT/WARM gallery playback. See IMAGE_SEQUENCE_TO_VIDEO_SPEC.md.

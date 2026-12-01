@@ -194,3 +194,7 @@ The current source-audited finalization scope and copy-ready AI prompt are:
 - [dm-media-finalization.prompt.md](../.github/prompts/dm-media-finalization.prompt.md)
 
 Read them alongside the earlier focus/baking/theme specification. This update is documentation/handover only. Do not assume the DJV, PNG, Shell, file-transfer or 3D-model features have been implemented merely because requirements and prompts are now committed.
+
+## Image sequence to video export handover
+
+See [IMAGE_SEQUENCE_TO_VIDEO_SPEC.md](IMAGE_SEQUENCE_TO_VIDEO_SPEC.md) for the complete right-click workflow, sequence detection, simplified presets, manual encoding controls, Auto-size/Ignore source-size differences, FFmpeg API/process architecture, non-blocking loader, progress/cancel, atomic output and tests. Existing FFmpeg decode linkage does not prove encoder availability. This is a specification until source implementation and Windows verification are complete.

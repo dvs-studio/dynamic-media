@@ -64,3 +64,7 @@ Pin versions and read licenses. Do not package skill repositories or download de
 ## Report
 
 List exact source files, fully/partially implemented features, pinned dependencies/licenses, cache/settings migration, test results, full CI/package and manual checks. Separate implemented, partial, untested and documentation-only items. Do not mark complete because a UI control exists.
+
+## Image sequence video export — mandatory task
+
+Read docs/IMAGE_SEQUENCE_TO_VIDEO_SPEC.md. Implement the right-click Render Image Sequence to Video workflow with sequence review, Simplified Preset and Manual dialogues, Auto-size and Ignore source-size differences, actual FFmpeg capability discovery, background loader/progress/cancel, output validation and atomic finalization. Audit current FFmpeg vcpkg features; do not assume encoders are available. Keep the native app strict C17/Win32 and never block the UI thread.

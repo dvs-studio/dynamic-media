@@ -163,3 +163,7 @@ Suggested keys:
 Update defaults.ini, INI/SQLite load/save, validation, resets and tests. Per-model overrides are cache metadata. Pin dependency versions/licenses; no runtime downloads. Validate model/file paths and all sizes/counts. No network model resources. Shell/COM/model/file work off UI with generation tokens. Audit GDI/COM/HGLOBAL/STGMEDIUM/FFmpeg/heap/process lifetimes. Never overwrite silently.
 
 Done means: exact DJV target; PNG output matches reference compositor; unknown file Shell fallback async; real supported 3D formats create valid .xpng; per-model override/reset works; Explorer provider only claimed after fresh-process verification; drag tests prove copy/move effects; keyboard shortcuts work; 1/4/5/8/12/20 HOT/WARM previews all advance with no fixed cap; focused tests, full Windows CI/package and manual checks recorded separately.
+
+## Image sequence video export
+
+See IMAGE_SEQUENCE_TO_VIDEO_SPEC.md for the detailed sequence-to-video workflow and tests. The right-click command is distinct from DJV sequence opening. Use FFmpeg runtime capability checks, safe input manifests, explicit sizing policy, preset/manual dialogs, background progress/cancel and validated atomic output. No UI-thread encoding.
