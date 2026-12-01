@@ -19,8 +19,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: dynamic-media-windows-${{ github.ref }}
-  cancel-in-progress: false
+  group: dynamic-media-windows-${{ github.ref }}-${{ contains(github.event.head_commit.message || '', '[compile-only]') && 'compile-only' || 'full' }}
+  cancel-in-progress: ${{ contains(github.event.head_commit.message || '', '[compile-only]') }}
 
 jobs:
   windows-build:

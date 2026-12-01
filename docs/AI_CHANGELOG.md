@@ -1,3 +1,7 @@
+## 2026-12-01 — Keep compile-only verification current
+
+- Isolated compile-only runs into their own concurrency group and made a newer compile-only commit replace an older queued/running compile-only attempt. Normal full build and pull-request concurrency remains unchanged. This prevents stale verification commits from blocking the latest source compile.
+
 ## 2026-12-01 — Compile-only dependency cache
 
 - Added the same vcpkg binary-archive cache used by the full Windows build to the compile-only job. The job still skips CTest, install, packaging and runtime checks; it only configures and compiles/links `DynamicMedia`.
