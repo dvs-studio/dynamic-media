@@ -24,6 +24,7 @@ concurrency:
 
 jobs:
   windows-build:
+    if: ${{ !contains(github.event.head_commit.message || '', '[compile-only]') }}
     name: Build Dynamic Media (Windows x64)
 
     runs-on: windows-latest
@@ -344,3 +345,62 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+
+  windows-compile-only:
+    if: ${{ contains(github.event.head_commit.message || '', '[compile-only]') }}
+    name: Compile Dynamic Media only (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      BUILD_CONFIGURATION: Release
+      BUILD_PLATFORM: x64
+      VCPKG_DEFAULT_TRIPLET: x64-windows
+      VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}\\.vcpkg-cache,readwrite"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure CMake
+        uses: lukka/get-cmake@latest
+
+      - name: Configure vcpkg environment
+        shell: pwsh
+        run: |
+          if (-not $env:VCPKG_INSTALLATION_ROOT) {
+            throw "The GitHub Windows runner does not provide VCPKG_INSTALLATION_ROOT."
+          }
+          $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
+          if (-not (Test-Path "$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake")) {
+            throw "The vcpkg CMake toolchain was not found."
+          }
+          $baseline = (Get-Content "vcpkg.json" -Raw | ConvertFrom-Json)."builtin-baseline"
+          if ($baseline) {
+            git -C "$env:VCPKG_ROOT" cat-file -e "$baseline^{commit}" 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              git -C "$env:VCPKG_ROOT" fetch --unshallow origin 2>$null
+              if ($LASTEXITCODE -ne 0) { git -C "$env:VCPKG_ROOT" fetch origin --depth=500 }
+            }
+          }
+          New-Item -ItemType Directory -Force -Path "${{ github.workspace }}\\.vcpkg-cache" | Out-Null
+          "VCPKG_ROOT=$env:VCPKG_ROOT" >> $env:GITHUB_ENV
+
+      - name: Configure application (tests disabled)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_MAKE_PROGRAM=ninja `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_TESTING=OFF 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\\cmake-compile-configure.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compile and link application only
+        shell: pwsh
+        run: |
+          cmake --build build --target DynamicMedia --parallel 2 2>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP\\cmake-compile-build.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

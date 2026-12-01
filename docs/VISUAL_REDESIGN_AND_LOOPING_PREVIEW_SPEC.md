@@ -580,3 +580,8 @@ For multiple selected files in different directories, reveal the primary clicked
 - Both reveal methods call the same helper and behave identically.
 - Neither feature ever uses preview, cache, .Xcache or temporary-export paths.
 - Interactions remain responsive and preserve the existing card focus animation.
+
+
+## Audio audition and native UI update — 2026-12-01
+
+The implementation update supersedes the earlier 300 ms dwell / five-second audio sample wording: audio hover now waits `audio.hover_delay_ms` (default 1500 ms, editable 100–10000 ms) and continues until source EOF or a stop/hover transition. Audio uses the original source stream without a playback cache. The video preview remains muted and keeps its separate five-second preview segment. Settings child controls now receive the selected theme palette; push buttons use rounded inset fills; Settings uses a custom palette-aware scrollbar. See `docs/AUDIO_HOVER_AND_UI_RETUNING.md`.

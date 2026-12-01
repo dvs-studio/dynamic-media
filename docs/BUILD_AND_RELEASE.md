@@ -124,3 +124,8 @@ The detailed findings and exact source lines are in [BUILD_DIAGNOSTICS.md](BUILD
 ### Remaining product validation
 
 This run proves the Windows CI build/test/package path, not visual correctness on every Windows version, DPI scale or display. Manually verify Win32 navigation, resizing, toolbar overflow/customization, Settings persistence, animated preview timing, stale-worker rejection, QuickLook handoff and shutdown during background work. Audio waveform/VU, broader still-image format coverage, optional DJV/Everything/Browse Location integrations, and the folder-local hidden `.Xcache` requirement remain separate backlog items. Any later source/dependency/workflow change requires a new successful Windows run.
+
+
+## Compile-only verification path
+
+For a native source change that needs compilation verification without running the product test suite, use `[compile-only]` in the pushed commit message. The Windows workflow skips its normal build/test/package job and runs a dedicated MSVC x64 configuration with `BUILD_TESTING=OFF`, then compiles and links only the `DynamicMedia` target. This path does not run CTest, installation, package checks, archive creation or runtime self-check. Ordinary commits and pull requests retain the full Windows CI path.
