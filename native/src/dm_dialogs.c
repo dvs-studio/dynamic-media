@@ -1470,8 +1470,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             if (dis && dis->CtlID == IDC_SET_CAT_LIST && dis->itemID < 11) {
                 bool sel = (dis->itemState & ODS_SELECTED) != 0;
                 COLORREF bg = sel ? cr_rgb(st->preview_palette.accent) : cr_rgb(st->preview_palette.surface_1);
-                COLORREF fg = sel ? cr_rgb(dm_theme_pick_auto_foreground(st->preview_palette.accent, 0xF2F5F9u, 0x17212Fu))
-                                  : cr_rgb(st->preview_palette.text_primary);
+                COLORREF fg = cr_rgb(st->preview_palette.text_primary);
                 RECT item_rc = dis->rcItem;
                 InflateRect(&item_rc, -s_px(hwnd, 3), -s_px(hwnd, 2));
                 HPEN item_pen = CreatePen(PS_SOLID, 1, cr_rgb(dm_theme_blend_rgb(bg, st->preview_palette.border, 24)));
