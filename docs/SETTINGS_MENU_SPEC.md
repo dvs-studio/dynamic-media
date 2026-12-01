@@ -250,3 +250,19 @@ Extend existing settings with the full detail in `VISUAL_REDESIGN_AND_LOOPING_PR
 ## Audio hover playback update — 2026-12-01
 
 This update supersedes any earlier five-second audio sample or 300 ms dwell wording in this specification. `audio.hover_preview_enabled` remains on by default. The configurable `audio.hover_delay_ms` now defaults to **1500 ms** (range 100–10000 ms). Once started, audio plays to EOF or until hover leaves / the user stops it. Audio is streamed directly from the original file and does not use a playback cache. The existing volume and stop-fade controls remain. Video preview timing and mute rules are unchanged.
+
+
+## 2026-12-01 — Whole-folder compressed video preview cache settings
+
+Add a distinct Video Preview Cache group. The current target_fps remains the live preview sampling setting; do not silently reuse it as the persistent cache FPS.
+
+- Enable video preview cache: on/off.
+- Cache FPS: custom integer, default 8 fps, range 1–30.
+- Cache maximum long edge: default 240 px; avoid upscaling smaller source video.
+- Codec: Auto by default; only expose encoders detected in the linked FFmpeg build.
+- Compression: Ultra-light default with codec-aware quality/bitrate setting and Custom mode. AV1 is preferred if available and fast enough; test VP9/HEVC/H.264 fallbacks. Do not equate CRF numbers across codecs.
+- Preview duration: default existing five-second muted segment.
+- Background bake worker count: bounded and separate from number of visible cards allowed to animate.
+- Show folder bake progress, cache hits, completed/failed count, current file, cache bytes and Cancel.
+
+Changing source timestamp/size or cache FPS/dimension/codec/quality/duration invalidates only the affected cache record. Scrolling must not cancel baking. See docs/VIDEO_PREVIEW_CACHE_AND_FOCUS_PLAYBACK_SPEC.md.

@@ -264,3 +264,15 @@ Sections 1–17 of `docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` (looping p
 ## 2026-12-01 audio and UI implementation update
 
 For current audio-to-EOF hover playback, settings-panel theme propagation, rounded button and custom scrollbar behaviour, read [docs/AUDIO_HOVER_AND_UI_RETUNING.md](docs/AUDIO_HOVER_AND_UI_RETUNING.md). Audio playback has no duration cap or playback cache; the editable hover delay defaults to 1500 ms.
+
+
+## Whole-folder video cache and focus playback contract — 2026-12-01
+
+- Read docs/VIDEO_PREVIEW_CACHE_AND_FOCUS_PLAYBACK_SPEC.md before changing video preview scheduling, video cache baking, FFmpeg preview encoding, .Xcache metadata or Gallery & Playback settings.
+- Folder-wide baking must create a compact encoded preview cache for every supported video in the active folder, including off-screen entries. Scrolling must not cancel the bake queue.
+- Live playback is viewport-focused: every video card intersecting the gallery viewport with a valid cache must animate; cards outside the viewport must not continue decoding/rendering.
+- Existing concurrent_jobs 1–4 is worker concurrency, not an allowed limit of four active visible loops. Use bounded shared workers and time-sliced per-card streaming; never spawn one thread per card.
+- Existing thumb_worker_proc currently bakes poster thumbnails, not encoded video clips. dm_save_thumb_cache_file writes raw BGRA poster bytes. Do not call that a compressed video cache.
+- Keep the existing five-second muted preview segment by default. Add distinct editable video_cache_fps (recommended default 8, range 1–30) and codec-aware compression quality settings; do not overload target_fps.
+- Prefer the most compact encoder actually available in the linked FFmpeg build (AV1 first where supported, then tested fallbacks). Do not assume optional encoders exist or download runtime codecs.
+- This is a required product change, not yet source-implemented. Update tests and status docs before claiming completion.

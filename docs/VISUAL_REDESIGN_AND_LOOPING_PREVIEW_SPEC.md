@@ -585,3 +585,17 @@ For multiple selected files in different directories, reveal the primary clicked
 ## Audio audition and native UI update — 2026-12-01
 
 The implementation update supersedes the earlier 300 ms dwell / five-second audio sample wording: audio hover now waits `audio.hover_delay_ms` (default 1500 ms, editable 100–10000 ms) and continues until source EOF or a stop/hover transition. Audio uses the original source stream without a playback cache. The video preview remains muted and keeps its separate five-second preview segment. Settings child controls now receive the selected theme palette; push buttons use rounded inset fills; Settings uses a custom palette-aware scrollbar. See `docs/AUDIO_HOVER_AND_UI_RETUNING.md`.
+
+
+## 18. Whole-folder video preview cache and viewport-focused playback — 2026-12-01
+
+The current five-second muted preview contract remains the default, but folder preparation and live playback must be separated.
+
+- Folder bake: create a compact encoded five-second preview clip for every supported video in the active folder, including off-screen items. It is background preparation, not limited to the viewport. Scrolling does not cancel it.
+- Focus playback: every video card intersecting the gallery viewport with a valid cached preview animates. Cards outside the viewport stop decoding and release transient buffers. The selected card may be prioritised but does not monopolise playback.
+- Existing concurrent_jobs 1–4 is a worker concurrency setting, not a four-visible-card playback ceiling. Use a shared bounded worker pool and per-card streaming/time-slicing so every visible card receives frames without one thread per card.
+- The current thumb worker stores poster thumbnails only; the current DmThumb cache file contains a header plus raw BGRA pixels. It is not a compressed animated video cache.
+- Add separate editable video_cache_fps (default 8, range 1–30), max dimension (default 240 px), codec selection and codec-aware high-compression quality setting. Keep target_fps for live fallback sampling.
+- Prefer AV1 if actually available in the linked FFmpeg build, then benchmarked fallbacks. Cache has no audio stream. Preserve aspect ratio and use atomic file publication.
+- Keep progress/cancel, stale-cache detection, per-file error continuation, LRU cleanup and .Xcache ownership.
+- Detailed source audit and acceptance tests are in docs/VIDEO_PREVIEW_CACHE_AND_FOCUS_PLAYBACK_SPEC.md.
