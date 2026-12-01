@@ -264,3 +264,19 @@ Following Sections 1–17 of `docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md`,
 - **Unit-tested locally on Linux (`gcc -std=c17 -Wall -Wextra -Werror`, `-O2 -DNDEBUG` and `-g -O1 -fsanitize=address,undefined`):** `test_paths_and_formats`, `test_navigation_quicklook`, and `test_settings_and_layout` passed cleanly after all C edits.
 - **Pending Windows-CI & manual desktop verification:** push to GitHub Actions to run MSVC x64 + Ninja compilation, all 5 CTest executables (including `test_db_and_xcache` and `test_decoder_smoke`), `DynamicMedia.exe --self-check`, and portable packaging, then manually test Windows DPI/resizing, Mica/Acrylic fallback, OLED drag-in/drag-out, audio hover audition, high-res still sharpening, Ctrl+click Explorer reveal, QuickLook/DJV/Everything handoffs, and clean worker shutdown.
 
+
+
+## 2026-12-01 — Whole-folder compressed video preview cache gap
+
+Source audit confirmed that the current folder preparation worker iterates all entries but only creates still poster thumbnails (and audio waveforms). The poster cache writer stores a header plus raw BGRA pixels; it is not compressed video. Live video previews are a separate path: pump_visible_previews queues visible animatable cards, dm_decode_gallery_preview samples the existing five-second muted segment into raw in-memory frames, and DmPreviewScheduler limits simultaneous decode jobs to 1–4 plus a memory budget.
+
+This means the current program does not persist a compressed loop-preview clip for every video in the folder. The 1–4 setting is decode worker concurrency, not a valid fixed limit on visible animation loops. The required correction is documented in docs/VIDEO_PREVIEW_CACHE_AND_FOCUS_PLAYBACK_SPEC.md:
+
+- Bake one compact muted preview clip for every supported video in the active folder, including off-screen entries; scrolling must not cancel the bake.
+- Keep live playback viewport-focused: every visible video card should animate; off-screen cards stop decoding and release transient buffers.
+- Use bounded shared workers/time-sliced streaming rather than one thread per card or a four-card active-loop ceiling.
+- Add separate custom video_cache_fps (default 8, range 1–30), output dimension, codec-aware high-compression quality, cache validation, progress/cancel and LRU cleanup.
+- Prefer AV1 only when actually available in the linked FFmpeg build, with tested fallbacks. Do not assume an optional encoder exists.
+- Preserve the existing five-second muted gallery preview contract by default; the cache stores that segment for every video, not a transcode of each full source file.
+
+**Status:** documentation/specification only. No Dynamic Media C source, Settings UI, FFmpeg encoder pipeline, cache schema or tests were changed in this commit. Do not mark the feature implemented until source and acceptance tests are complete.
