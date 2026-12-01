@@ -1168,23 +1168,6 @@ static LRESULT CALLBACK settings_pane_proc(HWND pane, UINT msg, WPARAM wParam, L
             scroll_content_to(st, next);
             return 0;
         }
-        case WM_LBUTTONDOWN: {
-            if (!st) break;
-            RECT track, thumb; get_custom_scrollbar_rects(st, &track, &thumb);
-            int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
-            if (x >= track.left - s_px(pane, 4) && x <= track.right + s_px(pane, 4)) {
-                if (y >= thumb.top && y < thumb.bottom) {
-                    st->dragging_scrollbar = true;
-                    st->scrollbar_drag_offset = y - thumb.top;
-                    SetCapture(pane);
-                } else {
-                    RECT cr; GetClientRect(pane, &cr);
-                    scroll_content_to(st, st->content_scroll_y + (y < thumb.top ? -(cr.bottom / 2) : (cr.bottom / 2)));
-                }
-                return 0;
-            }
-            break;
-        }
         case WM_MOUSEMOVE:
             if (st && st->dragging_scrollbar) {
                 RECT track, thumb; get_custom_scrollbar_rects(st, &track, &thumb);
@@ -1212,9 +1195,23 @@ static LRESULT CALLBACK settings_pane_proc(HWND pane, UINT msg, WPARAM wParam, L
             return 0;
         }
         case WM_LBUTTONDOWN: {
-            if (st && st->active_cat == DM_SCAT_APPEARANCE) {
-                int mx = (int)(short)LOWORD(lParam);
-                int my = (int)(short)HIWORD(lParam) + st->content_scroll_y;
+            if (!st) break;
+            RECT track, thumb; get_custom_scrollbar_rects(st, &track, &thumb);
+            int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
+            if (x >= track.left - s_px(pane, 4) && x <= track.right + s_px(pane, 4)) {
+                if (y >= thumb.top && y < thumb.bottom) {
+                    st->dragging_scrollbar = true;
+                    st->scrollbar_drag_offset = y - thumb.top;
+                    SetCapture(pane);
+                } else {
+                    RECT cr; GetClientRect(pane, &cr);
+                    scroll_content_to(st, st->content_scroll_y + (y < thumb.top ? -(cr.bottom / 2) : (cr.bottom / 2)));
+                }
+                return 0;
+            }
+            if (st->active_cat == DM_SCAT_APPEARANCE) {
+                int mx = x;
+                int my = y + st->content_scroll_y;
                 for (int i = 0; i < 5; ++i) {
                     RECT sr = st->swatch_rects[i];
                     if (mx >= sr.left && mx < sr.right && my >= sr.top && my < sr.bottom) {
@@ -1253,7 +1250,6 @@ static LRESULT CALLBACK settings_pane_proc(HWND pane, UINT msg, WPARAM wParam, L
             break;
         }
         case WM_CTLCOLORSTATIC:
-        case WM_CTLCOLORBTN: {        case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN: {
             if (!st) break;
             HDC hdc = (HDC)wParam;
@@ -1476,9 +1472,15 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 COLORREF bg = sel ? cr_rgb(st->preview_palette.accent) : cr_rgb(st->preview_palette.surface_1);
                 COLORREF fg = sel ? cr_rgb(dm_theme_pick_auto_foreground(st->preview_palette.accent, 0xF2F5F9u, 0x17212Fu))
                                   : cr_rgb(st->preview_palette.text_primary);
-                HBRUSH br = CreateSolidBrush(bg);
-                FillRect(dis->hDC, &dis->rcItem, br);
-                DeleteObject(br);
+                RECT item_rc = dis->rcItem;
+                InflateRect(&item_rc, -s_px(hwnd, 3), -s_px(hwnd, 2));
+                HPEN item_pen = CreatePen(PS_SOLID, 1, cr_rgb(dm_theme_blend_rgb(bg, st->preview_palette.border, 24)));
+                HBRUSH item_br = CreateSolidBrush(bg);
+                HGDIOBJ old_pen = SelectObject(dis->hDC, item_pen);
+                HGDIOBJ old_brush = SelectObject(dis->hDC, item_br);
+                RoundRect(dis->hDC, item_rc.left, item_rc.top, item_rc.right, item_rc.bottom, s_px(hwnd, 9), s_px(hwnd, 9));
+                SelectObject(dis->hDC, old_brush); SelectObject(dis->hDC, old_pen);
+                DeleteObject(item_br); DeleteObject(item_pen);
 
                 int pad = s_px(hwnd, 8);
                 int isz = s_px(hwnd, 18);
@@ -2206,7 +2208,7 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         case WM_CTLCOLORSTATIC: {
             if (!st) break;
             HDC hdc = (HDC)wParam;
-            SetTextColor(hdc, cr_rgb(st->pal.text_primary));        case WM_CTLCOLORSTATIC: {
+            SetTextColor(hdc, cr_rgb(st->pal.text_primary));
             if (!st) break;
             HDC hdc = (HDC)wParam;
             SetTextColor(hdc, cr_rgb(st->pal.text_primary));
