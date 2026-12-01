@@ -70,6 +70,7 @@ if(WIN32)
             ole32
             advapi32
             dwmapi
+            uxtheme
             avrt
             uuid
     )

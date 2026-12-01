@@ -16,6 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <windowsx.h>
+#include <uxtheme.h>
 
 #define DM_SETTINGS_CLASS      L"DynamicMediaSettingsWindowClass"
 #define DM_SETTINGS_PANE_CLASS L"DynamicMediaSettingsPaneClass"
@@ -255,6 +257,8 @@ typedef struct DmSettingsDlgState {
     bool applied_unpersisted;
     bool saving_done;
     bool syncing_controls;
+    bool dragging_scrollbar;
+    int scrollbar_drag_offset;
 
     int content_scroll_y;
     int content_total_h;
@@ -298,6 +302,8 @@ static void refresh_dlg_theme_resources(DmSettingsDlgState *st) {
     st->brush_bg = CreateSolidBrush(cr_rgb(st->preview_palette.window_bg));
     st->brush_panel = CreateSolidBrush(cr_rgb(st->preview_palette.surface_1));
     st->brush_ctrl = CreateSolidBrush(cr_rgb(st->preview_palette.surface_2));
+    if (st->content_pane) InvalidateRect(st->content_pane, NULL, TRUE);
+    if (st->hwnd) InvalidateRect(st->hwnd, NULL, TRUE);
 }
 
 static void sync_custom_hexes_from_palette(DmSettings *d, const DmThemePalette *pal) {
@@ -313,23 +319,46 @@ static void sync_custom_hexes_from_palette(DmSettings *d, const DmThemePalette *
 
 static void update_pane_scrollbar(DmSettingsDlgState *st) {
     if (!st || !st->content_pane) return;
-    RECT prc;
-    GetClientRect(st->content_pane, &prc);
-    int view_h = prc.bottom - prc.top;
+    RECT rc; GetClientRect(st->content_pane, &rc);
+    int view_h = rc.bottom - rc.top;
     if (view_h < 1) view_h = 1;
-    int max_scroll = (st->content_total_h > view_h) ? (st->content_total_h - view_h) : 0;
-    if (st->content_scroll_y > max_scroll) st->content_scroll_y = max_scroll;
+    int max_scroll = st->content_total_h > view_h ? st->content_total_h - view_h : 0;
     if (st->content_scroll_y < 0) st->content_scroll_y = 0;
+    if (st->content_scroll_y > max_scroll) st->content_scroll_y = max_scroll;
+}
 
-    SCROLLINFO si;
-    memset(&si, 0, sizeof(si));
-    si.cbSize = sizeof(si);
-    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
-    si.nMin = 0;
-    si.nMax = st->content_total_h > 0 ? st->content_total_h - 1 : 0;
-    si.nPage = (UINT)view_h;
-    si.nPos = st->content_scroll_y;
-    SetScrollInfo(st->content_pane, SB_VERT, &si, TRUE);
+static void scroll_content_to(DmSettingsDlgState *st, int new_pos) {
+    if (!st || !st->content_pane) return;
+    RECT rc; GetClientRect(st->content_pane, &rc);
+    int view_h = rc.bottom - rc.top;
+    int max_scroll = st->content_total_h > view_h ? st->content_total_h - view_h : 0;
+    if (new_pos < 0) new_pos = 0;
+    if (new_pos > max_scroll) new_pos = max_scroll;
+    if (new_pos == st->content_scroll_y) return;
+    int dy = st->content_scroll_y - new_pos;
+    st->content_scroll_y = new_pos;
+    ScrollWindowEx(st->content_pane, 0, dy, NULL, NULL, NULL, NULL, SW_SCROLLCHILDREN | SW_INVALIDATE);
+    update_pane_scrollbar(st);
+    InvalidateRect(st->content_pane, NULL, FALSE);
+}
+
+static void get_custom_scrollbar_rects(DmSettingsDlgState *st, RECT *track, RECT *thumb) {
+    RECT rc; GetClientRect(st->content_pane, &rc);
+    int pad = s_px(st->content_pane, 5);
+    track->left = rc.right - s_px(st->content_pane, 11);
+    track->right = rc.right - s_px(st->content_pane, 3);
+    track->top = pad; track->bottom = rc.bottom - pad;
+    int track_h = track->bottom - track->top;
+    int view_h = rc.bottom - rc.top;
+    int max_scroll = st->content_total_h > view_h ? st->content_total_h - view_h : 0;
+    int thumb_h = st->content_total_h > 0 ? (track_h * view_h) / st->content_total_h : track_h;
+    int min_thumb = s_px(st->content_pane, 24);
+    if (thumb_h < min_thumb) thumb_h = min_thumb;
+    if (thumb_h > track_h) thumb_h = track_h;
+    int travel = track_h - thumb_h;
+    int thumb_y = track->top + (max_scroll > 0 ? (travel * st->content_scroll_y) / max_scroll : 0);
+    thumb->left = track->left; thumb->right = track->right;
+    thumb->top = thumb_y; thumb->bottom = thumb_y + thumb_h;
 }
 
 static void destroy_page_controls(DmSettingsDlgState *st) {
@@ -353,18 +382,14 @@ static HWND add_ctrl(
     int id,
     bool mono
 ) {
-    HWND c = CreateWindowExW(
-        0,
-        cls,
-        text,
-        WS_CHILD | WS_VISIBLE | style,
-        x, y - st->content_scroll_y, w, h,
-        st->content_pane,
-        (HMENU)(INT_PTR)id,
-        st->host.hinstance,
-        NULL
-    );
+    DWORD control_style = style;
+    if (wcscmp(cls, L"BUTTON") == 0 && (style & BS_TYPEMASK) == BS_PUSHBUTTON)
+        control_style = (style & ~BS_TYPEMASK) | BS_OWNERDRAW;
+    HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | control_style,
+        x, y - st->content_scroll_y, w, h, st->content_pane,
+        (HMENU)(INT_PTR)id, st->host.hinstance, NULL);
     if (c) {
+        SetWindowTheme(c, L"", L"");
         SendMessageW(c, WM_SETFONT, (WPARAM)(mono ? st->font_mono : st->font_ui), TRUE);
         if (st->page_control_count < 80) {
             st->page_controls[st->page_control_count++] = c;
@@ -451,7 +476,7 @@ static void build_category_page(DmSettingsDlgState *st) {
     RECT rc;
     GetClientRect(st->content_pane, &rc);
     int left = s_px(st->hwnd, 12);
-    int col_w = (rc.right - rc.left) - left * 2 - s_px(st->hwnd, 6);
+    int col_w = (rc.right - rc.left) - left * 2 - s_px(st->hwnd, 18);
     if (col_w < s_px(st->hwnd, 320)) col_w = s_px(st->hwnd, 320);
     int row_h = s_px(st->hwnd, 26);
     int gap = s_px(st->hwnd, 6);
@@ -725,7 +750,7 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_checkbox(st, IDC_GAL_RESTART, L"Restart 5s segment from 0 when card re-enters view", left, y, col_w, row_h, d->restart_on_reenter); y += row_h + 8;
 
             /* Audio Hover Preview (audio files only) */
-            add_checkbox(st, IDC_GAL_AUDIO_HOVER, L"Enable audio hover playback (Audio files only, 5s max)", left, y, col_w, row_h, d->audio_hover_preview_enabled); y += row_h + 4;
+            add_checkbox(st, IDC_GAL_AUDIO_HOVER, L"Enable audio hover playback (Audio files only; plays until hover ends or file ends)", left, y, col_w, row_h, d->audio_hover_preview_enabled); y += row_h + 4;
             {
                 wchar_t vbuf[16], dbuf[16], fbuf[16];
                 _snwprintf(vbuf, 16, L"%d", d->audio_preview_volume_pct);
@@ -734,10 +759,10 @@ static void build_category_page(DmSettingsDlgState *st) {
                 add_ctrl(st, L"STATIC", L"Audio default volume %:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
                 add_ctrl(st, L"EDIT", vbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_GAL_AUDIO_VOL, true);
                 y += row_h + 4;
-                add_ctrl(st, L"STATIC", L"Audio hover dwell (ms):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"STATIC", L"Audio hover delay (ms, 100-10000):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
                 add_ctrl(st, L"EDIT", dbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_GAL_AUDIO_DWELL, true);
                 y += row_h + 4;
-                add_ctrl(st, L"STATIC", L"Audio stop fade (ms):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"STATIC", L"Audio stop fade on leave (ms):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
                 add_ctrl(st, L"EDIT", fbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_GAL_AUDIO_FADE, true);
                 y += row_h + 12;
             }
@@ -1131,31 +1156,53 @@ static LRESULT CALLBACK settings_pane_proc(HWND pane, UINT msg, WPARAM wParam, L
         }
         case WM_VSCROLL: {
             if (!st) break;
-            SCROLLINFO si;
-            memset(&si, 0, sizeof(si));
-            si.cbSize = sizeof(si);
-            si.fMask = SIF_ALL;
-            GetScrollInfo(pane, SB_VERT, &si);
-            int old_pos = si.nPos;
+            RECT rc; GetClientRect(pane, &rc);
+            int page = rc.bottom - rc.top, next = st->content_scroll_y;
             switch (LOWORD(wParam)) {
-                case SB_LINEUP: si.nPos -= s_px(pane, 28); break;
-                case SB_LINEDOWN: si.nPos += s_px(pane, 28); break;
-                case SB_PAGEUP: si.nPos -= (int)si.nPage; break;
-                case SB_PAGEDOWN: si.nPos += (int)si.nPage; break;
-                case SB_THUMBTRACK: si.nPos = si.nTrackPos; break;
+                case SB_LINEUP: next -= s_px(pane, 28); break;
+                case SB_LINEDOWN: next += s_px(pane, 28); break;
+                case SB_PAGEUP: next -= page; break;
+                case SB_PAGEDOWN: next += page; break;
                 default: break;
             }
-            int max_s = (st->content_total_h > (int)si.nPage) ? (st->content_total_h - (int)si.nPage) : 0;
-            if (si.nPos < 0) si.nPos = 0;
-            if (si.nPos > max_s) si.nPos = max_s;
-            if (si.nPos != old_pos) {
-                int dy = old_pos - si.nPos;
-                st->content_scroll_y = si.nPos;
-                ScrollWindowEx(pane, 0, dy, NULL, NULL, NULL, NULL, SW_SCROLLCHILDREN | SW_INVALIDATE);
-                update_pane_scrollbar(st);
-            }
+            scroll_content_to(st, next);
             return 0;
         }
+        case WM_LBUTTONDOWN: {
+            if (!st) break;
+            RECT track, thumb; get_custom_scrollbar_rects(st, &track, &thumb);
+            int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
+            if (x >= track.left - s_px(pane, 4) && x <= track.right + s_px(pane, 4)) {
+                if (y >= thumb.top && y < thumb.bottom) {
+                    st->dragging_scrollbar = true;
+                    st->scrollbar_drag_offset = y - thumb.top;
+                    SetCapture(pane);
+                } else {
+                    RECT cr; GetClientRect(pane, &cr);
+                    scroll_content_to(st, st->content_scroll_y + (y < thumb.top ? -(cr.bottom / 2) : (cr.bottom / 2)));
+                }
+                return 0;
+            }
+            break;
+        }
+        case WM_MOUSEMOVE:
+            if (st && st->dragging_scrollbar) {
+                RECT track, thumb; get_custom_scrollbar_rects(st, &track, &thumb);
+                int y = GET_Y_LPARAM(lParam) - st->scrollbar_drag_offset;
+                int travel = (track.bottom - track.top) - (thumb.bottom - thumb.top);
+                RECT cr; GetClientRect(pane, &cr);
+                int max_scroll = st->content_total_h > cr.bottom ? st->content_total_h - cr.bottom : 0;
+                if (travel > 0) scroll_content_to(st, ((y - track.top) * max_scroll) / travel);
+                return 0;
+            }
+            break;
+        case WM_LBUTTONUP:
+            if (st && st->dragging_scrollbar) {
+                st->dragging_scrollbar = false;
+                ReleaseCapture();
+                return 0;
+            }
+            break;
         case WM_MOUSEWHEEL: {
             if (!st) break;
             int delta = (short)HIWORD(wParam);
@@ -1184,12 +1231,35 @@ static LRESULT CALLBACK settings_pane_proc(HWND pane, UINT msg, WPARAM wParam, L
             }
             break;
         }
+        case WM_DRAWITEM: {
+            if (!st) break;
+            DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lParam;
+            if (dis && dis->CtlType == ODT_BUTTON) {
+                RECT rc = dis->rcItem; InflateRect(&rc, -3, -3);
+                COLORREF base = cr_rgb(dm_theme_blend_rgb(st->preview_palette.surface_1, 0x000000u, st->preview_palette.is_dark ? 10 : 7));
+                COLORREF edge = cr_rgb(dm_theme_blend_rgb(st->preview_palette.surface_1, st->preview_palette.border, 34));
+                if (dis->itemState & ODS_SELECTED) base = cr_rgb(dm_theme_blend_rgb(st->preview_palette.surface_1, 0x000000u, 16));
+                else if (dis->itemState & ODS_HOTLIGHT) base = cr_rgb(dm_theme_blend_rgb(st->preview_palette.surface_1, st->preview_palette.accent, 12));
+                HPEN pen = CreatePen(PS_SOLID, 1, edge); HBRUSH br = CreateSolidBrush(base);
+                HGDIOBJ op = SelectObject(dis->hDC, pen), ob = SelectObject(dis->hDC, br);
+                RoundRect(dis->hDC, rc.left, rc.top, rc.right, rc.bottom, s_px(pane, 10), s_px(pane, 10));
+                SelectObject(dis->hDC, ob); SelectObject(dis->hDC, op); DeleteObject(br); DeleteObject(pen);
+                wchar_t label[128] = L""; GetWindowTextW(dis->hwndItem, label, 128);
+                SetBkMode(dis->hDC, TRANSPARENT); SelectObject(dis->hDC, st->font_ui);
+                SetTextColor(dis->hDC, (dis->itemState & ODS_DISABLED) ? cr_rgb(st->preview_palette.text_disabled) : cr_rgb(st->preview_palette.text_primary));
+                DrawTextW(dis->hDC, label, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                return TRUE;
+            }
+            break;
+        }
         case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN: {        case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN: {
             if (!st) break;
             HDC hdc = (HDC)wParam;
             SetTextColor(hdc, cr_rgb(st->preview_palette.text_primary));
             SetBkColor(hdc, cr_rgb(st->preview_palette.window_bg));
+            SetBkMode(hdc, TRANSPARENT);
             return (LRESULT)st->brush_bg;
         }
         case WM_CTLCOLORLISTBOX:
@@ -1289,6 +1359,17 @@ static LRESULT CALLBACK settings_pane_proc(HWND pane, UINT msg, WPARAM wParam, L
                 }
             }
 
+            RECT track, thumb; get_custom_scrollbar_rects(st, &track, &thumb);
+            if (st->content_total_h > rc.bottom) {
+                HBRUSH track_br = CreateSolidBrush(cr_rgb(dm_theme_blend_rgb(st->preview_palette.surface_1, st->preview_palette.surface_3, 24)));
+                HBRUSH thumb_br = CreateSolidBrush(cr_rgb(dm_theme_blend_rgb(st->preview_palette.surface_3, st->preview_palette.text_muted, 24)));
+                HPEN thumb_pen = CreatePen(PS_SOLID, 1, cr_rgb(dm_theme_blend_rgb(st->preview_palette.surface_3, st->preview_palette.border, 45)));
+                FillRect(hdc, &track, track_br);
+                HGDIOBJ oldp = SelectObject(hdc, thumb_pen), oldb = SelectObject(hdc, thumb_br);
+                RoundRect(hdc, thumb.left, thumb.top, thumb.right, thumb.bottom, s_px(pane, 8), s_px(pane, 8));
+                SelectObject(hdc, oldb); SelectObject(hdc, oldp);
+                DeleteObject(thumb_pen); DeleteObject(track_br); DeleteObject(thumb_br);
+            }
             EndPaint(pane, &ps);
             return 0;
         }
@@ -1340,6 +1421,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT | WS_TABSTOP,
                 10, 10, 210, 400, hwnd, (HMENU)(INT_PTR)IDC_SET_CAT_LIST, st->host.hinstance, NULL
             );
+            SetWindowTheme(st->cat_list, L"", L"");
             SendMessageW(st->cat_list, WM_SETFONT, (WPARAM)st->font_ui, TRUE);
             SendMessageW(st->cat_list, LB_SETITEMHEIGHT, 0, (LPARAM)s_px(hwnd, 30));
             for (int i = 0; i < 11; ++i) {
@@ -1349,7 +1431,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
             st->content_pane = CreateWindowExW(
                 0, DM_SETTINGS_PANE_CLASS, L"",
-                WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN,
+                WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
                 232, 72, 540, 420, hwnd, NULL, st->host.hinstance, st
             );
 
@@ -1361,8 +1443,9 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 { IDC_SET_BTN_CANCEL,    L"Cancel" }
             };
             for (size_t i = 0; i < sizeof(btns) / sizeof(btns[0]); ++i) {
-                HWND b = CreateWindowExW(0, L"BUTTON", btns[i].txt, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+                HWND b = CreateWindowExW(0, L"BUTTON", btns[i].txt, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
                                          0, 0, 100, 30, hwnd, (HMENU)(INT_PTR)btns[i].id, st->host.hinstance, NULL);
+                SetWindowTheme(b, L"", L"");
                 SendMessageW(b, WM_SETFONT, (WPARAM)st->font_ui, TRUE);
             }
             layout_settings_frame(st);
@@ -1372,6 +1455,22 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
         case WM_DRAWITEM: {
             if (!st) break;
             DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lParam;
+            if (dis && dis->CtlType == ODT_BUTTON) {
+                RECT rc = dis->rcItem; InflateRect(&rc, -3, -3);
+                COLORREF base = cr_rgb(dm_theme_blend_rgb(st->preview_palette.surface_1, 0x000000u, st->preview_palette.is_dark ? 10 : 7));
+                COLORREF edge = cr_rgb(dm_theme_blend_rgb(st->preview_palette.surface_1, st->preview_palette.border, 34));
+                if (dis->itemState & ODS_SELECTED) base = cr_rgb(dm_theme_blend_rgb(st->preview_palette.surface_1, 0x000000u, 16));
+                else if (dis->itemState & ODS_HOTLIGHT) base = cr_rgb(dm_theme_blend_rgb(st->preview_palette.surface_1, st->preview_palette.accent, 12));
+                HPEN pen = CreatePen(PS_SOLID, 1, edge); HBRUSH br = CreateSolidBrush(base);
+                HGDIOBJ op = SelectObject(dis->hDC, pen), ob = SelectObject(dis->hDC, br);
+                RoundRect(dis->hDC, rc.left, rc.top, rc.right, rc.bottom, s_px(hwnd, 10), s_px(hwnd, 10));
+                SelectObject(dis->hDC, ob); SelectObject(dis->hDC, op); DeleteObject(br); DeleteObject(pen);
+                wchar_t label[128] = L""; GetWindowTextW(dis->hwndItem, label, 128);
+                SetBkMode(dis->hDC, TRANSPARENT); SelectObject(dis->hDC, st->font_ui);
+                SetTextColor(dis->hDC, (dis->itemState & ODS_DISABLED) ? cr_rgb(st->preview_palette.text_disabled) : cr_rgb(st->preview_palette.text_primary));
+                DrawTextW(dis->hDC, label, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                return TRUE;
+            }
             if (dis && dis->CtlID == IDC_SET_CAT_LIST && dis->itemID < 11) {
                 bool sel = (dis->itemState & ODS_SELECTED) != 0;
                 COLORREF bg = sel ? cr_rgb(st->preview_palette.accent) : cr_rgb(st->preview_palette.surface_1);
@@ -1411,6 +1510,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             HDC hdc = (HDC)wParam;
             SetTextColor(hdc, cr_rgb(st->preview_palette.text_primary));
             SetBkColor(hdc, cr_rgb(st->preview_palette.window_bg));
+            SetBkMode(hdc, TRANSPARENT);
             return (LRESULT)st->brush_bg;
         }
 
@@ -1419,8 +1519,8 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             if (!st) break;
             HDC hdc = (HDC)wParam;
             SetTextColor(hdc, cr_rgb(st->preview_palette.text_primary));
-            SetBkColor(hdc, cr_rgb(st->preview_palette.surface_1));
-            return (LRESULT)st->brush_panel;
+            SetBkColor(hdc, cr_rgb(st->preview_palette.surface_2));
+            return (LRESULT)st->brush_ctrl;
         }
 
         case WM_PAINT: {
@@ -1551,8 +1651,10 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                         SendMessageW(GetDlgItem(st->content_pane, IDC_APP_PRESET), CB_SETCURSEL, (WPARAM)DM_PRESET_CUSTOM, 0);
                     }
                     read_current_page_into_draft(st);
+                    refresh_dlg_theme_resources(st);
                     update_contrast_status_label(st);
-                    InvalidateRect(st->content_pane, NULL, TRUE);
+                    RedrawWindow(st->content_pane, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                    InvalidateRect(st->hwnd, NULL, TRUE);
                     return 0;
                 }
             }
@@ -2026,6 +2128,7 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
 
             HWND l1 = CreateWindowExW(0, L"STATIC", L"Visible Toolbar (drag or Move Up/Down):", WS_CHILD | WS_VISIBLE, p, p, lw + 40, s_px(hwnd, 22), hwnd, NULL, st->host.hinstance, NULL);
             HWND l2 = CreateWindowExW(0, L"STATIC", L"Hidden / Overflow Commands:", WS_CHILD | WS_VISIBLE, p + lw + s_px(hwnd, 128), p, lw, s_px(hwnd, 22), hwnd, NULL, st->host.hinstance, NULL);
+            SetWindowTheme(l1, L"", L""); SetWindowTheme(l2, L"", L"");
             SendMessageW(l1, WM_SETFONT, (WPARAM)st->font_ui, TRUE);
             SendMessageW(l2, WM_SETFONT, (WPARAM)st->font_ui, TRUE);
 
@@ -2033,6 +2136,7 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                                          p, p + s_px(hwnd, 26), lw, lh, hwnd, (HMENU)(INT_PTR)IDC_TBD_VISIBLE, st->host.hinstance, NULL);
             st->lb_hid = CreateWindowExW(0, L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP,
                                          p + lw + s_px(hwnd, 128), p + s_px(hwnd, 26), lw, lh, hwnd, (HMENU)(INT_PTR)IDC_TBD_HIDDEN, st->host.hinstance, NULL);
+            SetWindowTheme(st->lb_vis, L"", L""); SetWindowTheme(st->lb_hid, L"", L"");
             SendMessageW(st->lb_vis, WM_SETFONT, (WPARAM)st->font_ui, TRUE);
             SendMessageW(st->lb_hid, WM_SETFONT, (WPARAM)st->font_ui, TRUE);
 
@@ -2053,8 +2157,9 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                 { IDC_TBD_RESET, L"Restore Def" }
             };
             for (size_t i = 0; i < sizeof(mid_btns) / sizeof(mid_btns[0]); ++i) {
-                HWND b = CreateWindowExW(0, L"BUTTON", mid_btns[i].t, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+                HWND b = CreateWindowExW(0, L"BUTTON", mid_btns[i].t, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
                                          mx, my + (int)i * (mh + s_px(hwnd, 8)), mw, mh, hwnd, (HMENU)(INT_PTR)mid_btns[i].id, st->host.hinstance, NULL);
+                SetWindowTheme(b, L"", L"");
                 SendMessageW(b, WM_SETFONT, (WPARAM)st->font_ui, TRUE);
             }
 
@@ -2067,8 +2172,9 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                 { IDC_TBD_CANCEL,  L"Cancel",  p + (bw + 8) * 3 }
             };
             for (size_t i = 0; i < 4; ++i) {
-                HWND b = CreateWindowExW(0, L"BUTTON", bot_btns[i].t, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+                HWND b = CreateWindowExW(0, L"BUTTON", bot_btns[i].t, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
                                          bot_btns[i].x, by, bw, s_px(hwnd, 30), hwnd, (HMENU)(INT_PTR)bot_btns[i].id, st->host.hinstance, NULL);
+                SetWindowTheme(b, L"", L"");
                 SendMessageW(b, WM_SETFONT, (WPARAM)st->font_ui, TRUE);
             }
 
@@ -2076,7 +2182,31 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
             return 0;
         }
 
+        case WM_DRAWITEM: {
+            if (!st) break;
+            DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lParam;
+            if (dis && dis->CtlType == ODT_BUTTON) {
+                RECT rc = dis->rcItem; InflateRect(&rc, -3, -3);
+                COLORREF base = cr_rgb(dm_theme_blend_rgb(st->pal.surface_1, 0x000000u, st->pal.is_dark ? 10 : 7));
+                COLORREF edge = cr_rgb(dm_theme_blend_rgb(st->pal.surface_1, st->pal.border, 34));
+                if (dis->itemState & ODS_SELECTED) base = cr_rgb(dm_theme_blend_rgb(st->pal.surface_1, 0x000000u, 16));
+                else if (dis->itemState & ODS_HOTLIGHT) base = cr_rgb(dm_theme_blend_rgb(st->pal.surface_1, st->pal.accent, 12));
+                HPEN pen = CreatePen(PS_SOLID, 1, edge); HBRUSH br = CreateSolidBrush(base);
+                HGDIOBJ op = SelectObject(dis->hDC, pen), ob = SelectObject(dis->hDC, br);
+                RoundRect(dis->hDC, rc.left, rc.top, rc.right, rc.bottom, s_px(hwnd, 10), s_px(hwnd, 10));
+                SelectObject(dis->hDC, ob); SelectObject(dis->hDC, op); DeleteObject(br); DeleteObject(pen);
+                wchar_t label[128] = L""; GetWindowTextW(dis->hwndItem, label, 128);
+                SetBkMode(dis->hDC, TRANSPARENT); SelectObject(dis->hDC, st->font_ui);
+                SetTextColor(dis->hDC, (dis->itemState & ODS_DISABLED) ? cr_rgb(st->pal.text_disabled) : cr_rgb(st->pal.text_primary));
+                DrawTextW(dis->hDC, label, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                return TRUE;
+            }
+            break;
+        }
         case WM_CTLCOLORSTATIC: {
+            if (!st) break;
+            HDC hdc = (HDC)wParam;
+            SetTextColor(hdc, cr_rgb(st->pal.text_primary));        case WM_CTLCOLORSTATIC: {
             if (!st) break;
             HDC hdc = (HDC)wParam;
             SetTextColor(hdc, cr_rgb(st->pal.text_primary));
