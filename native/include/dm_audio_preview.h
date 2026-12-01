@@ -12,8 +12,7 @@ uint64_t dm_audio_preview_start(
     DmAudioPreviewService *svc,
     const char *path,
     int volume_pct,
-    int stop_fade_ms,
-    int max_duration_ms);
+    int stop_fade_ms);
 
 void dm_audio_preview_stop(DmAudioPreviewService *svc, bool fade_out);
 void dm_audio_preview_set_volume(DmAudioPreviewService *svc, int volume_pct);

@@ -216,9 +216,8 @@ typedef struct DmSettings {
 
     /* Audio Hover Preview (DM_MEDIA_AUDIO only) */
     bool audio_hover_preview_enabled;
-    int32_t audio_preview_duration_ms; /* 1000..5000 (Default=5000) */
     int32_t audio_preview_volume_pct;  /* 0..100 (Default=30) */
-    int32_t audio_hover_delay_ms;      /* 100..1000 (Default=300) */
+    int32_t audio_hover_delay_ms;      /* 100..10000 (Default=1500) */
     int32_t audio_stop_fade_ms;        /* 0..300 (Default=100) */
 
     /* QuickLook & External Tools */

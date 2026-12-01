@@ -346,9 +346,8 @@ static void init_gallery(DmSettings *s) {
     s->restart_on_reenter = true;
 
     s->audio_hover_preview_enabled = true;
-    s->audio_preview_duration_ms = DM_GALLERY_PREVIEW_MAX_MS;
     s->audio_preview_volume_pct = 30;
-    s->audio_hover_delay_ms = 300;
+    s->audio_hover_delay_ms = 1500;
     s->audio_stop_fade_ms = 100;
     s->saw_loop_mode_key = false;
 }
@@ -497,12 +496,10 @@ void dm_settings_validate(DmSettings *s) {
     }
     s->loop_animated_images = (s->loop_mode != DM_LOOP_OFF);
 
-    if (s->audio_preview_duration_ms < 1000) s->audio_preview_duration_ms = 1000;
-    if (s->audio_preview_duration_ms > DM_GALLERY_PREVIEW_MAX_MS) s->audio_preview_duration_ms = DM_GALLERY_PREVIEW_MAX_MS;
     if (s->audio_preview_volume_pct < 0) s->audio_preview_volume_pct = 0;
     if (s->audio_preview_volume_pct > 100) s->audio_preview_volume_pct = 100;
     if (s->audio_hover_delay_ms < 100) s->audio_hover_delay_ms = 100;
-    if (s->audio_hover_delay_ms > 1000) s->audio_hover_delay_ms = 1000;
+    if (s->audio_hover_delay_ms > 10000) s->audio_hover_delay_ms = 10000;
     if (s->audio_stop_fade_ms < 0) s->audio_stop_fade_ms = 0;
     if (s->audio_stop_fade_ms > 300) s->audio_stop_fade_ms = 300;
 
@@ -732,7 +729,7 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
 
     /* Audio Hover Preview */
     if (strcmp(key, "audio.hover_preview_enabled") == 0 && parse_bool_strict(value, &bval)) { s->audio_hover_preview_enabled = bval; return true; }
-    if (strcmp(key, "audio.preview_duration_ms") == 0 && parse_int_strict(value, &ival)) { s->audio_preview_duration_ms = ival; dm_settings_validate(s); return true; }
+    if (strcmp(key, "audio.preview_duration_ms") == 0) return true; /* Legacy key ignored: audio now plays to EOF. */
     if (strcmp(key, "audio.preview_volume_pct") == 0 && parse_int_strict(value, &ival)) { s->audio_preview_volume_pct = ival; dm_settings_validate(s); return true; }
     if (strcmp(key, "audio.hover_delay_ms") == 0 && parse_int_strict(value, &ival)) { s->audio_hover_delay_ms = ival; dm_settings_validate(s); return true; }
     if (strcmp(key, "audio.stop_fade_ms") == 0 && parse_int_strict(value, &ival)) { s->audio_stop_fade_ms = ival; dm_settings_validate(s); return true; }
@@ -908,7 +905,6 @@ static const char *const kPersistedKeys[] = {
     "gallery.show_muted_badge",
     "gallery.restart_on_reenter",
     "audio.hover_preview_enabled",
-    "audio.preview_duration_ms",
     "audio.preview_volume_pct",
     "audio.hover_delay_ms",
     "audio.stop_fade_ms",
@@ -1129,7 +1125,6 @@ bool dm_settings_save_store(const DmSettings *s, DmSettingSetFn set_fn, void *ct
     SET_B("gallery.restart_on_reenter", s->restart_on_reenter);
 
     SET_B("audio.hover_preview_enabled", s->audio_hover_preview_enabled);
-    SET_I("audio.preview_duration_ms", s->audio_preview_duration_ms);
     SET_I("audio.preview_volume_pct", s->audio_preview_volume_pct);
     SET_I("audio.hover_delay_ms", s->audio_hover_delay_ms);
     SET_I("audio.stop_fade_ms", s->audio_stop_fade_ms);

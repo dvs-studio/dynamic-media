@@ -47,7 +47,6 @@ struct DmAudioPreviewService {
     char requested_path[DM_MAX_PATH];
     char active_path[DM_MAX_PATH];
     int stop_fade_ms;
-    int max_duration_ms;
 
     DmAudioSpeakerStatus status;
     float left_rms;
@@ -77,7 +76,7 @@ static void dm_audio_calc_rms(const float *interleaved_stereo, size_t frames, fl
     *out_r = (float)rr;
 }
 
-static void dm_audio_play_job(DmAudioPreviewService *svc, const char *path, uint64_t my_token, int stop_fade_ms, int max_dur_ms) {
+static void dm_audio_play_job(DmAudioPreviewService *svc, const char *path, uint64_t my_token, int stop_fade_ms) {
     AVFormatContext *fmt = NULL;
     AVCodecContext *dec = NULL;
     SwrContext *swr = NULL;
@@ -225,7 +224,6 @@ static void dm_audio_play_job(DmAudioPreviewService *svc, const char *path, uint
     }
     LeaveCriticalSection(&svc->cs);
 
-    uint64_t start_tick = GetTickCount64();
     uint64_t fade_start_tick = 0;
     bool eof = false;
     size_t ring_read = 0;
@@ -245,10 +243,6 @@ static void dm_audio_play_job(DmAudioPreviewService *svc, const char *path, uint
         }
 
         uint64_t now_tick = GetTickCount64();
-        int64_t elapsed = (int64_t)(now_tick - start_tick);
-        if (max_dur_ms > 0 && elapsed >= (int64_t)max_dur_ms) {
-            break;
-        }
 
         float fade_gain = 1.0f;
         if (svc->stop_requested && svc->fade_requested) {
@@ -392,15 +386,12 @@ static DWORD WINAPI dm_audio_thread_proc(LPVOID param) {
         char path[DM_MAX_PATH];
         uint64_t tok = 0;
         int fade_ms = 100;
-        int max_ms = DM_GALLERY_PREVIEW_MAX_MS;
-
         EnterCriticalSection(&svc->cs);
         if (svc->token != handled_token && svc->requested_path[0] && !svc->stop_requested) {
             tok = svc->token;
             snprintf(path, sizeof(path), "%s", svc->requested_path);
             snprintf(svc->active_path, sizeof(svc->active_path), "%s", path);
             fade_ms = svc->stop_fade_ms;
-            max_ms = svc->max_duration_ms;
             svc->status = DM_SPEAKER_LOADING;
         } else {
             path[0] = '\0';
@@ -409,7 +400,7 @@ static DWORD WINAPI dm_audio_thread_proc(LPVOID param) {
 
         if (tok != 0 && path[0]) {
             handled_token = tok;
-            dm_audio_play_job(svc, path, tok, fade_ms, max_ms);
+            dm_audio_play_job(svc, path, tok, fade_ms);
         }
     }
 
@@ -426,7 +417,6 @@ DmAudioPreviewService *dm_audio_preview_create(void) {
     svc->wake_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     svc->volume_pct = 30;
     svc->stop_fade_ms = 100;
-    svc->max_duration_ms = DM_GALLERY_PREVIEW_MAX_MS;
     svc->status = DM_SPEAKER_IDLE;
     svc->thread = CreateThread(NULL, 0, dm_audio_thread_proc, svc, 0, NULL);
     return svc;
@@ -448,17 +438,12 @@ uint64_t dm_audio_preview_start(
     DmAudioPreviewService *svc,
     const char *path,
     int volume_pct,
-    int stop_fade_ms,
-    int max_duration_ms) {
+    int stop_fade_ms) {
     if (!svc || !path || !path[0]) {
         return 0;
     }
     if (volume_pct < 0) volume_pct = 0;
     if (volume_pct > 100) volume_pct = 100;
-    if (max_duration_ms <= 0 || max_duration_ms > DM_GALLERY_PREVIEW_MAX_MS) {
-        max_duration_ms = DM_GALLERY_PREVIEW_MAX_MS;
-    }
-
     EnterCriticalSection(&svc->cs);
     svc->token++;
     uint64_t tok = svc->token;
@@ -467,7 +452,6 @@ uint64_t dm_audio_preview_start(
     svc->fade_requested = 0;
     svc->volume_pct = volume_pct;
     svc->stop_fade_ms = stop_fade_ms;
-    svc->max_duration_ms = max_duration_ms;
     svc->status = DM_SPEAKER_LOADING;
     LeaveCriticalSection(&svc->cs);
 
@@ -575,10 +559,8 @@ uint64_t dm_audio_preview_start(
     DmAudioPreviewService *svc,
     const char *path,
     int volume_pct,
-    int stop_fade_ms,
-    int max_duration_ms) {
+    int stop_fade_ms) {
     (void)stop_fade_ms;
-    (void)max_duration_ms;
     if (!svc || !path || !path[0]) return 0;
     svc->token++;
     svc->volume_pct = volume_pct;

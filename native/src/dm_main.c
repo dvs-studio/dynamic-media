@@ -2005,6 +2005,21 @@ static void draw_frame_rect(HDC hdc, DmRect r, COLORREF border, int thickness) {
     DeleteObject(pen);
 }
 
+static void draw_rounded_panel_button(HDC hdc, DmRect r, COLORREF fill, COLORREF border) {
+    RECT rc = to_win_rect(r);
+    InflateRect(&rc, -2, -2);
+    if (rc.right <= rc.left || rc.bottom <= rc.top) return;
+    HPEN pen = CreatePen(PS_SOLID, 1, border);
+    HBRUSH brush = CreateSolidBrush(fill);
+    HGDIOBJ old_pen = SelectObject(hdc, pen);
+    HGDIOBJ old_brush = SelectObject(hdc, brush);
+    RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, 10, 10);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    DeleteObject(brush);
+    DeleteObject(pen);
+}
+
 static void draw_top_bars(HDC hdc, DmAppState *app) {
     const DmThemePalette *pal = &app->theme_pal;
     COLORREF border = (COLORREF)dm_rgb_to_colorref(pal->border);
@@ -2071,14 +2086,13 @@ static void draw_top_bars(HDC hdc, DmAppState *app) {
                       (b->id == DM_CMD_TOGGLE_INSPECTOR && app->settings.show_inspector_pane) ||
                       bookmarked_cur;
 
-        COLORREF fill = (COLORREF)dm_rgb_to_colorref(pal->surface_2);
-        COLORREF brd = border;
+        COLORREF fill = (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, 0x000000u, pal->is_dark ? 10 : 7));
+        COLORREF brd = (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->border, 34));
         if (b->id == app->pressed_cmd && enabled) fill = (COLORREF)dm_rgb_to_colorref(pal->selection_bg);
         else if (b->id == app->hover_cmd && enabled) { fill = (COLORREF)dm_rgb_to_colorref(pal->surface_3); brd = accent; }
         else if (active) { fill = (COLORREF)dm_rgb_to_colorref(pal->selection_bg); brd = accent; }
 
-        fill_solid(hdc, b->rect, fill);
-        draw_frame_rect(hdc, b->rect, brd, 1);
+        draw_rounded_panel_button(hdc, b->rect, fill, brd);
 
         DmIconId ic = dm_icon_for_command(b->id);
         if (bookmarked_cur) ic = DM_ICON_BOOKMARK_FILLED;
@@ -2107,8 +2121,9 @@ static void draw_top_bars(HDC hdc, DmAppState *app) {
     }
 
     if (app->layout.has_overflow) {
-        fill_solid(hdc, app->layout.overflow_btn_rect, (COLORREF)dm_rgb_to_colorref(pal->surface_2));
-        draw_frame_rect(hdc, app->layout.overflow_btn_rect, border, 1);
+        draw_rounded_panel_button(hdc, app->layout.overflow_btn_rect,
+            (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, 0x000000u, pal->is_dark ? 10 : 7)),
+            (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->border, 34)));
         int cx = (app->layout.overflow_btn_rect.left + app->layout.overflow_btn_rect.right) / 2;
         int cy = (app->layout.overflow_btn_rect.top + app->layout.overflow_btn_rect.bottom) / 2;
         RECT irc = { cx - ico_sz / 2, cy - ico_sz / 2, cx + ico_sz / 2, cy + ico_sz / 2 };
@@ -2359,8 +2374,7 @@ static DmIconId loop_icon_for_mode(DmPreviewLoopMode mode) {
 
 static void draw_overlay_button(HDC hdc, DmRect r, DmIconId ic, COLORREF bg, COLORREF border, COLORREF fg, bool active) {
     if (r.right <= r.left || r.bottom <= r.top) return;
-    fill_solid(hdc, r, bg);
-    draw_frame_rect(hdc, r, border, 1);
+    draw_rounded_panel_button(hdc, r, bg, border);
     int pad = 5;
     RECT irc = { r.left + pad, r.top + pad, r.right - pad, r.bottom - pad };
     dm_icon_draw(hdc, ic, irc, fg, active);
@@ -2745,8 +2759,9 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
             SelectObject(hdc, app->font_small);
             SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
             for (int bi = 0; bi < 4; ++bi) {
-                fill_solid(hdc, btns[bi], (COLORREF)dm_rgb_to_colorref(pal->surface_2));
-                draw_frame_rect(hdc, btns[bi], (COLORREF)dm_rgb_to_colorref(pal->border), 1);
+                draw_rounded_panel_button(hdc, btns[bi],
+                    (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, 0x000000u, pal->is_dark ? 10 : 7)),
+                    (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->border, 34)));
                 RECT wr = to_win_rect(btns[bi]);
                 DrawTextW(hdc, blbls[bi], -1, &wr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
@@ -3432,8 +3447,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         app->audio_svc,
                         app->pending_audio_path,
                         app->settings.audio_preview_volume_pct,
-                        app->settings.audio_stop_fade_ms,
-                        DM_GALLERY_PREVIEW_MAX_MS);
+                        app->settings.audio_stop_fade_ms);
                 }
                 return 0;
             }
@@ -3922,8 +3936,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                                     app->audio_svc,
                                     audio_click_path,
                                     app->settings.audio_preview_volume_pct,
-                                    app->settings.audio_stop_fade_ms,
-                                    DM_GALLERY_PREVIEW_MAX_MS);
+                                    app->settings.audio_stop_fade_ms);
                             }
                             invalidate_dm_rect(hwnd, cr);
                             return 0;
