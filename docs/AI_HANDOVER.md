@@ -185,3 +185,12 @@ Source-audited current state:
 Implementation order: (1) settings and theme refresh; (2) HOT viewport + one-row WARM scheduler with no active-card count ceiling; (3) compressed folder-wide video cache baker and independent FPS/pixel controls; (4) audio dwell polish; (5) automated + full Windows CI + manual desktop validation. Keep background bake work lower priority than interactive HOT/WARM playback. See the consolidated spec for detailed data model, lifecycle, failure handling and acceptance tests.
 
 **Verification boundary:** this addendum and the linked spec are documentation only. No claim is made that the new scheduler, cache baker, bake controls or immediate theme propagation have been implemented by this commit.
+
+## 2026-12-01 — Final media completion handover links
+
+The current source-audited finalization scope and copy-ready AI prompt are:
+- [MEDIA_COMPATIBILITY_DRAG_TRANSFER_AND_3D_THUMBNAILS.md](MEDIA_COMPATIBILITY_DRAG_TRANSFER_AND_3D_THUMBNAILS.md)
+- [AI_SKILLS_AND_EXTERNAL_REFERENCE_REPOS.md](AI_SKILLS_AND_EXTERNAL_REFERENCE_REPOS.md)
+- [dm-media-finalization.prompt.md](../.github/prompts/dm-media-finalization.prompt.md)
+
+Read them alongside the earlier focus/baking/theme specification. This update is documentation/handover only. Do not assume the DJV, PNG, Shell, file-transfer or 3D-model features have been implemented merely because requirements and prompts are now committed.

@@ -291,3 +291,12 @@ Non-negotiable implementation rules:
 - Theme changes must refresh all child HWNDs/dialogs immediately. Never rely on WM_MOUSEMOVE, hover, resize or a later timer to reveal the selected palette.
 - Keep all native implementation in strict ISO C17/Win32. Update tests, defaults.ini, settings migration, diagnostics, AI_HANDOVER.md, IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md and AI_CHANGELOG.md with the source change.
 - Documentation/specification commits must not be described as feature implementation. Compile-only CI is not full test/package verification; manual UI behavior requires Windows validation.
+
+## 2026-12-01 — Remaining media workflow completion
+
+For final media compatibility work, agents MUST read:
+- [Media compatibility, drag transfer and 3D thumbnails](docs/MEDIA_COMPATIBILITY_DRAG_TRANSFER_AND_3D_THUMBNAILS.md)
+- [AI skills and external reference repositories](docs/AI_SKILLS_AND_EXTERNAL_REFERENCE_REPOS.md)
+- [Copy-ready finalization prompt](.github/prompts/dm-media-finalization.prompt.md)
+
+These documents cover exact DJV Open With, PNG alpha compositing, Show other files and Shell thumbnail/icon fallback, real OLE copy/move, Shift navigation, 3D model thumbnails/.xpng/custom per-model PNG, Explorer thumbnail-provider isolation, and no-active-card-ceiling HOT/WARM preview continuity. They are specifications only; do not report features implemented until native source and verification are complete.
