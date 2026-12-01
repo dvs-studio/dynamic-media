@@ -1,3 +1,8 @@
+## 2026-12-01 — Compile-only finding: preserve audio elapsed telemetry
+
+- The first compile-only run exposed one remaining reference to `elapsed` used only for the speaker-status elapsed-time display. The playback-duration break had been removed correctly, but its telemetry calculation was removed too.
+- Restored the monotonic elapsed-time calculation for status reporting only. It is not compared against a duration limit and cannot stop playback. This correction is included in the latest `[compile-only]` commit for another Windows compile/link attempt.
+
 ## 2026-12-01 — Final panel-button surface consistency
 
 - Applied the same subtly darkened, low-contrast rounded fill to gallery card overlay buttons (speaker, QuickLook and playback controls) as the main toolbar and Inspector actions. The inset outer padding remains transparent.

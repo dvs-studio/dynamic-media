@@ -229,6 +229,7 @@ static void dm_audio_play_job(DmAudioPreviewService *svc, const char *path, uint
     size_t ring_read = 0;
     size_t ring_write = 0;
     size_t ring_count = 0;
+    uint64_t start_tick = GetTickCount64();
 
     for (;;) {
         if (svc->shutdown_requested) {
@@ -243,6 +244,7 @@ static void dm_audio_play_job(DmAudioPreviewService *svc, const char *path, uint
         }
 
         uint64_t now_tick = GetTickCount64();
+        int64_t elapsed = (int64_t)(now_tick - start_tick); /* Status telemetry only; never a playback cutoff. */
 
         float fade_gain = 1.0f;
         if (svc->stop_requested && svc->fade_requested) {
