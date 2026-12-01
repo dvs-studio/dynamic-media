@@ -2209,9 +2209,6 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
             if (!st) break;
             HDC hdc = (HDC)wParam;
             SetTextColor(hdc, cr_rgb(st->pal.text_primary));
-            if (!st) break;
-            HDC hdc = (HDC)wParam;
-            SetTextColor(hdc, cr_rgb(st->pal.text_primary));
             SetBkColor(hdc, cr_rgb(st->pal.window_bg));
             return (LRESULT)st->brush_bg;
         }
