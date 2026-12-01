@@ -1469,11 +1469,13 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             }
             if (dis && dis->CtlID == IDC_SET_CAT_LIST && dis->itemID < 11) {
                 bool sel = (dis->itemState & ODS_SELECTED) != 0;
-                COLORREF bg = sel ? cr_rgb(st->preview_palette.accent) : cr_rgb(st->preview_palette.surface_1);
+                uint32_t row_rgb = sel ? st->preview_palette.accent
+                    : dm_theme_blend_rgb(st->preview_palette.surface_1, 0x000000u, st->preview_palette.is_dark ? 10 : 7);
+                COLORREF bg = cr_rgb(row_rgb);
                 COLORREF fg = cr_rgb(st->preview_palette.text_primary);
                 RECT item_rc = dis->rcItem;
                 InflateRect(&item_rc, -s_px(hwnd, 3), -s_px(hwnd, 2));
-                HPEN item_pen = CreatePen(PS_SOLID, 1, cr_rgb(dm_theme_blend_rgb(bg, st->preview_palette.border, 24)));
+                HPEN item_pen = CreatePen(PS_SOLID, 1, cr_rgb(dm_theme_blend_rgb(row_rgb, st->preview_palette.border, 24)));
                 HBRUSH item_br = CreateSolidBrush(bg);
                 HGDIOBJ old_pen = SelectObject(dis->hDC, item_pen);
                 HGDIOBJ old_brush = SelectObject(dis->hDC, item_br);

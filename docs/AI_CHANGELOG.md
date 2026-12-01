@@ -1,3 +1,7 @@
+## 2026-12-01 — Category navigation palette correction
+
+- Category navigation rows now darken the unselected panel surface slightly and derive their subtle edge from the RGB palette value (not a Win32 BGR `COLORREF`). The selected row continues to use the accent, and both states honour the selected text-colour mode.
+
 ## 2026-12-01 — Keep compile-only verification current
 
 - Isolated compile-only runs into their own concurrency group and made a newer compile-only commit replace an older queued/running compile-only attempt. Normal full build and pull-request concurrency remains unchanged. This prevents stale verification commits from blocking the latest source compile.
