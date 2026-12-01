@@ -1,3 +1,8 @@
+## 2026-12-01 — Final panel-button surface consistency
+
+- Applied the same subtly darkened, low-contrast rounded fill to gallery card overlay buttons (speaker, QuickLook and playback controls) as the main toolbar and Inspector actions. The inset outer padding remains transparent.
+- The latest source snapshot is the one selected for the `[compile-only]` Windows job; the build target is `DynamicMedia` with `BUILD_TESTING=OFF`.
+
 ## 2026-12-01 — Final UI colour propagation and compile-only handoff
 
 - Consolidated the Settings content-pane pointer handling into one `WM_LBUTTONDOWN` path, preserving both custom scrollbar interaction and Appearance preset swatch clicks.

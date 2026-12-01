@@ -2440,8 +2440,8 @@ static void draw_single_card(HDC hdc, DmAppState *app, size_t vis_idx, DmRect r)
         (ent->kind == DM_MEDIA_AUDIO),
         &ov);
 
-    COLORREF ov_bg = (COLORREF)dm_rgb_to_colorref(pal->surface_1);
-    COLORREF ov_brd = (COLORREF)dm_rgb_to_colorref(pal->border);
+    COLORREF ov_bg = (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, 0x000000u, pal->is_dark ? 10 : 7));
+    COLORREF ov_brd = (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->border, 34));
     COLORREF ov_fg = (COLORREF)dm_rgb_to_colorref(pal->icon_primary);
 
     if (ent->kind == DM_MEDIA_VIDEO && app->settings.show_muted_badge && ov.speaker_or_muted_rect.right > 0) {
