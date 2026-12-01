@@ -1,8 +1,11 @@
+#include "dm_drag_source.h"
+#include "dm_dragdrop.h"
 #include "dm_integrations.h"
 #include "dm_navigation.h"
 #include "dm_paths.h"
 #include "dm_quicklook.h"
 #include "dm_settings.h"
+#include "dm_shell_actions.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -241,6 +244,50 @@ int main(void) {
     DM_CHECK(strstr(cmdline, "-path \"") != NULL);
     DM_CHECK(strstr(cmdline, "-search ") != NULL);
     DM_CHECK(strstr(cmdline, "hero") != NULL);
+
+    /* 6. Inbound Drag-and-Drop Zone Routing & Outbound Drag / Shell Safety */
+    DmDroppedPathItem drop_folder = { "C:\\Projects\\Renders", true };
+    DmDropPlan plan;
+    DM_CHECK(dm_dragdrop_classify_paths(DM_DROP_ZONE_GALLERY, &drop_folder, 1, &plan));
+    DM_CHECK(plan.action == DM_DROP_ACTION_NAV_FOLDER);
+
+    DmDroppedPathItem drop_bookmarks[2] = {
+        { "C:\\Projects\\Renders", true },
+        { "C:\\Projects\\Sprites", true }
+    };
+    DM_CHECK(dm_dragdrop_classify_paths(DM_DROP_ZONE_BOOKMARKS, drop_bookmarks, 2, &plan));
+    DM_CHECK(plan.action == DM_DROP_ACTION_ADD_BOOKMARKS && plan.select_count == 2);
+
+    DmDroppedPathItem drop_bm_file = { "C:\\Projects\\clip.mp4", false };
+    DM_CHECK(!dm_dragdrop_classify_paths(DM_DROP_ZONE_BOOKMARKS, &drop_bm_file, 1, &plan));
+    DM_CHECK(plan.action == DM_DROP_ACTION_REJECTED);
+
+    DmDroppedPathItem drop_same_parent[2] = {
+        { "C:\\Projects\\a.mp4", false },
+        { "C:\\Projects\\b.png", false }
+    };
+    DM_CHECK(dm_dragdrop_classify_paths(DM_DROP_ZONE_GALLERY, drop_same_parent, 2, &plan));
+    DM_CHECK(plan.action == DM_DROP_ACTION_OPEN_FILE_AND_SELECT && plan.select_count == 2);
+
+    DmDroppedPathItem drop_mixed_parent[2] = {
+        { "C:\\Projects\\A\\a.mp4", false },
+        { "C:\\Projects\\B\\b.png", false }
+    };
+    DM_CHECK(!dm_dragdrop_classify_paths(DM_DROP_ZONE_GALLERY, drop_mixed_parent, 2, &plan));
+    DM_CHECK(plan.action == DM_DROP_ACTION_REJECTED);
+
+    /* Exceeding DM_MAX_DROP_ITEMS (256) rejected safely */
+    DM_CHECK(!dm_dragdrop_classify_paths(DM_DROP_ZONE_GALLERY, drop_same_parent, DM_MAX_DROP_ITEMS + 1, &plan));
+    DM_CHECK(plan.action == DM_DROP_ACTION_REJECTED);
+
+    /* Cache-internal paths blocked from outbound drag & Explorer reveal */
+    DM_CHECK(dm_shell_is_cache_internal_path("C:\\Media\\.Xcache\\thumbs\\abc.dmthumb"));
+    DM_CHECK(!dm_shell_is_cache_internal_path("C:\\Media\\shot_001.mp4"));
+
+    const char *good_drag_paths[2] = { "C:\\Media\\a.mp4", "C:\\Media\\b.png" };
+    const char *bad_drag_paths[2] = { "C:\\Media\\a.mp4", "C:\\Media\\.Xcache\\cache.sqlite" };
+    DM_CHECK(dm_drag_source_validate_paths(good_drag_paths, 2));
+    DM_CHECK(!dm_drag_source_validate_paths(bad_drag_paths, 2));
 
     printf("test_navigation_quicklook: PASSED\n");
     return 0;

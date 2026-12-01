@@ -72,6 +72,21 @@ typedef struct DmUiLayout {
     int32_t clamped_scroll_y;
 } DmUiLayout;
 
+typedef enum DmCardOverlayHit {
+    DM_OVERLAY_NONE = 0,
+    DM_OVERLAY_PLAY_PAUSE = 1,
+    DM_OVERLAY_LOOP_MODE = 2,
+    DM_OVERLAY_QUICKLOOK = 3,
+    DM_OVERLAY_SPEAKER = 4
+} DmCardOverlayHit;
+
+typedef struct DmCardOverlayRects {
+    DmRect play_pause_rect;
+    DmRect loop_mode_rect;
+    DmRect quicklook_rect;
+    DmRect speaker_or_muted_rect;
+} DmCardOverlayRects;
+
 int32_t dm_ui_scale_px(int32_t dip, int32_t dpi, int32_t ui_scale_pct);
 void dm_ui_compute_layout(const DmUiLayoutParams *params, DmUiLayout *out);
 
@@ -80,5 +95,19 @@ bool dm_ui_card_rect(const DmUiLayout *layout, size_t item_index, DmRect *out_re
 bool dm_ui_card_is_visible(const DmUiLayout *layout, size_t item_index);
 int dm_ui_hit_test_card(const DmUiLayout *layout, size_t item_count, int32_t mx, int32_t my);
 DmCommandId dm_ui_hit_test_toolbar(const DmUiLayout *layout, int32_t mx, int32_t my, bool *out_is_overflow);
+
+void dm_ui_compute_card_overlay_rects(
+    DmRect card_rect,
+    int32_t dpi,
+    int32_t ui_scale_pct,
+    bool has_playback_controls,
+    bool is_video,
+    bool is_audio,
+    DmCardOverlayRects *out);
+
+DmCardOverlayHit dm_ui_hit_test_card_overlay(
+    const DmCardOverlayRects *overlays,
+    int32_t mx,
+    int32_t my);
 
 #endif /* DM_UI_LAYOUT_H */

@@ -74,6 +74,49 @@ typedef enum DmSettingsCategory {
     DM_SCAT_ABOUT = 10
 } DmSettingsCategory;
 
+typedef enum DmThemePreset {
+    DM_PRESET_GRAPHITE_STUDIO = 0,
+    DM_PRESET_ARCTIC_SLATE = 1,
+    DM_PRESET_CARBON_CYAN = 2,
+    DM_PRESET_FOREST_NIGHT = 3,
+    DM_PRESET_WARM_SAND = 4,
+    DM_PRESET_CUSTOM = 5
+} DmThemePreset;
+
+typedef enum DmTextColourMode {
+    DM_TEXT_AUTO = 0,
+    DM_TEXT_LIGHT = 1,
+    DM_TEXT_DARK = 2,
+    DM_TEXT_CUSTOM = 3
+} DmTextColourMode;
+
+typedef enum DmIconColourMode {
+    DM_ICON_AUTO = 0,
+    DM_ICON_MATCH_TEXT = 1,
+    DM_ICON_CUSTOM = 2
+} DmIconColourMode;
+
+typedef enum DmFontProfile {
+    DM_FONT_WINDOWS_FLUENT = 0,
+    DM_FONT_CLASSIC_WINDOWS = 1,
+    DM_FONT_COMPACT_STUDIO = 2,
+    DM_FONT_CUSTOM = 3
+} DmFontProfile;
+
+typedef enum DmMaterialMode {
+    DM_MATERIAL_SOLID = 0,
+    DM_MATERIAL_MICA = 1,
+    DM_MATERIAL_ACRYLIC = 2,
+    DM_MATERIAL_TINTED = 3
+} DmMaterialMode;
+
+typedef enum DmMaterialScope {
+    DM_MAT_SCOPE_WINDOW = 0,
+    DM_MAT_SCOPE_CHROME = 1,
+    DM_MAT_SCOPE_PANELS = 2,
+    DM_MAT_SCOPE_TRANSIENT = 3
+} DmMaterialScope;
+
 typedef struct DmCommandMeta {
     DmCommandId id;
     const char *token;
@@ -105,6 +148,31 @@ typedef struct DmSettings {
     /* Appearance & Layout */
     DmThemeMode theme;
     char accent_color[32];
+    DmThemePreset theme_preset;
+    char custom_bg_hex[16];
+    char custom_surface1_hex[16];
+    char custom_surface2_hex[16];
+    char custom_surface3_hex[16];
+    char custom_border_hex[16];
+    char custom_accent_hex[16];
+    DmTextColourMode text_colour_mode;
+    char text_primary_custom_hex[16];
+    char text_secondary_custom_hex[16];
+    DmIconColourMode icon_colour_mode;
+    char icon_custom_hex[16];
+    bool icon_accent_selected;
+    DmFontProfile font_profile;
+    char font_ui_custom[64];
+    char font_heading_custom[64];
+    char font_mono_custom[64];
+    int32_t font_size_pct; /* 90, 100, 110, 120, 130 */
+    bool font_bold_ui;
+    bool material_enabled;
+    DmMaterialMode material_mode;
+    bool material_tint_enabled;
+    char material_tint_hex[16];
+    int32_t material_tint_opacity_pct; /* 0..95 */
+    DmMaterialScope material_scope;
     int32_t ui_scale_pct; /* 0=System, 100, 125, 150, 200 */
     DmDensityMode density;
     DmTileSize tile_size;
@@ -125,20 +193,33 @@ typedef struct DmSettings {
     bool folders_first;
     bool watch_current_folder;
     bool restore_selection_refresh;
+    bool ctrl_click_reveals_explorer;
     int32_t history_limit;
 
-    /* Gallery & Playback */
+    /* Gallery, Quality Presets & Playback */
     bool animate_eligible;
     int32_t gallery_preview_seconds; /* Fixed contract = 5 */
-    bool gallery_preview_muted;      /* Fixed contract = true */
-    int32_t target_fps;              /* 12, 15, 24 */
-    int32_t concurrent_jobs;         /* 1, 2, 4, 6 */
-    int32_t max_preview_dim;         /* 240, 320, 480 */
-    bool loop_animated_images;
+    bool gallery_preview_muted;      /* Fixed contract = true (video only) */
+    DmQualityPreset quality_preset;
+    int32_t target_fps;              /* 8..30 (presets: 12, 15, 24) */
+    int32_t concurrent_jobs;         /* 1..4 (hard cap; Balanced=2) */
+    int32_t max_preview_dim;         /* 192..480 */
+    int32_t preview_memory_mb;       /* 32..256 (Balanced=96) */
+    int32_t selected_still_max_dim;  /* 512..2048 (Default=1280) */
+    DmPreviewLoopMode loop_mode;
+    bool blend_loop_boundary;
+    bool loop_animated_images;       /* Legacy mirror kept in sync for compatibility */
     bool pause_offscreen;
     bool pause_inactive;
     bool show_muted_badge;
     bool restart_on_reenter;
+
+    /* Audio Hover Preview (DM_MEDIA_AUDIO only) */
+    bool audio_hover_preview_enabled;
+    int32_t audio_preview_duration_ms; /* 1000..5000 (Default=5000) */
+    int32_t audio_preview_volume_pct;  /* 0..100 (Default=30) */
+    int32_t audio_hover_delay_ms;      /* 100..1000 (Default=300) */
+    int32_t audio_stop_fade_ms;        /* 0..300 (Default=100) */
 
     /* QuickLook & External Tools */
     bool quicklook_enabled;
@@ -159,6 +240,10 @@ typedef struct DmSettings {
     bool auto_clean_obsolete;
     bool retain_posters;
     bool show_cache_telemetry;
+
+    /* Internal legacy migration flags */
+    bool saw_loop_mode_key;
+    bool saw_theme_preset_key;
 } DmSettings;
 
 typedef bool (*DmSettingGetFn)(void *ctx, const char *key, char *out_val, size_t out_cap);
@@ -168,6 +253,7 @@ void dm_settings_init_defaults(DmSettings *s);
 void dm_settings_reset_category(DmSettings *s, DmSettingsCategory cat);
 void dm_settings_reset_all(DmSettings *s);
 void dm_settings_validate(DmSettings *s);
+void dm_settings_apply_quality_preset(DmSettings *s, DmQualityPreset preset);
 
 bool dm_settings_load_ini_file(DmSettings *s, const char *ini_path);
 bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value);

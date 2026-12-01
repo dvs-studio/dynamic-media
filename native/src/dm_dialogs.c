@@ -1,9 +1,12 @@
 #include "dm_dialogs.h"
+
 #include "dm_decoder.h"
+#include "dm_icons.h"
 #include "dm_integrations.h"
 #include "dm_paths.h"
 #include "dm_quicklook.h"
 #include "dm_shell.h"
+#include "dm_theme.h"
 
 #ifdef _WIN32
 #include <commctrl.h>
@@ -14,8 +17,9 @@
 #include <string.h>
 #include <wchar.h>
 
-#define DM_SETTINGS_CLASS L"DynamicMediaSettingsWindowClass"
-#define DM_TOOLBAR_CLASS  L"DynamicMediaToolbarDialogClass"
+#define DM_SETTINGS_CLASS      L"DynamicMediaSettingsWindowClass"
+#define DM_SETTINGS_PANE_CLASS L"DynamicMediaSettingsPaneClass"
+#define DM_TOOLBAR_CLASS       L"DynamicMediaToolbarDialogClass"
 
 enum {
     IDC_SET_CAT_LIST = 3001,
@@ -35,18 +39,40 @@ enum {
     IDC_GEN_SINGLE_CLICK = 3107,
     IDC_GEN_STATUS_BAR = 3108,
 
-    /* Appearance */
+    /* Appearance & Layout */
+    IDC_APP_PRESET = 3200,
     IDC_APP_THEME = 3201,
-    IDC_APP_ACCENT = 3202,
-    IDC_APP_SCALE = 3203,
-    IDC_APP_DENSITY = 3204,
-    IDC_APP_TILE_SIZE = 3205,
-    IDC_APP_NAV_PANE = 3206,
-    IDC_APP_INSP_PANE = 3207,
-    IDC_APP_FILENAME = 3208,
-    IDC_APP_MEDIA_BADGE = 3209,
-    IDC_APP_PREVIEW_META = 3210,
-    IDC_APP_TOOLBAR_LABELS = 3211,
+    IDC_APP_ACCENT_HEX = 3202,
+    IDC_APP_ACCENT_PICK = 3203,
+    IDC_APP_WIN_HEX = 3204,
+    IDC_APP_WIN_PICK = 3205,
+    IDC_APP_PANEL_HEX = 3206,
+    IDC_APP_PANEL_PICK = 3207,
+    IDC_APP_CARD_HEX = 3208,
+    IDC_APP_CARD_PICK = 3209,
+    IDC_APP_TEXT_MODE = 3210,
+    IDC_APP_TEXT_HEX = 3211,
+    IDC_APP_TEXT_PICK = 3212,
+    IDC_APP_ICON_MODE = 3213,
+    IDC_APP_ICON_HEX = 3214,
+    IDC_APP_ICON_PICK = 3215,
+    IDC_APP_FONT_PROFILE = 3216,
+    IDC_APP_FONT_SCALE = 3217,
+    IDC_APP_FONT_BOLD = 3218,
+    IDC_APP_MAT_ENABLE = 3219,
+    IDC_APP_MAT_MODE = 3220,
+    IDC_APP_MAT_SCOPE = 3221,
+    IDC_APP_MAT_OPACITY = 3222,
+    IDC_APP_SCALE = 3223,
+    IDC_APP_DENSITY = 3224,
+    IDC_APP_TILE_SIZE = 3225,
+    IDC_APP_TOOLBAR_LABELS = 3226,
+    IDC_APP_NAV_PANE = 3227,
+    IDC_APP_INSP_PANE = 3228,
+    IDC_APP_FILENAME = 3229,
+    IDC_APP_MEDIA_BADGE = 3230,
+    IDC_APP_PREVIEW_META = 3231,
+    IDC_APP_CONTRAST_INFO = 3232,
 
     /* Navigation */
     IDC_NAV_SHOW_DRIVES = 3301,
@@ -59,17 +85,26 @@ enum {
     IDC_NAV_WATCH = 3308,
     IDC_NAV_RESTORE_SEL = 3309,
     IDC_NAV_HIST_LIMIT = 3310,
+    IDC_NAV_CTRL_REVEAL = 3311,
 
     /* Gallery */
+    IDC_GAL_QUALITY_PRESET = 3400,
     IDC_GAL_ANIMATE = 3401,
     IDC_GAL_FPS = 3402,
     IDC_GAL_JOBS = 3403,
     IDC_GAL_MAX_DIM = 3404,
-    IDC_GAL_LOOP_IMG = 3405,
-    IDC_GAL_PAUSE_OFF = 3406,
-    IDC_GAL_PAUSE_INACT = 3407,
-    IDC_GAL_MUTED_BADGE = 3408,
-    IDC_GAL_RESTART = 3409,
+    IDC_GAL_LOOP_MODE = 3405,
+    IDC_GAL_LOOP_BLEND = 3406,
+    IDC_GAL_MEM_MB = 3407,
+    IDC_GAL_STILL_DIM = 3408,
+    IDC_GAL_PAUSE_OFF = 3409,
+    IDC_GAL_PAUSE_INACT = 3410,
+    IDC_GAL_MUTED_BADGE = 3411,
+    IDC_GAL_RESTART = 3412,
+    IDC_GAL_AUDIO_HOVER = 3413,
+    IDC_GAL_AUDIO_VOL = 3414,
+    IDC_GAL_AUDIO_DWELL = 3415,
+    IDC_GAL_AUDIO_FADE = 3416,
 
     /* QuickLook & External Tools */
     IDC_QL_ENABLED = 3501,
@@ -150,17 +185,31 @@ static const wchar_t *kCatNames[11] = {
     L"About"
 };
 
+static const DmIconId kCatIcons[11] = {
+    DM_ICON_HOME,
+    DM_ICON_THEME,
+    DM_ICON_FOLDER,
+    DM_ICON_VIDEO,
+    DM_ICON_QUICKLOOK,
+    DM_ICON_CUSTOMIZE,
+    DM_ICON_CACHE,
+    DM_ICON_REVEAL,
+    DM_ICON_INFO,
+    DM_ICON_CONTRAST,
+    DM_ICON_APP_MARK
+};
+
 static const wchar_t *kCatSubtitles[11] = {
     L"Startup view, window restoration, confirmations, and status bar.",
-    L"Dark/light surface options, accent color, UI scaling, tile size, and pane visibility.",
-    L"Drives, network locations, hidden items, sorting, folder watching, and history limits.",
-    L"First 5-second silent inline gallery playback, bounded jobs, and frame-rate target.",
+    L"Theme presets, editable semantic colours, WCAG contrast, fonts, and Mica/Acrylic material.",
+    L"Drives, network locations, hidden items, sorting, folder watching, and Ctrl+click Explorer reveal.",
+    L"Quality presets, infinite preview loop, bounded 5s muted playback, stills, and audio hover.",
     L"Optional external QuickLook.exe, Bridge.exe, DJV player, and Everything Search paths.",
     L"Configure toolbar button order, visibility, separators, and overflow behavior.",
     L".Xcache folder-local database, app fallback cache, poster retention, and safe cleanup.",
     L"User-scoped HKCU Windows Explorer right-click 'Bookmark in Dynamic Media' menu.",
-    L"Read-only reference of focus-aware Dynamic Media navigation and preview shortcuts.",
-    L"Decoder versions, live worker queue, cache state, diagnostic summary, and resets.",
+    L"Read-only reference of focus-aware Dynamic Media navigation, drag-and-drop, and preview shortcuts.",
+    L"Decoder versions, scheduler memory reservations, resampler version, DWM material, and resets.",
     L"Dynamic Media native ISO C17 architecture, license credits, and optional integrations."
 };
 
@@ -172,6 +221,9 @@ typedef struct DmShortcutRow {
 static const DmShortcutRow kShortcuts[] = {
     { L"Space",      L"QuickLook/Bridge full preview for selected file (gallery focused)" },
     { L"Esc",        L"Close dialog, cancel address editing, or clear search focus" },
+    { L"Ctrl+Click", L"Reveal clicked card in Windows File Explorer (or toggle selection if disabled)" },
+    { L"Shift+Click",L"Select contiguous range of cards in gallery" },
+    { L"Drag Card",  L"Drag selected media file(s) out into external Windows apps (Copy/Reference)" },
     { L"Alt+Left",   L"Navigate Back in folder history" },
     { L"Alt+Right",  L"Navigate Forward in folder history" },
     { L"Alt+Up",     L"Open parent folder" },
@@ -181,13 +233,14 @@ static const DmShortcutRow kShortcuts[] = {
     { L"F5",         L"Refresh current folder and preserve selected path" },
     { L"Ctrl+,",     L"Open Settings window" },
     { L"Arrows",     L"Move selection across gallery grid cards" },
-    { L"Enter",      L"Open selected folder, or trigger default preview on selected file" }
+    { L"Enter",      L"Open selected folder, or trigger QuickLook on selected file" }
 };
 
 typedef struct DmSettingsDlgState {
     DmDialogsHost host;
     HWND hwnd;
     HWND cat_list;
+    HWND content_pane;
     HFONT font_ui;
     HFONT font_title;
     HFONT font_mono;
@@ -197,11 +250,19 @@ typedef struct DmSettingsDlgState {
 
     DmSettings draft;
     DmSettings revert_snapshot;
+    DmThemePalette preview_palette;
     DmSettingsCategory active_cat;
     bool applied_unpersisted;
     bool saving_done;
+    bool syncing_controls;
 
-    HWND page_controls[48];
+    int content_scroll_y;
+    int content_total_h;
+    int preview_box_top;
+    int swatch_top;
+    RECT swatch_rects[5];
+
+    HWND page_controls[80];
     int page_control_count;
 } DmSettingsDlgState;
 
@@ -214,15 +275,61 @@ static void dlg_u8_to_w(const char *s, wchar_t *out, int cap) {
 
 static void dlg_w_to_u8(const wchar_t *w, char *out, int cap) {
     if (!out || cap <= 0) return;
-    out[0] = '\0';
+    out[0] = L'\0';
     if (!w || !*w) return;
     WideCharToMultiByte(CP_UTF8, 0, w, -1, out, cap, NULL, NULL);
 }
 
 static int s_px(HWND hwnd, int dip) {
-    UINT dpi = GetDpiForWindow(hwnd);
+    UINT dpi = hwnd ? GetDpiForWindow(hwnd) : 96;
     if (dpi == 0) dpi = 96;
     return MulDiv(dip, (int)dpi, 96);
+}
+
+static COLORREF cr_rgb(uint32_t rgb) {
+    return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+}
+
+static void refresh_dlg_theme_resources(DmSettingsDlgState *st) {
+    dm_theme_resolve_palette(&st->draft, &st->preview_palette);
+    if (st->brush_bg) DeleteObject(st->brush_bg);
+    if (st->brush_panel) DeleteObject(st->brush_panel);
+    if (st->brush_ctrl) DeleteObject(st->brush_ctrl);
+    st->brush_bg = CreateSolidBrush(cr_rgb(st->preview_palette.window_bg));
+    st->brush_panel = CreateSolidBrush(cr_rgb(st->preview_palette.surface_1));
+    st->brush_ctrl = CreateSolidBrush(cr_rgb(st->preview_palette.surface_2));
+}
+
+static void sync_custom_hexes_from_palette(DmSettings *d, const DmThemePalette *pal) {
+    if (!d || !pal) return;
+    dm_theme_format_hex_rgb(pal->window_bg, d->custom_bg_hex, sizeof(d->custom_bg_hex));
+    dm_theme_format_hex_rgb(pal->surface_1, d->custom_surface1_hex, sizeof(d->custom_surface1_hex));
+    dm_theme_format_hex_rgb(pal->surface_2, d->custom_surface2_hex, sizeof(d->custom_surface2_hex));
+    dm_theme_format_hex_rgb(pal->surface_3, d->custom_surface3_hex, sizeof(d->custom_surface3_hex));
+    dm_theme_format_hex_rgb(pal->border, d->custom_border_hex, sizeof(d->custom_border_hex));
+    dm_theme_format_hex_rgb(pal->accent, d->custom_accent_hex, sizeof(d->custom_accent_hex));
+    dm_theme_format_hex_rgb(pal->accent, d->accent_color, sizeof(d->accent_color));
+}
+
+static void update_pane_scrollbar(DmSettingsDlgState *st) {
+    if (!st || !st->content_pane) return;
+    RECT prc;
+    GetClientRect(st->content_pane, &prc);
+    int view_h = prc.bottom - prc.top;
+    if (view_h < 1) view_h = 1;
+    int max_scroll = (st->content_total_h > view_h) ? (st->content_total_h - view_h) : 0;
+    if (st->content_scroll_y > max_scroll) st->content_scroll_y = max_scroll;
+    if (st->content_scroll_y < 0) st->content_scroll_y = 0;
+
+    SCROLLINFO si;
+    memset(&si, 0, sizeof(si));
+    si.cbSize = sizeof(si);
+    si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    si.nMin = 0;
+    si.nMax = st->content_total_h > 0 ? st->content_total_h - 1 : 0;
+    si.nPage = (UINT)view_h;
+    si.nPos = st->content_scroll_y;
+    SetScrollInfo(st->content_pane, SB_VERT, &si, TRUE);
 }
 
 static void destroy_page_controls(DmSettingsDlgState *st) {
@@ -251,15 +358,15 @@ static HWND add_ctrl(
         cls,
         text,
         WS_CHILD | WS_VISIBLE | style,
-        x, y, w, h,
-        st->hwnd,
+        x, y - st->content_scroll_y, w, h,
+        st->content_pane,
         (HMENU)(INT_PTR)id,
         st->host.hinstance,
         NULL
     );
     if (c) {
         SendMessageW(c, WM_SETFONT, (WPARAM)(mono ? st->font_mono : st->font_ui), TRUE);
-        if (st->page_control_count < 48) {
+        if (st->page_control_count < 80) {
             st->page_controls[st->page_control_count++] = c;
         }
     }
@@ -286,14 +393,14 @@ static HWND add_combo(DmSettingsDlgState *st, int id, int x, int y, int w, int h
 }
 
 static void populate_shortcuts_list(DmSettingsDlgState *st, const wchar_t *filter) {
-    HWND lb = GetDlgItem(st->hwnd, IDC_KEY_LIST);
+    HWND lb = GetDlgItem(st->content_pane, IDC_KEY_LIST);
     if (!lb) return;
     SendMessageW(lb, LB_RESETCONTENT, 0, 0);
     char f_u8[128] = "";
     if (filter && *filter) dlg_w_to_u8(filter, f_u8, sizeof(f_u8));
     for (size_t i = 0; i < sizeof(kShortcuts) / sizeof(kShortcuts[0]); ++i) {
         wchar_t line[256];
-        _snwprintf(line, 256, L"%-12ls  —  %ls", kShortcuts[i].keys, kShortcuts[i].action);
+        _snwprintf(line, 256, L"%-13ls  -  %ls", kShortcuts[i].keys, kShortcuts[i].action);
         if (f_u8[0]) {
             char line_u8[256];
             dlg_w_to_u8(line, line_u8, sizeof(line_u8));
@@ -304,7 +411,7 @@ static void populate_shortcuts_list(DmSettingsDlgState *st, const wchar_t *filte
 }
 
 static void refresh_cache_stats_label(DmSettingsDlgState *st) {
-    HWND lbl = GetDlgItem(st->hwnd, IDC_CAC_STATS);
+    HWND lbl = GetDlgItem(st->content_pane, IDC_CAC_STATS);
     if (!lbl || !st->host.db) return;
     DmCacheStats stats;
     dm_db_get_cache_stats(st->host.db, &stats);
@@ -315,7 +422,7 @@ static void refresh_cache_stats_label(DmSettingsDlgState *st) {
     _snwprintf(
         msg,
         512,
-        L"Path: %ls  |  Thumbs: %lld  |  Size: %.2f MB  |  Bookmarks: %lld",
+        L"App DB: %ls  |  Thumbs: %lld  |  Size: %.2f MB  |  Bookmarks: %lld",
         wroot,
         (long long)stats.entry_count,
         mb,
@@ -324,21 +431,38 @@ static void refresh_cache_stats_label(DmSettingsDlgState *st) {
     SetWindowTextW(lbl, msg);
 }
 
+static void update_contrast_status_label(DmSettingsDlgState *st) {
+    HWND lbl = GetDlgItem(st->content_pane, IDC_APP_CONTRAST_INFO);
+    if (!lbl) return;
+    dm_theme_resolve_palette(&st->draft, &st->preview_palette);
+    double ratio = dm_theme_contrast_ratio(st->preview_palette.text_primary, st->preview_palette.surface_2);
+    bool low = (ratio < 4.5);
+    wchar_t buf[192];
+    _snwprintf(buf, 192,
+               L"Contrast (Card Text / Card Bg): %.2f:1  %ls",
+               ratio,
+               low ? L"[LOW CONTRAST < 4.5:1 - Switch Text Mode to Auto recommended]" : L"[WCAG AA Pass]");
+    SetWindowTextW(lbl, buf);
+}
+
 static void build_category_page(DmSettingsDlgState *st) {
+    st->syncing_controls = true;
     destroy_page_controls(st);
     RECT rc;
-    GetClientRect(st->hwnd, &rc);
-    int left = s_px(st->hwnd, 232);
-    int top = s_px(st->hwnd, 76);
-    int col_w = rc.right - left - s_px(st->hwnd, 20);
-    if (col_w < s_px(st->hwnd, 260)) col_w = s_px(st->hwnd, 260);
-    int row_h = s_px(st->hwnd, 28);
+    GetClientRect(st->content_pane, &rc);
+    int left = s_px(st->hwnd, 12);
+    int col_w = (rc.right - rc.left) - left * 2 - s_px(st->hwnd, 6);
+    if (col_w < s_px(st->hwnd, 320)) col_w = s_px(st->hwnd, 320);
+    int row_h = s_px(st->hwnd, 26);
     int gap = s_px(st->hwnd, 6);
-    int lbl_w = s_px(st->hwnd, 190);
+    int lbl_w = s_px(st->hwnd, 195);
     int ctrl_x = left + lbl_w + s_px(st->hwnd, 10);
-    int ctrl_w = col_w - lbl_w - s_px(st->hwnd, 12);
-    int y = top;
+    int ctrl_w = col_w - lbl_w - s_px(st->hwnd, 10);
+    int y = s_px(st->hwnd, 8);
     const DmSettings *d = &st->draft;
+
+    st->preview_box_top = -1;
+    st->swatch_top = -1;
 
     switch (st->active_cat) {
         case DM_SCAT_GENERAL: {
@@ -354,21 +478,43 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_checkbox(st, IDC_GEN_CONFIRM_BOOKMARK, L"Confirm before removing bookmark", left, y, col_w, row_h, d->confirm_remove_bookmark); y += row_h + 4;
             add_checkbox(st, IDC_GEN_SINGLE_CLICK, L"Single-click to open folders (default: double-click)", left, y, col_w, row_h, d->single_click_folder); y += row_h + 4;
             add_checkbox(st, IDC_GEN_STATUS_BAR, L"Show bottom status bar", left, y, col_w, row_h, d->show_status_bar);
+            y += row_h + 12;
             break;
         }
+
         case DM_SCAT_APPEARANCE: {
-            static const wchar_t *kThemes[] = { L"Dark", L"System", L"Light" };
-            static const wchar_t *kAccents[] = { L"Blue (#3B82F6)", L"Emerald (#34D399)", L"Amber (#F5BB24)", L"Violet (#8B5CF6)", L"Rose (#F43F5E)" };
+            static const wchar_t *kPresets[] = {
+                L"Graphite Studio (Neutral Dark)",
+                L"Arctic Slate (Soft Light)",
+                L"Carbon Cyan (Deep Studio Dark)",
+                L"Forest Night (Botanical Dark)",
+                L"Warm Sand (Editorial Light)",
+                L"Custom Palette"
+            };
+            static const wchar_t *kTextModes[] = { L"Auto (Best Contrast)", L"Light Text", L"Dark Text", L"Custom Hex" };
+            static const wchar_t *kIconModes[] = { L"Auto", L"Match Text", L"Custom Hex" };
+            static const wchar_t *kFonts[] = {
+                L"Windows Fluent (Segoe UI Variable)",
+                L"Classic Windows (Segoe UI)",
+                L"Compact Studio",
+                L"Custom"
+            };
+            static const wchar_t *kMatModes[] = {
+                L"Solid (Standard)",
+                L"Mica (Win11 Chrome)",
+                L"Acrylic (Translucent Chrome)",
+                L"Tinted Solid"
+            };
+            static const wchar_t *kMatScopes[] = {
+                L"Window Chrome",
+                L"Toolbar & Location Chrome",
+                L"Navigation & Inspector Panels",
+                L"Transient Surfaces"
+            };
             static const wchar_t *kScales[] = { L"System DPI", L"100%", L"125%", L"150%", L"200%" };
             static const wchar_t *kDensity[] = { L"Comfortable", L"Compact" };
             static const wchar_t *kTiles[] = { L"Small", L"Medium", L"Large", L"Auto" };
             static const wchar_t *kLabels[] = { L"Automatic", L"Icons only", L"Icons and text" };
-
-            int acc_idx = 0;
-            if (dm_strcasecmp_ascii(d->accent_color, "emerald") == 0) acc_idx = 1;
-            else if (dm_strcasecmp_ascii(d->accent_color, "amber") == 0) acc_idx = 2;
-            else if (dm_strcasecmp_ascii(d->accent_color, "violet") == 0) acc_idx = 3;
-            else if (dm_strcasecmp_ascii(d->accent_color, "rose") == 0) acc_idx = 4;
 
             int sc_idx = 0;
             if (d->ui_scale_pct == 100) sc_idx = 1;
@@ -376,10 +522,108 @@ static void build_category_page(DmSettingsDlgState *st) {
             else if (d->ui_scale_pct == 150) sc_idx = 3;
             else if (d->ui_scale_pct == 200) sc_idx = 4;
 
-            add_ctrl(st, L"STATIC", L"Theme:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
-            add_combo(st, IDC_APP_THEME, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kThemes, 3, (int)d->theme); y += row_h + 4;
-            add_ctrl(st, L"STATIC", L"Accent color:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
-            add_combo(st, IDC_APP_ACCENT, ctrl_x, y, ctrl_w, s_px(st->hwnd, 140), kAccents, 5, acc_idx); y += row_h + 4;
+            add_ctrl(st, L"STATIC", L"Theme preset:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_APP_PRESET, ctrl_x, y, ctrl_w, s_px(st->hwnd, 160), kPresets, 6, (int)d->theme_preset);
+            y += row_h + 6;
+
+            /* Swatch click area painted in WM_PAINT */
+            st->swatch_top = y;
+            int sw_h = s_px(st->hwnd, 36);
+            int sw_gap = s_px(st->hwnd, 6);
+            int sw_w = (col_w - sw_gap * 4) / 5;
+            for (int i = 0; i < 5; ++i) {
+                st->swatch_rects[i].left = left + i * (sw_w + sw_gap);
+                st->swatch_rects[i].top = y;
+                st->swatch_rects[i].right = st->swatch_rects[i].left + sw_w;
+                st->swatch_rects[i].bottom = y + sw_h;
+            }
+            y += sw_h + 8;
+
+            /* Live preview card region painted in WM_PAINT */
+            st->preview_box_top = y;
+            y += s_px(st->hwnd, 76);
+
+            add_ctrl(st, L"STATIC", L"Contrast check...", SS_LEFT | SS_CENTERIMAGE, left, y, col_w, row_h, IDC_APP_CONTRAST_INFO, true);
+            y += row_h + 6;
+
+            /* Editable semantic colours */
+            int pick_w = s_px(st->hwnd, 76);
+            int hex_w = ctrl_w - pick_w - s_px(st->hwnd, 8);
+            struct { const wchar_t *lbl; uint32_t rgb; int eid; int bid; } col_rows[] = {
+                { L"Window bg (#HEX):", st->preview_palette.window_bg, IDC_APP_WIN_HEX, IDC_APP_WIN_PICK },
+                { L"Panel bg (#HEX):",  st->preview_palette.surface_1, IDC_APP_PANEL_HEX, IDC_APP_PANEL_PICK },
+                { L"Card bg (#HEX):",   st->preview_palette.surface_2, IDC_APP_CARD_HEX, IDC_APP_CARD_PICK },
+                { L"Accent (#HEX):",    st->preview_palette.accent,    IDC_APP_ACCENT_HEX, IDC_APP_ACCENT_PICK }
+            };
+            for (int i = 0; i < 4; ++i) {
+                char hexbuf[16];
+                dm_theme_format_hex_rgb(col_rows[i].rgb, hexbuf, sizeof(hexbuf));
+                wchar_t whex[16];
+                dlg_u8_to_w(hexbuf, whex, 16);
+                add_ctrl(st, L"STATIC", col_rows[i].lbl, SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", whex, WS_BORDER | ES_UPPERCASE | ES_AUTOHSCROLL | WS_TABSTOP, ctrl_x, y + 2, hex_w, row_h - 4, col_rows[i].eid, true);
+                add_ctrl(st, L"BUTTON", L"Pick...", BS_PUSHBUTTON | WS_TABSTOP, ctrl_x + hex_w + 6, y + 1, pick_w, row_h - 2, col_rows[i].bid, false);
+                y += row_h + 4;
+            }
+
+            add_ctrl(st, L"STATIC", L"Text colour mode:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_APP_TEXT_MODE, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kTextModes, 4, (int)d->text_colour_mode);
+            y += row_h + 4;
+            {
+                wchar_t whex[16];
+                dlg_u8_to_w(d->text_primary_custom_hex, whex, 16);
+                add_ctrl(st, L"STATIC", L"Custom text (#HEX):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", whex, WS_BORDER | ES_UPPERCASE | WS_TABSTOP, ctrl_x, y + 2, hex_w, row_h - 4, IDC_APP_TEXT_HEX, true);
+                add_ctrl(st, L"BUTTON", L"Pick...", BS_PUSHBUTTON | WS_TABSTOP, ctrl_x + hex_w + 6, y + 1, pick_w, row_h - 2, IDC_APP_TEXT_PICK, false);
+                y += row_h + 4;
+            }
+
+            add_ctrl(st, L"STATIC", L"Icon colour mode:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_APP_ICON_MODE, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kIconModes, 3, (int)d->icon_colour_mode);
+            y += row_h + 4;
+            {
+                wchar_t whex[16];
+                dlg_u8_to_w(d->icon_custom_hex, whex, 16);
+                add_ctrl(st, L"STATIC", L"Custom icon (#HEX):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", whex, WS_BORDER | ES_UPPERCASE | WS_TABSTOP, ctrl_x, y + 2, hex_w, row_h - 4, IDC_APP_ICON_HEX, true);
+                add_ctrl(st, L"BUTTON", L"Pick...", BS_PUSHBUTTON | WS_TABSTOP, ctrl_x + hex_w + 6, y + 1, pick_w, row_h - 2, IDC_APP_ICON_PICK, false);
+                y += row_h + 6;
+            }
+
+            /* Typography */
+            add_ctrl(st, L"STATIC", L"Font profile:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_APP_FONT_PROFILE, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kFonts, 4, (int)d->font_profile);
+            y += row_h + 4;
+            {
+                wchar_t sbuf[16];
+                _snwprintf(sbuf, 16, L"%d", d->font_size_pct);
+                add_ctrl(st, L"STATIC", L"Font scale % (90-130):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", sbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_APP_FONT_SCALE, true);
+                add_checkbox(st, IDC_APP_FONT_BOLD, L"Bold UI & card labels", ctrl_x + s_px(st->hwnd, 102), y, ctrl_w - s_px(st->hwnd, 102), row_h, d->font_bold_ui);
+                y += row_h + 6;
+            }
+
+            /* Surface Material */
+            bool mat_ok = dm_theme_probe_dwm_backdrop_support();
+            add_checkbox(st, IDC_APP_MAT_ENABLE,
+                         mat_ok ? L"Enable Windows surface backdrop material (Mica/Acrylic supported)" : L"Enable surface backdrop material (Solid fallback on this Windows build)",
+                         left, y, col_w, row_h, d->material_enabled);
+            y += row_h + 4;
+            add_ctrl(st, L"STATIC", L"Surface material:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_APP_MAT_MODE, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kMatModes, 4, (int)d->material_mode);
+            y += row_h + 4;
+            add_ctrl(st, L"STATIC", L"Material scope:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_APP_MAT_SCOPE, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kMatScopes, 4, (int)d->material_scope);
+            y += row_h + 4;
+            {
+                wchar_t obuf[16];
+                _snwprintf(obuf, 16, L"%d", d->material_tint_opacity_pct);
+                add_ctrl(st, L"STATIC", L"Material tint opacity % (0-95):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", obuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_APP_MAT_OPACITY, true);
+                y += row_h + 6;
+            }
+
+            /* Existing UI scale / density / tile / panes */
             add_ctrl(st, L"STATIC", L"UI scale:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_combo(st, IDC_APP_SCALE, ctrl_x, y, ctrl_w, s_px(st->hwnd, 140), kScales, 5, sc_idx); y += row_h + 4;
             add_ctrl(st, L"STATIC", L"Layout density:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
@@ -395,8 +639,12 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_checkbox(st, IDC_APP_FILENAME, L"Show card filename", left, y, half, row_h, d->show_filename);
             add_checkbox(st, IDC_APP_MEDIA_BADGE, L"Show media-type badge", left + half + 8, y, half, row_h, d->show_media_badge); y += row_h + 2;
             add_checkbox(st, IDC_APP_PREVIEW_META, L"Show preview metadata", left, y, col_w, row_h, d->show_preview_meta);
+            y += row_h + 12;
+
+            update_contrast_status_label(st);
             break;
         }
+
         case DM_SCAT_NAVIGATION: {
             static const wchar_t *kSortKeys[] = { L"Name", L"Type", L"Date modified", L"Size" };
             static const wchar_t *kSortDirs[] = { L"Ascending", L"Descending" };
@@ -406,7 +654,8 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_checkbox(st, IDC_NAV_SHOW_FOLDERS, L"Show subfolders inside central gallery", left, y, col_w, row_h, d->show_folders_in_gallery); y += row_h + 2;
             add_checkbox(st, IDC_NAV_FOLDERS_FIRST, L"Keep folders sorted before media files", left, y, col_w, row_h, d->folders_first); y += row_h + 2;
             add_checkbox(st, IDC_NAV_WATCH, L"Watch active folder live (ReadDirectoryChangesW)", left, y, col_w, row_h, d->watch_current_folder); y += row_h + 2;
-            add_checkbox(st, IDC_NAV_RESTORE_SEL, L"Restore selected item after Refresh", left, y, col_w, row_h, d->restore_selection_refresh); y += row_h + 6;
+            add_checkbox(st, IDC_NAV_RESTORE_SEL, L"Restore selected item after Refresh", left, y, col_w, row_h, d->restore_selection_refresh); y += row_h + 2;
+            add_checkbox(st, IDC_NAV_CTRL_REVEAL, L"Ctrl+click card reveals original item in File Explorer", left, y, col_w, row_h, d->ctrl_click_reveals_explorer); y += row_h + 6;
 
             add_ctrl(st, L"STATIC", L"Sort by:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_combo(st, IDC_NAV_SORT_BY, ctrl_x, y, ctrl_w, s_px(st->hwnd, 140), kSortKeys, 4, (int)d->sort_by); y += row_h + 4;
@@ -417,34 +666,84 @@ static void build_category_page(DmSettingsDlgState *st) {
             _snwprintf(hbuf, 32, L"%d", d->history_limit);
             add_ctrl(st, L"STATIC", L"History limit (5-100):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_ctrl(st, L"EDIT", hbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 100), row_h - 4, IDC_NAV_HIST_LIMIT, true);
+            y += row_h + 12;
             break;
         }
+
         case DM_SCAT_GALLERY: {
-            static const wchar_t *kFps[] = { L"12 fps", L"15 fps (Recommended)", L"24 fps" };
-            static const wchar_t *kJobs[] = { L"1 job", L"2 jobs", L"4 jobs (Default)", L"6 jobs" };
-            static const wchar_t *kDim[] = { L"240 px", L"320 px (Default)", L"480 px" };
+            static const wchar_t *kQPresets[] = {
+                L"Efficient (12 fps, 1 job, 240 px, 48 MB)",
+                L"Balanced (15 fps, 2 jobs, 320 px, 96 MB)",
+                L"High (24 fps, 1 job, 480 px, 128 MB)",
+                L"Custom"
+            };
+            static const wchar_t *kFps[] = { L"12 fps", L"15 fps", L"24 fps" };
+            static const wchar_t *kJobs[] = { L"1 job", L"2 jobs", L"3 jobs", L"4 jobs" };
+            static const wchar_t *kDim[] = { L"240 px", L"320 px", L"480 px" };
+            static const wchar_t *kStillDim[] = { L"1024 px", L"1280 px", L"2048 px" };
+            static const wchar_t *kLoops[] = {
+                L"Source (Video holds 5s end; Anim obeys file)",
+                L"Loop 5s segment",
+                L"Infinite (Repeat cached frames forever)",
+                L"Off (Hold first frame)"
+            };
             int fps_i = (d->target_fps == 12) ? 0 : (d->target_fps == 24 ? 2 : 1);
-            int job_i = (d->concurrent_jobs == 1) ? 0 : (d->concurrent_jobs == 2 ? 1 : (d->concurrent_jobs == 6 ? 3 : 2));
+            int job_i = (d->concurrent_jobs >= 1 && d->concurrent_jobs <= 4) ? (d->concurrent_jobs - 1) : 1;
             int dim_i = (d->max_preview_dim == 240) ? 0 : (d->max_preview_dim == 480 ? 2 : 1);
+            int still_i = (d->selected_still_max_dim == 1024) ? 0 : (d->selected_still_max_dim == 2048 ? 2 : 1);
+
+            add_ctrl(st, L"STATIC", L"Quality preset:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_GAL_QUALITY_PRESET, ctrl_x, y, ctrl_w, s_px(st->hwnd, 140), kQPresets, 4, (int)d->quality_preset);
+            y += row_h + 6;
 
             add_checkbox(st, IDC_GAL_ANIMATE, L"Animate eligible gallery items in viewport", left, y, col_w, row_h, d->animate_eligible); y += row_h + 4;
-            add_ctrl(st, L"STATIC", L"Preview segment duration:  5 seconds (Fixed product contract)", SS_LEFT | SS_CENTERIMAGE, left, y, col_w, row_h, 0, true); y += row_h + 2;
-            add_ctrl(st, L"STATIC", L"Gallery preview audio:     Always muted (No audio stream decoded)", SS_LEFT | SS_CENTERIMAGE, left, y, col_w, row_h, 0, true); y += row_h + 6;
+            add_ctrl(st, L"STATIC", L"Video contract: 5-second max segment, ALWAYS muted in gallery", SS_LEFT | SS_CENTERIMAGE, left, y, col_w, row_h, 0, true); y += row_h + 6;
+
+            add_ctrl(st, L"STATIC", L"Loop mode:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_GAL_LOOP_MODE, ctrl_x, y, ctrl_w, s_px(st->hwnd, 140), kLoops, 4, (int)d->loop_mode); y += row_h + 4;
+            add_checkbox(st, IDC_GAL_LOOP_BLEND, L"Smooth loop boundary blend (250 ms)", left, y, col_w, row_h, d->blend_loop_boundary); y += row_h + 4;
 
             add_ctrl(st, L"STATIC", L"Target preview rate:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_combo(st, IDC_GAL_FPS, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kFps, 3, fps_i); y += row_h + 4;
             add_ctrl(st, L"STATIC", L"Concurrent preview jobs:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_combo(st, IDC_GAL_JOBS, ctrl_x, y, ctrl_w, s_px(st->hwnd, 140), kJobs, 4, job_i); y += row_h + 4;
-            add_ctrl(st, L"STATIC", L"Maximum preview edge:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
-            add_combo(st, IDC_GAL_MAX_DIM, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kDim, 3, dim_i); y += row_h + 6;
+            add_ctrl(st, L"STATIC", L"Preview max edge:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_GAL_MAX_DIM, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kDim, 3, dim_i); y += row_h + 4;
+            add_ctrl(st, L"STATIC", L"Selected still max edge:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_GAL_STILL_DIM, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kStillDim, 3, still_i); y += row_h + 4;
+            {
+                wchar_t mbuf[24];
+                _snwprintf(mbuf, 24, L"%d", d->preview_memory_mb);
+                add_ctrl(st, L"STATIC", L"Preview memory cap (MB):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", mbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 100), row_h - 4, IDC_GAL_MEM_MB, true);
+                y += row_h + 6;
+            }
 
-            add_checkbox(st, IDC_GAL_LOOP_IMG, L"Loop animated images (GIF/WebP/APNG; videos never loop)", left, y, col_w, row_h, d->loop_animated_images); y += row_h + 2;
-            add_checkbox(st, IDC_GAL_PAUSE_OFF, L"Pause and release off-screen cards", left, y, col_w, row_h, d->pause_offscreen); y += row_h + 2;
+            add_checkbox(st, IDC_GAL_PAUSE_OFF, L"Pause and release off-screen cards when over memory budget", left, y, col_w, row_h, d->pause_offscreen); y += row_h + 2;
             add_checkbox(st, IDC_GAL_PAUSE_INACT, L"Pause gallery playback when window is inactive/minimized", left, y, col_w, row_h, d->pause_inactive); y += row_h + 2;
-            add_checkbox(st, IDC_GAL_MUTED_BADGE, L"Show muted badge on video cards", left, y, col_w, row_h, d->show_muted_badge); y += row_h + 2;
-            add_checkbox(st, IDC_GAL_RESTART, L"Restart 5s segment from 0 when card re-enters view", left, y, col_w, row_h, d->restart_on_reenter);
+            add_checkbox(st, IDC_GAL_MUTED_BADGE, L"Show MUTED badge on video cards", left, y, col_w, row_h, d->show_muted_badge); y += row_h + 2;
+            add_checkbox(st, IDC_GAL_RESTART, L"Restart 5s segment from 0 when card re-enters view", left, y, col_w, row_h, d->restart_on_reenter); y += row_h + 8;
+
+            /* Audio Hover Preview (audio files only) */
+            add_checkbox(st, IDC_GAL_AUDIO_HOVER, L"Enable audio hover playback (Audio files only, 5s max)", left, y, col_w, row_h, d->audio_hover_preview_enabled); y += row_h + 4;
+            {
+                wchar_t vbuf[16], dbuf[16], fbuf[16];
+                _snwprintf(vbuf, 16, L"%d", d->audio_preview_volume_pct);
+                _snwprintf(dbuf, 16, L"%d", d->audio_hover_delay_ms);
+                _snwprintf(fbuf, 16, L"%d", d->audio_stop_fade_ms);
+                add_ctrl(st, L"STATIC", L"Audio default volume %:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", vbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_GAL_AUDIO_VOL, true);
+                y += row_h + 4;
+                add_ctrl(st, L"STATIC", L"Audio hover dwell (ms):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", dbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_GAL_AUDIO_DWELL, true);
+                y += row_h + 4;
+                add_ctrl(st, L"STATIC", L"Audio stop fade (ms):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", fbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_GAL_AUDIO_FADE, true);
+                y += row_h + 12;
+            }
             break;
         }
+
         case DM_SCAT_QUICKLOOK: {
             static const wchar_t *kMethods[] = { L"Automatic (Prefer Bridge)", L"Bridge.exe helper", L"QuickLook.exe direct" };
             wchar_t wql[DM_MAX_PATH], wbr[DM_MAX_PATH], wdjv[DM_MAX_PATH], wev[DM_MAX_PATH];
@@ -487,8 +786,10 @@ static void build_category_page(DmSettingsDlgState *st) {
             y += row_h + 8;
 
             add_ctrl(st, L"STATIC", L"Spacebar triggers QuickLook. DJV & Everything appear in the Inspector & card context menu.", SS_LEFT, left, y, col_w, row_h * 2, IDC_QL_STATUS, false);
+            y += row_h * 2 + 8;
             break;
         }
+
         case DM_SCAT_TOOLBAR: {
             char csv[512] = "";
             dm_toolbar_serialize_layout(d->toolbar_items, d->toolbar_count, csv, sizeof(csv));
@@ -500,8 +801,10 @@ static void build_category_page(DmSettingsDlgState *st) {
             y += row_h * 3 + 12;
             add_ctrl(st, L"BUTTON", L"Customize Toolbar...", BS_PUSHBUTTON | WS_TABSTOP, left, y, s_px(st->hwnd, 180), s_px(st->hwnd, 32), IDC_TB_OPEN_DLG, false);
             add_ctrl(st, L"BUTTON", L"Restore Default Order", BS_PUSHBUTTON | WS_TABSTOP, left + s_px(st->hwnd, 194), y, s_px(st->hwnd, 180), s_px(st->hwnd, 32), IDC_TB_RESTORE, false);
+            y += s_px(st->hwnd, 42);
             break;
         }
+
         case DM_SCAT_CACHE: {
             static const wchar_t *kModes[] = { L"Automatic (Folder .Xcache w/ app fallback)", L"Portable (./.xcache beside EXE)" };
             add_ctrl(st, L"STATIC", L"Cache mode:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
@@ -519,9 +822,11 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_ctrl(st, L"STATIC", L"Loading .xcache stats...", SS_LEFT, left, y, col_w, row_h * 2, IDC_CAC_STATS, true); y += row_h * 2 + 8;
             add_ctrl(st, L"BUTTON", L"Clear Thumbnail Cache", BS_PUSHBUTTON | WS_TABSTOP, left, y, s_px(st->hwnd, 170), s_px(st->hwnd, 32), IDC_CAC_CLEAR_BTN, false);
             add_ctrl(st, L"BUTTON", L"Open Cache Folder", BS_PUSHBUTTON | WS_TABSTOP, left + s_px(st->hwnd, 184), y, s_px(st->hwnd, 160), s_px(st->hwnd, 32), IDC_CAC_OPEN_BTN, false);
+            y += s_px(st->hwnd, 42);
             refresh_cache_stats_label(st);
             break;
         }
+
         case DM_SCAT_EXPLORER: {
             bool installed = dm_shell_is_context_menu_installed();
             add_ctrl(st, L"STATIC",
@@ -533,37 +838,43 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_ctrl(st, L"STATIC", L"Context menu label (read-only):  Bookmark in Dynamic Media", SS_LEFT | SS_CENTERIMAGE, left, y, col_w, row_h, 0, true);
             y += row_h + 10;
             add_ctrl(st, L"BUTTON", L"Repair HKCU Integration", BS_PUSHBUTTON | WS_TABSTOP, left, y, s_px(st->hwnd, 190), s_px(st->hwnd, 32), IDC_EXP_REPAIR, false);
+            y += s_px(st->hwnd, 42);
             break;
         }
+
         case DM_SCAT_SHORTCUTS: {
             add_ctrl(st, L"STATIC", L"Filter shortcuts:", SS_LEFT | SS_CENTERIMAGE, left, y, s_px(st->hwnd, 120), row_h, 0, false);
             add_ctrl(st, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, left + s_px(st->hwnd, 126), y + 2, col_w - s_px(st->hwnd, 130), row_h - 4, IDC_KEY_SEARCH, false);
             y += row_h + 8;
-            int list_h = rc.bottom - y - s_px(st->hwnd, 64);
-            if (list_h < s_px(st->hwnd, 180)) list_h = s_px(st->hwnd, 180);
+            int list_h = (rc.bottom - rc.top) - y - s_px(st->hwnd, 12);
+            if (list_h < s_px(st->hwnd, 220)) list_h = s_px(st->hwnd, 220);
             add_ctrl(st, L"LISTBOX", L"", WS_BORDER | WS_VSCROLL | LBS_NOINTEGRALHEIGHT, left, y, col_w, list_h, IDC_KEY_LIST, true);
             populate_shortcuts_list(st, L"");
+            y += list_h + 8;
             break;
         }
+
         case DM_SCAT_DIAGNOSTICS: {
-            char diag[2048] = "";
+            char diag[3072] = "";
             if (st->host.on_build_diagnostics) {
                 st->host.on_build_diagnostics(diag, sizeof(diag), st->host.user_data);
             } else {
                 dm_decoder_format_versions(diag, sizeof(diag));
             }
-            wchar_t wdiag[2048];
-            dlg_u8_to_w(diag, wdiag, 2048);
-            int box_h = rc.bottom - y - s_px(st->hwnd, 110);
-            if (box_h < s_px(st->hwnd, 160)) box_h = s_px(st->hwnd, 160);
+            wchar_t wdiag[3072];
+            dlg_u8_to_w(diag, wdiag, 3072);
+            int box_h = (rc.bottom - rc.top) - y - s_px(st->hwnd, 48);
+            if (box_h < s_px(st->hwnd, 220)) box_h = s_px(st->hwnd, 220);
             add_ctrl(st, L"EDIT", wdiag, WS_BORDER | ES_MULTILINE | ES_READONLY | WS_VSCROLL, left, y, col_w, box_h, IDC_DIAG_TEXT, true);
             y += box_h + 10;
             int bw = s_px(st->hwnd, 170);
             add_ctrl(st, L"BUTTON", L"Copy Summary", BS_PUSHBUTTON | WS_TABSTOP, left, y, bw - 20, s_px(st->hwnd, 30), IDC_DIAG_COPY, false);
             add_ctrl(st, L"BUTTON", L"Reset App Layout", BS_PUSHBUTTON | WS_TABSTOP, left + bw - 10, y, bw - 10, s_px(st->hwnd, 30), IDC_DIAG_RESET_LAYOUT, false);
             add_ctrl(st, L"BUTTON", L"Restore Preferences", BS_PUSHBUTTON | WS_TABSTOP, left + bw * 2 - 10, y, bw, s_px(st->hwnd, 30), IDC_DIAG_RESTORE_PREFS, false);
+            y += s_px(st->hwnd, 40);
             break;
         }
+
         case DM_SCAT_ABOUT: {
             char vers[512];
             dm_decoder_format_versions(vers, sizeof(vers));
@@ -574,126 +885,226 @@ static void build_category_page(DmSettingsDlgState *st) {
                 about,
                 2048,
                 L"Dynamic Media %hs (Windows x64 Native ISO C17)\r\n\r\n"
-                L"A responsive native Win32 media browser with SQLite .xcache poster caching, "
-                L"ReadDirectoryChangesW live in-place updates, bounded 5-second silent gallery previews, "
-                L"and optional external QuickLook Spacebar handoff.\r\n\r\n"
+                L"A responsive native Win32 media workspace with SQLite .Xcache poster caching, "
+                L"ReadDirectoryChangesW live updates, bounded 5-second muted video playback, "
+                L"hover audio preview, bidirectional OLE drag-and-drop, and optional QuickLook handoff.\r\n\r\n"
                 L"Linked Libraries:\r\n%ls\r\n\r\n"
+                L"Resampler Engine Version: v%d (Premultiplied Area + Bilinear/Lanczos)\r\n"
                 L"QuickLook Notice:\r\n"
                 L"QuickLook and Bridge are optional independent external applications (QL-Win/QuickLook) "
                 L"licensed separately and never bundled inside Dynamic Media.\r\n\r\n"
                 L"Repository: https://github.com/dvs-studio/dynamic-media",
                 DM_APP_VERSION,
-                wvers
+                wvers,
+                DM_THUMB_RESAMPLER_VERSION
             );
-            add_ctrl(st, L"EDIT", about, WS_BORDER | ES_MULTILINE | ES_READONLY | WS_VSCROLL, left, y, col_w, rc.bottom - y - s_px(st->hwnd, 64), IDC_ABOUT_TEXT, false);
+            int bh = (rc.bottom - rc.top) - y - 10;
+            if (bh < s_px(st->hwnd, 260)) bh = s_px(st->hwnd, 260);
+            add_ctrl(st, L"EDIT", about, WS_BORDER | ES_MULTILINE | ES_READONLY | WS_VSCROLL, left, y, col_w, bh, IDC_ABOUT_TEXT, false);
+            y += bh + 8;
             break;
         }
+
         default: break;
     }
+
+    st->content_total_h = y + 8;
+    update_pane_scrollbar(st);
+    st->syncing_controls = false;
 }
 
-static bool is_checked(HWND hwnd, int id) {
-    HWND c = GetDlgItem(hwnd, id);
+static bool is_checked(HWND pane, int id) {
+    HWND c = GetDlgItem(pane, id);
     return c ? (SendMessageW(c, BM_GETCHECK, 0, 0) == BST_CHECKED) : false;
 }
 
-static int combo_sel(HWND hwnd, int id) {
-    HWND c = GetDlgItem(hwnd, id);
+static int combo_sel(HWND pane, int id) {
+    HWND c = GetDlgItem(pane, id);
     return c ? (int)SendMessageW(c, CB_GETCURSEL, 0, 0) : 0;
 }
 
+static bool read_edit_hex_into_str(HWND pane, int id, char *out_hex, size_t out_cap) {
+    HWND c = GetDlgItem(pane, id);
+    if (!c || !out_hex || out_cap < 8) return false;
+    wchar_t wbuf[32] = L"";
+    GetWindowTextW(c, wbuf, 32);
+    char u8[32] = "";
+    dlg_w_to_u8(wbuf, u8, sizeof(u8));
+    uint32_t rgb = 0;
+    if (!dm_theme_parse_hex_rgb(u8, &rgb)) return false;
+    dm_theme_format_hex_rgb(rgb, out_hex, out_cap);
+    return true;
+}
+
 static void read_current_page_into_draft(DmSettingsDlgState *st) {
-    HWND h = st->hwnd;
+    if (!st || !st->content_pane || st->syncing_controls) return;
+    HWND p = st->content_pane;
     DmSettings *d = &st->draft;
+
     switch (st->active_cat) {
         case DM_SCAT_GENERAL:
-            d->startup_page = (combo_sel(h, IDC_GEN_STARTUP) == 1) ? DM_STARTUP_LAST_FOLDER : DM_STARTUP_QUICK_ACCESS;
-            d->remember_last_folder = is_checked(h, IDC_GEN_REMEMBER_LAST);
-            d->restore_window_geometry = is_checked(h, IDC_GEN_RESTORE_GEOM);
-            d->start_maximized = is_checked(h, IDC_GEN_START_MAX);
-            d->confirm_clear_cache = is_checked(h, IDC_GEN_CONFIRM_CACHE);
-            d->confirm_remove_bookmark = is_checked(h, IDC_GEN_CONFIRM_BOOKMARK);
-            d->single_click_folder = is_checked(h, IDC_GEN_SINGLE_CLICK);
-            d->show_status_bar = is_checked(h, IDC_GEN_STATUS_BAR);
+            d->startup_page = (combo_sel(p, IDC_GEN_STARTUP) == 1) ? DM_STARTUP_LAST_FOLDER : DM_STARTUP_QUICK_ACCESS;
+            d->remember_last_folder = is_checked(p, IDC_GEN_REMEMBER_LAST);
+            d->restore_window_geometry = is_checked(p, IDC_GEN_RESTORE_GEOM);
+            d->start_maximized = is_checked(p, IDC_GEN_START_MAX);
+            d->confirm_clear_cache = is_checked(p, IDC_GEN_CONFIRM_CACHE);
+            d->confirm_remove_bookmark = is_checked(p, IDC_GEN_CONFIRM_BOOKMARK);
+            d->single_click_folder = is_checked(p, IDC_GEN_SINGLE_CLICK);
+            d->show_status_bar = is_checked(p, IDC_GEN_STATUS_BAR);
             break;
+
         case DM_SCAT_APPEARANCE: {
-            d->theme = (DmThemeMode)combo_sel(h, IDC_APP_THEME);
-            int acc = combo_sel(h, IDC_APP_ACCENT);
-            const char *acc_names[] = { "blue", "emerald", "amber", "violet", "rose" };
-            dm_copy_str(d->accent_color, sizeof(d->accent_color), acc >= 0 && acc < 5 ? acc_names[acc] : "blue");
+            d->theme_preset = (DmThemePreset)combo_sel(p, IDC_APP_PRESET);
+            if (d->theme_preset == DM_PRESET_CUSTOM) {
+                read_edit_hex_into_str(p, IDC_APP_WIN_HEX, d->custom_bg_hex, sizeof(d->custom_bg_hex));
+                read_edit_hex_into_str(p, IDC_APP_PANEL_HEX, d->custom_surface1_hex, sizeof(d->custom_surface1_hex));
+                read_edit_hex_into_str(p, IDC_APP_CARD_HEX, d->custom_surface2_hex, sizeof(d->custom_surface2_hex));
+                if (read_edit_hex_into_str(p, IDC_APP_ACCENT_HEX, d->custom_accent_hex, sizeof(d->custom_accent_hex))) {
+                    dm_copy_str(d->accent_color, sizeof(d->accent_color), d->custom_accent_hex);
+                }
+            }
+            d->text_colour_mode = (DmTextColourMode)combo_sel(p, IDC_APP_TEXT_MODE);
+            read_edit_hex_into_str(p, IDC_APP_TEXT_HEX, d->text_primary_custom_hex, sizeof(d->text_primary_custom_hex));
+            d->icon_colour_mode = (DmIconColourMode)combo_sel(p, IDC_APP_ICON_MODE);
+            read_edit_hex_into_str(p, IDC_APP_ICON_HEX, d->icon_custom_hex, sizeof(d->icon_custom_hex));
+
+            d->font_profile = (DmFontProfile)combo_sel(p, IDC_APP_FONT_PROFILE);
+            wchar_t wnum[32] = L"";
+            GetDlgItemTextW(p, IDC_APP_FONT_SCALE, wnum, 32);
+            d->font_size_pct = _wtoi(wnum);
+            d->font_bold_ui = is_checked(p, IDC_APP_FONT_BOLD);
+
+            d->material_enabled = is_checked(p, IDC_APP_MAT_ENABLE);
+            d->material_mode = (DmMaterialMode)combo_sel(p, IDC_APP_MAT_MODE);
+            d->material_scope = (DmMaterialScope)combo_sel(p, IDC_APP_MAT_SCOPE);
+            GetDlgItemTextW(p, IDC_APP_MAT_OPACITY, wnum, 32);
+            d->material_tint_opacity_pct = _wtoi(wnum);
+
             const int scales[] = { 0, 100, 125, 150, 200 };
-            int sc = combo_sel(h, IDC_APP_SCALE);
+            int sc = combo_sel(p, IDC_APP_SCALE);
             d->ui_scale_pct = (sc >= 0 && sc < 5) ? scales[sc] : 0;
-            d->density = (DmDensityMode)combo_sel(h, IDC_APP_DENSITY);
-            d->tile_size = (DmTileSize)combo_sel(h, IDC_APP_TILE_SIZE);
-            d->toolbar_labels = (DmToolbarLabelMode)combo_sel(h, IDC_APP_TOOLBAR_LABELS);
-            d->show_nav_pane = is_checked(h, IDC_APP_NAV_PANE);
-            d->show_inspector_pane = is_checked(h, IDC_APP_INSP_PANE);
-            d->show_filename = is_checked(h, IDC_APP_FILENAME);
-            d->show_media_badge = is_checked(h, IDC_APP_MEDIA_BADGE);
-            d->show_preview_meta = is_checked(h, IDC_APP_PREVIEW_META);
+            d->density = (DmDensityMode)combo_sel(p, IDC_APP_DENSITY);
+            d->tile_size = (DmTileSize)combo_sel(p, IDC_APP_TILE_SIZE);
+            d->toolbar_labels = (DmToolbarLabelMode)combo_sel(p, IDC_APP_TOOLBAR_LABELS);
+            d->show_nav_pane = is_checked(p, IDC_APP_NAV_PANE);
+            d->show_inspector_pane = is_checked(p, IDC_APP_INSP_PANE);
+            d->show_filename = is_checked(p, IDC_APP_FILENAME);
+            d->show_media_badge = is_checked(p, IDC_APP_MEDIA_BADGE);
+            d->show_preview_meta = is_checked(p, IDC_APP_PREVIEW_META);
+
+            DmThemePalette pal;
+            dm_theme_resolve_palette(d, &pal);
+            d->theme = pal.is_dark ? DM_THEME_DARK : DM_THEME_LIGHT;
+            refresh_dlg_theme_resources(st);
             break;
         }
+
         case DM_SCAT_NAVIGATION: {
-            d->show_drives = is_checked(h, IDC_NAV_SHOW_DRIVES);
-            d->show_network = is_checked(h, IDC_NAV_SHOW_NET);
-            d->show_hidden = is_checked(h, IDC_NAV_SHOW_HIDDEN);
-            d->show_folders_in_gallery = is_checked(h, IDC_NAV_SHOW_FOLDERS);
-            d->folders_first = is_checked(h, IDC_NAV_FOLDERS_FIRST);
-            d->watch_current_folder = is_checked(h, IDC_NAV_WATCH);
-            d->restore_selection_refresh = is_checked(h, IDC_NAV_RESTORE_SEL);
-            d->sort_by = (DmSortKey)combo_sel(h, IDC_NAV_SORT_BY);
-            d->sort_asc = (combo_sel(h, IDC_NAV_SORT_ASC) == 0);
-            wchar_t wnum[32];
-            GetDlgItemTextW(h, IDC_NAV_HIST_LIMIT, wnum, 32);
+            d->show_drives = is_checked(p, IDC_NAV_SHOW_DRIVES);
+            d->show_network = is_checked(p, IDC_NAV_SHOW_NET);
+            d->show_hidden = is_checked(p, IDC_NAV_SHOW_HIDDEN);
+            d->show_folders_in_gallery = is_checked(p, IDC_NAV_SHOW_FOLDERS);
+            d->folders_first = is_checked(p, IDC_NAV_FOLDERS_FIRST);
+            d->watch_current_folder = is_checked(p, IDC_NAV_WATCH);
+            d->restore_selection_refresh = is_checked(p, IDC_NAV_RESTORE_SEL);
+            d->ctrl_click_reveals_explorer = is_checked(p, IDC_NAV_CTRL_REVEAL);
+            d->sort_by = (DmSortKey)combo_sel(p, IDC_NAV_SORT_BY);
+            d->sort_asc = (combo_sel(p, IDC_NAV_SORT_ASC) == 0);
+            wchar_t wnum[32] = L"";
+            GetDlgItemTextW(p, IDC_NAV_HIST_LIMIT, wnum, 32);
             d->history_limit = _wtoi(wnum);
             break;
         }
+
         case DM_SCAT_GALLERY: {
             const int fps_vals[] = { 12, 15, 24 };
-            const int job_vals[] = { 1, 2, 4, 6 };
+            const int job_vals[] = { 1, 2, 3, 4 };
             const int dim_vals[] = { 240, 320, 480 };
-            d->animate_eligible = is_checked(h, IDC_GAL_ANIMATE);
-            int fi = combo_sel(h, IDC_GAL_FPS);
-            int ji = combo_sel(h, IDC_GAL_JOBS);
-            int di = combo_sel(h, IDC_GAL_MAX_DIM);
+            const int still_vals[] = { 1024, 1280, 2048 };
+            d->quality_preset = (DmQualityPreset)combo_sel(p, IDC_GAL_QUALITY_PRESET);
+            d->animate_eligible = is_checked(p, IDC_GAL_ANIMATE);
+            int fi = combo_sel(p, IDC_GAL_FPS);
+            int ji = combo_sel(p, IDC_GAL_JOBS);
+            int di = combo_sel(p, IDC_GAL_MAX_DIM);
+            int si = combo_sel(p, IDC_GAL_STILL_DIM);
             d->target_fps = (fi >= 0 && fi < 3) ? fps_vals[fi] : 15;
-            d->concurrent_jobs = (ji >= 0 && ji < 4) ? job_vals[ji] : 4;
+            d->concurrent_jobs = (ji >= 0 && ji < 4) ? job_vals[ji] : 2;
             d->max_preview_dim = (di >= 0 && di < 3) ? dim_vals[di] : 320;
-            d->loop_animated_images = is_checked(h, IDC_GAL_LOOP_IMG);
-            d->pause_offscreen = is_checked(h, IDC_GAL_PAUSE_OFF);
-            d->pause_inactive = is_checked(h, IDC_GAL_PAUSE_INACT);
-            d->show_muted_badge = is_checked(h, IDC_GAL_MUTED_BADGE);
-            d->restart_on_reenter = is_checked(h, IDC_GAL_RESTART);
+            d->selected_still_max_dim = (si >= 0 && si < 3) ? still_vals[si] : 1280;
+
+            wchar_t wnum[32] = L"";
+            GetDlgItemTextW(p, IDC_GAL_MEM_MB, wnum, 32);
+            d->preview_memory_mb = _wtoi(wnum);
+
+            d->loop_mode = (DmPreviewLoopMode)combo_sel(p, IDC_GAL_LOOP_MODE);
+            d->loop_animated_images = (d->loop_mode != DM_LOOP_OFF);
+            d->blend_loop_boundary = is_checked(p, IDC_GAL_LOOP_BLEND);
+            d->pause_offscreen = is_checked(p, IDC_GAL_PAUSE_OFF);
+            d->pause_inactive = is_checked(p, IDC_GAL_PAUSE_INACT);
+            d->show_muted_badge = is_checked(p, IDC_GAL_MUTED_BADGE);
+            d->restart_on_reenter = is_checked(p, IDC_GAL_RESTART);
+
+            d->audio_hover_preview_enabled = is_checked(p, IDC_GAL_AUDIO_HOVER);
+            GetDlgItemTextW(p, IDC_GAL_AUDIO_VOL, wnum, 32);
+            d->audio_preview_volume_pct = _wtoi(wnum);
+            GetDlgItemTextW(p, IDC_GAL_AUDIO_DWELL, wnum, 32);
+            d->audio_hover_delay_ms = _wtoi(wnum);
+            GetDlgItemTextW(p, IDC_GAL_AUDIO_FADE, wnum, 32);
+            d->audio_stop_fade_ms = _wtoi(wnum);
             break;
         }
+
         case DM_SCAT_QUICKLOOK: {
             wchar_t wbuf[DM_MAX_PATH];
-            d->quicklook_enabled = is_checked(h, IDC_QL_ENABLED);
-            GetDlgItemTextW(h, IDC_QL_EXE_EDIT, wbuf, DM_MAX_PATH);
+            d->quicklook_enabled = is_checked(p, IDC_QL_ENABLED);
+            GetDlgItemTextW(p, IDC_QL_EXE_EDIT, wbuf, DM_MAX_PATH);
             dlg_w_to_u8(wbuf, d->quicklook_exe_path, sizeof(d->quicklook_exe_path));
-            GetDlgItemTextW(h, IDC_QL_BRIDGE_EDIT, wbuf, DM_MAX_PATH);
+            GetDlgItemTextW(p, IDC_QL_BRIDGE_EDIT, wbuf, DM_MAX_PATH);
             dlg_w_to_u8(wbuf, d->quicklook_bridge_path, sizeof(d->quicklook_bridge_path));
-            GetDlgItemTextW(h, IDC_QL_DJV_EDIT, wbuf, DM_MAX_PATH);
+            GetDlgItemTextW(p, IDC_QL_DJV_EDIT, wbuf, DM_MAX_PATH);
             dlg_w_to_u8(wbuf, d->djv_exe_path, sizeof(d->djv_exe_path));
-            GetDlgItemTextW(h, IDC_QL_EVERYTHING_EDIT, wbuf, DM_MAX_PATH);
+            GetDlgItemTextW(p, IDC_QL_EVERYTHING_EDIT, wbuf, DM_MAX_PATH);
             dlg_w_to_u8(wbuf, d->everything_exe_path, sizeof(d->everything_exe_path));
-            d->quicklook_method = (DmQuickLookMethod)combo_sel(h, IDC_QL_METHOD);
+            d->quicklook_method = (DmQuickLookMethod)combo_sel(p, IDC_QL_METHOD);
             break;
         }
+
         case DM_SCAT_CACHE: {
-            d->cache_mode = (combo_sel(h, IDC_CAC_MODE) == 1) ? DM_CACHE_PORTABLE : DM_CACHE_AUTO;
+            d->cache_mode = (combo_sel(p, IDC_CAC_MODE) == 1) ? DM_CACHE_PORTABLE : DM_CACHE_AUTO;
             wchar_t wbuf[32];
-            GetDlgItemTextW(h, IDC_CAC_MAX_MB, wbuf, 32);
+            GetDlgItemTextW(p, IDC_CAC_MAX_MB, wbuf, 32);
             d->max_cache_size_mb = _wtoi(wbuf);
-            d->auto_clean_obsolete = is_checked(h, IDC_CAC_AUTOCLEAN);
-            d->retain_posters = is_checked(h, IDC_CAC_RETAIN);
-            d->show_cache_telemetry = is_checked(h, IDC_CAC_TELEMETRY);
+            d->auto_clean_obsolete = is_checked(p, IDC_CAC_AUTOCLEAN);
+            d->retain_posters = is_checked(p, IDC_CAC_RETAIN);
+            d->show_cache_telemetry = is_checked(p, IDC_CAC_TELEMETRY);
             break;
         }
+
         default: break;
     }
+
     dm_settings_validate(d);
+}
+
+static bool pick_color_dialog(HWND owner, uint32_t *rgb_inout) {
+    static COLORREF cust_colors[16] = {
+        RGB(18, 20, 24), RGB(26, 29, 36), RGB(90, 167, 255), RGB(37, 99, 235),
+        RGB(34, 211, 238), RGB(74, 222, 128), RGB(217, 119, 6), RGB(244, 63, 94)
+    };
+    CHOOSECOLORW cc;
+    memset(&cc, 0, sizeof(cc));
+    cc.lStructSize = sizeof(cc);
+    cc.hwndOwner = owner;
+    cc.rgbResult = cr_rgb(*rgb_inout);
+    cc.lpCustColors = cust_colors;
+    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+    if (!ChooseColorW(&cc)) {
+        return false;
+    }
+    *rgb_inout = ((uint32_t)GetRValue(cc.rgbResult) << 16) |
+                 ((uint32_t)GetGValue(cc.rgbResult) << 8) |
+                 (uint32_t)GetBValue(cc.rgbResult);
+    return true;
 }
 
 static bool browse_exe_dialog(HWND owner, wchar_t *out_w, DWORD cap) {
@@ -708,14 +1119,198 @@ static bool browse_exe_dialog(HWND owner, wchar_t *out_w, DWORD cap) {
     return GetOpenFileNameW(&ofn) != FALSE;
 }
 
+static LRESULT CALLBACK settings_pane_proc(HWND pane, UINT msg, WPARAM wParam, LPARAM lParam) {
+    DmSettingsDlgState *st = (DmSettingsDlgState *)GetWindowLongPtrW(pane, GWLP_USERDATA);
+
+    switch (msg) {
+        case WM_CREATE: {
+            CREATESTRUCTW *cs = (CREATESTRUCTW *)lParam;
+            st = (DmSettingsDlgState *)cs->lpCreateParams;
+            SetWindowLongPtrW(pane, GWLP_USERDATA, (LONG_PTR)st);
+            return 0;
+        }
+        case WM_VSCROLL: {
+            if (!st) break;
+            SCROLLINFO si;
+            memset(&si, 0, sizeof(si));
+            si.cbSize = sizeof(si);
+            si.fMask = SIF_ALL;
+            GetScrollInfo(pane, SB_VERT, &si);
+            int old_pos = si.nPos;
+            switch (LOWORD(wParam)) {
+                case SB_LINEUP: si.nPos -= s_px(pane, 28); break;
+                case SB_LINEDOWN: si.nPos += s_px(pane, 28); break;
+                case SB_PAGEUP: si.nPos -= (int)si.nPage; break;
+                case SB_PAGEDOWN: si.nPos += (int)si.nPage; break;
+                case SB_THUMBTRACK: si.nPos = si.nTrackPos; break;
+                default: break;
+            }
+            int max_s = (st->content_total_h > (int)si.nPage) ? (st->content_total_h - (int)si.nPage) : 0;
+            if (si.nPos < 0) si.nPos = 0;
+            if (si.nPos > max_s) si.nPos = max_s;
+            if (si.nPos != old_pos) {
+                int dy = old_pos - si.nPos;
+                st->content_scroll_y = si.nPos;
+                ScrollWindowEx(pane, 0, dy, NULL, NULL, NULL, NULL, SW_SCROLLCHILDREN | SW_INVALIDATE);
+                update_pane_scrollbar(st);
+            }
+            return 0;
+        }
+        case WM_MOUSEWHEEL: {
+            if (!st) break;
+            int delta = (short)HIWORD(wParam);
+            WPARAM sb = (delta > 0) ? MAKEWPARAM(SB_LINEUP, 0) : MAKEWPARAM(SB_LINEDOWN, 0);
+            SendMessageW(pane, WM_VSCROLL, sb, 0);
+            SendMessageW(pane, WM_VSCROLL, sb, 0);
+            return 0;
+        }
+        case WM_LBUTTONDOWN: {
+            if (st && st->active_cat == DM_SCAT_APPEARANCE) {
+                int mx = (int)(short)LOWORD(lParam);
+                int my = (int)(short)HIWORD(lParam) + st->content_scroll_y;
+                for (int i = 0; i < 5; ++i) {
+                    RECT sr = st->swatch_rects[i];
+                    if (mx >= sr.left && mx < sr.right && my >= sr.top && my < sr.bottom) {
+                        st->draft.theme_preset = (DmThemePreset)i;
+                        DmThemePalette pal;
+                        dm_theme_get_preset_palette((DmThemePreset)i, &pal);
+                        sync_custom_hexes_from_palette(&st->draft, &pal);
+                        refresh_dlg_theme_resources(st);
+                        build_category_page(st);
+                        InvalidateRect(st->hwnd, NULL, TRUE);
+                        return 0;
+                    }
+                }
+            }
+            break;
+        }
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN: {
+            if (!st) break;
+            HDC hdc = (HDC)wParam;
+            SetTextColor(hdc, cr_rgb(st->preview_palette.text_primary));
+            SetBkColor(hdc, cr_rgb(st->preview_palette.window_bg));
+            return (LRESULT)st->brush_bg;
+        }
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLOREDIT: {
+            if (!st) break;
+            HDC hdc = (HDC)wParam;
+            SetTextColor(hdc, cr_rgb(st->preview_palette.text_primary));
+            SetBkColor(hdc, cr_rgb(st->preview_palette.surface_2));
+            return (LRESULT)st->brush_ctrl;
+        }
+        case WM_COMMAND:
+            if (st && st->hwnd) {
+                return SendMessageW(st->hwnd, WM_COMMAND, wParam, lParam);
+            }
+            break;
+        case WM_PAINT: {
+            if (!st) break;
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(pane, &ps);
+            RECT rc;
+            GetClientRect(pane, &rc);
+            FillRect(hdc, &rc, st->brush_bg);
+
+            if (st->active_cat == DM_SCAT_APPEARANCE && st->swatch_top >= 0) {
+                SetBkMode(hdc, TRANSPARENT);
+                for (int i = 0; i < 5; ++i) {
+                    DmThemePalette p;
+                    dm_theme_get_preset_palette((DmThemePreset)i, &p);
+                    RECT sr = st->swatch_rects[i];
+                    sr.top -= st->content_scroll_y;
+                    sr.bottom -= st->content_scroll_y;
+                    HBRUSH sb = CreateSolidBrush(cr_rgb(p.surface_1));
+                    FillRect(hdc, &sr, sb);
+                    DeleteObject(sb);
+
+                    RECT acc_strip = { sr.left, sr.top, sr.right, sr.top + s_px(pane, 6) };
+                    HBRUSH ab = CreateSolidBrush(cr_rgb(p.accent));
+                    FillRect(hdc, &acc_strip, ab);
+                    DeleteObject(ab);
+
+                    bool active = (st->draft.theme_preset == (DmThemePreset)i);
+                    HBRUSH fb = CreateSolidBrush(active ? cr_rgb(p.accent) : cr_rgb(p.border));
+                    FrameRect(hdc, &sr, fb);
+                    DeleteObject(fb);
+
+                    SelectObject(hdc, st->font_ui);
+                    SetTextColor(hdc, cr_rgb(p.text_primary));
+                    RECT tr = { sr.left + 4, sr.top + 6, sr.right - 4, sr.bottom };
+                    wchar_t wn[40];
+                    dlg_u8_to_w(dm_theme_preset_label((DmThemePreset)i), wn, 40);
+                    DrawTextW(hdc, wn, -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                }
+
+                if (st->preview_box_top >= 0) {
+                    int left = s_px(pane, 12);
+                    int pbox_w = (rc.right - rc.left) - left * 2 - s_px(pane, 6);
+                    int ptop = st->preview_box_top - st->content_scroll_y;
+                    RECT pr = { left, ptop, left + pbox_w, ptop + s_px(pane, 68) };
+                    HBRUSH pbr = CreateSolidBrush(cr_rgb(st->preview_palette.surface_1));
+                    FillRect(hdc, &pr, pbr);
+                    DeleteObject(pbr);
+                    HBRUSH pbd = CreateSolidBrush(cr_rgb(st->preview_palette.border));
+                    FrameRect(hdc, &pr, pbd);
+                    DeleteObject(pbd);
+
+                    /* Mini card inside preview */
+                    RECT mc = { pr.left + 10, pr.top + 8, pr.left + s_px(pane, 175), pr.bottom - 8 };
+                    HBRUSH mcb = CreateSolidBrush(cr_rgb(st->preview_palette.surface_2));
+                    FillRect(hdc, &mc, mcb);
+                    DeleteObject(mcb);
+                    HBRUSH mcd = CreateSolidBrush(cr_rgb(st->preview_palette.accent));
+                    FrameRect(hdc, &mc, mcd);
+                    DeleteObject(mcd);
+
+                    RECT icon_rc = { mc.left + 8, mc.top + 12, mc.left + 32, mc.top + 36 };
+                    dm_icon_draw(hdc, DM_ICON_VIDEO, icon_rc, cr_rgb(st->preview_palette.accent), false);
+
+                    SelectObject(hdc, st->font_ui);
+                    SetTextColor(hdc, cr_rgb(st->preview_palette.text_primary));
+                    RECT txt_r = { mc.left + 40, mc.top + 8, mc.right - 6, mc.top + 28 };
+                    DrawTextW(hdc, L"shot_004.mp4", -1, &txt_r, DT_LEFT | DT_SINGLELINE);
+
+                    SelectObject(hdc, st->font_mono);
+                    SetTextColor(hdc, cr_rgb(st->preview_palette.text_muted));
+                    RECT mut_r = { mc.left + 40, mc.top + 28, mc.right - 6, mc.bottom - 4 };
+                    DrawTextW(hdc, L"VIDEO \u00B7 5s MUTED", -1, &mut_r, DT_LEFT | DT_SINGLELINE);
+
+                    /* Accent button inside preview */
+                    RECT abtn = { pr.right - s_px(pane, 130), pr.top + 16, pr.right - 12, pr.bottom - 16 };
+                    HBRUSH abb = CreateSolidBrush(cr_rgb(st->preview_palette.accent));
+                    FillRect(hdc, &abtn, abb);
+                    DeleteObject(abb);
+                    SelectObject(hdc, st->font_ui);
+                    uint32_t btn_fg = dm_theme_pick_auto_foreground(st->preview_palette.accent, 0xF2F5F9u, 0x17212Fu);
+                    SetTextColor(hdc, cr_rgb(btn_fg));
+                    DrawTextW(hdc, L"Active Button", -1, &abtn, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+            }
+
+            EndPaint(pane, &ps);
+            return 0;
+        }
+    }
+    return DefWindowProcW(pane, msg, wParam, lParam);
+}
+
 static void layout_settings_frame(DmSettingsDlgState *st) {
     RECT rc;
     GetClientRect(st->hwnd, &rc);
     int pad = s_px(st->hwnd, 14);
-    int left_w = s_px(st->hwnd, 200);
+    int left_w = s_px(st->hwnd, 210);
     int bot_h = s_px(st->hwnd, 52);
+    int hdr_h = s_px(st->hwnd, 72);
 
     MoveWindow(st->cat_list, pad, pad, left_w, rc.bottom - pad * 2 - bot_h, TRUE);
+    int pane_x = pad + left_w + s_px(st->hwnd, 10);
+    int pane_w = rc.right - pane_x - pad;
+    int pane_h = rc.bottom - hdr_h - bot_h - s_px(st->hwnd, 6);
+    if (pane_w < 200) pane_w = 200;
+    if (pane_h < 120) pane_h = 120;
+    MoveWindow(st->content_pane, pane_x, hdr_h, pane_w, pane_h, TRUE);
 
     int bw = s_px(st->hwnd, 108);
     int bh = s_px(st->hwnd, 32);
@@ -742,14 +1337,21 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
             st->cat_list = CreateWindowExW(
                 0, L"LISTBOX", L"",
-                WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_TABSTOP,
-                10, 10, 200, 400, hwnd, (HMENU)(INT_PTR)IDC_SET_CAT_LIST, st->host.hinstance, NULL
+                WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT | WS_TABSTOP,
+                10, 10, 210, 400, hwnd, (HMENU)(INT_PTR)IDC_SET_CAT_LIST, st->host.hinstance, NULL
             );
             SendMessageW(st->cat_list, WM_SETFONT, (WPARAM)st->font_ui, TRUE);
+            SendMessageW(st->cat_list, LB_SETITEMHEIGHT, 0, (LPARAM)s_px(hwnd, 30));
             for (int i = 0; i < 11; ++i) {
                 SendMessageW(st->cat_list, LB_ADDSTRING, 0, (LPARAM)kCatNames[i]);
             }
             SendMessageW(st->cat_list, LB_SETCURSEL, (WPARAM)st->active_cat, 0);
+
+            st->content_pane = CreateWindowExW(
+                0, DM_SETTINGS_PANE_CLASS, L"",
+                WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN,
+                232, 72, 540, 420, hwnd, NULL, st->host.hinstance, st
+            );
 
             const struct { int id; const wchar_t *txt; } btns[] = {
                 { IDC_SET_BTN_RESET_CAT, L"Reset Category" },
@@ -767,6 +1369,34 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             return 0;
         }
 
+        case WM_DRAWITEM: {
+            if (!st) break;
+            DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lParam;
+            if (dis && dis->CtlID == IDC_SET_CAT_LIST && dis->itemID < 11) {
+                bool sel = (dis->itemState & ODS_SELECTED) != 0;
+                COLORREF bg = sel ? cr_rgb(st->preview_palette.accent) : cr_rgb(st->preview_palette.surface_1);
+                COLORREF fg = sel ? cr_rgb(dm_theme_pick_auto_foreground(st->preview_palette.accent, 0xF2F5F9u, 0x17212Fu))
+                                  : cr_rgb(st->preview_palette.text_primary);
+                HBRUSH br = CreateSolidBrush(bg);
+                FillRect(dis->hDC, &dis->rcItem, br);
+                DeleteObject(br);
+
+                int pad = s_px(hwnd, 8);
+                int isz = s_px(hwnd, 18);
+                int cy = (dis->rcItem.top + dis->rcItem.bottom) / 2;
+                RECT irc = { dis->rcItem.left + pad, cy - isz / 2, dis->rcItem.left + pad + isz, cy + isz / 2 };
+                dm_icon_draw(dis->hDC, kCatIcons[dis->itemID], irc, fg, false);
+
+                SetBkMode(dis->hDC, TRANSPARENT);
+                SelectObject(dis->hDC, st->font_ui);
+                SetTextColor(dis->hDC, fg);
+                RECT tr = { irc.right + pad, dis->rcItem.top, dis->rcItem.right - 6, dis->rcItem.bottom };
+                DrawTextW(dis->hDC, kCatNames[dis->itemID], -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                return TRUE;
+            }
+            break;
+        }
+
         case WM_SIZE:
             if (st) {
                 read_current_page_into_draft(st);
@@ -779,8 +1409,8 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
         case WM_CTLCOLORBTN: {
             if (!st) break;
             HDC hdc = (HDC)wParam;
-            SetTextColor(hdc, RGB(226, 232, 240));
-            SetBkColor(hdc, RGB(17, 19, 24));
+            SetTextColor(hdc, cr_rgb(st->preview_palette.text_primary));
+            SetBkColor(hdc, cr_rgb(st->preview_palette.window_bg));
             return (LRESULT)st->brush_bg;
         }
 
@@ -788,9 +1418,9 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
         case WM_CTLCOLOREDIT: {
             if (!st) break;
             HDC hdc = (HDC)wParam;
-            SetTextColor(hdc, RGB(241, 245, 249));
-            SetBkColor(hdc, RGB(25, 28, 36));
-            return (LRESULT)st->brush_ctrl;
+            SetTextColor(hdc, cr_rgb(st->preview_palette.text_primary));
+            SetBkColor(hdc, cr_rgb(st->preview_palette.surface_1));
+            return (LRESULT)st->brush_panel;
         }
 
         case WM_PAINT: {
@@ -801,19 +1431,19 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             GetClientRect(hwnd, &rc);
             FillRect(hdc, &rc, st->brush_bg);
 
-            int left = s_px(hwnd, 232);
+            int left = s_px(hwnd, 234);
             SetBkMode(hdc, TRANSPARENT);
             SelectObject(hdc, st->font_title);
-            SetTextColor(hdc, RGB(248, 250, 252));
+            SetTextColor(hdc, cr_rgb(st->preview_palette.text_primary));
             RECT tr = { left, s_px(hwnd, 14), rc.right - s_px(hwnd, 16), s_px(hwnd, 42) };
             DrawTextW(hdc, kCatNames[st->active_cat], -1, &tr, DT_LEFT | DT_SINGLELINE);
 
             SelectObject(hdc, st->font_ui);
-            SetTextColor(hdc, RGB(148, 163, 184));
-            RECT sr = { left, s_px(hwnd, 42), rc.right - s_px(hwnd, 16), s_px(hwnd, 68) };
+            SetTextColor(hdc, cr_rgb(st->preview_palette.text_muted));
+            RECT sr = { left, s_px(hwnd, 42), rc.right - s_px(hwnd, 16), s_px(hwnd, 66) };
             DrawTextW(hdc, kCatSubtitles[st->active_cat], -1, &sr, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-            HPEN pen = CreatePen(PS_SOLID, 1, RGB(42, 48, 60));
+            HPEN pen = CreatePen(PS_SOLID, 1, cr_rgb(st->preview_palette.border));
             HPEN old = (HPEN)SelectObject(hdc, pen);
             MoveToEx(hdc, left, s_px(hwnd, 68), NULL);
             LineTo(hdc, rc.right - s_px(hwnd, 14), s_px(hwnd, 68));
@@ -836,46 +1466,130 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 if (sel >= 0 && sel < 11 && sel != (int)st->active_cat) {
                     read_current_page_into_draft(st);
                     st->active_cat = (DmSettingsCategory)sel;
+                    st->content_scroll_y = 0;
                     build_category_page(st);
                     InvalidateRect(hwnd, NULL, TRUE);
                 }
                 return 0;
             }
+
+            if (st->syncing_controls) {
+                return 0;
+            }
+
+            /* Appearance live feedback */
+            if (st->active_cat == DM_SCAT_APPEARANCE) {
+                if (id == IDC_APP_PRESET && code == CBN_SELCHANGE) {
+                    int psel = combo_sel(st->content_pane, IDC_APP_PRESET);
+                    st->draft.theme_preset = (DmThemePreset)psel;
+                    if (psel < DM_PRESET_CUSTOM) {
+                        DmThemePalette pal;
+                        dm_theme_get_preset_palette((DmThemePreset)psel, &pal);
+                        sync_custom_hexes_from_palette(&st->draft, &pal);
+                    }
+                    refresh_dlg_theme_resources(st);
+                    build_category_page(st);
+                    InvalidateRect(hwnd, NULL, TRUE);
+                    return 0;
+                }
+                if (id == IDC_APP_WIN_PICK || id == IDC_APP_PANEL_PICK ||
+                    id == IDC_APP_CARD_PICK || id == IDC_APP_ACCENT_PICK ||
+                    id == IDC_APP_TEXT_PICK || id == IDC_APP_ICON_PICK) {
+                    read_current_page_into_draft(st);
+                    if (st->draft.theme_preset != DM_PRESET_CUSTOM &&
+                        id != IDC_APP_TEXT_PICK && id != IDC_APP_ICON_PICK) {
+                        sync_custom_hexes_from_palette(&st->draft, &st->preview_palette);
+                    }
+                    char *target_hex = st->draft.custom_accent_hex;
+                    size_t target_cap = sizeof(st->draft.custom_accent_hex);
+                    uint32_t cur_rgb = st->preview_palette.accent;
+                    if (id == IDC_APP_WIN_PICK) {
+                        target_hex = st->draft.custom_bg_hex;
+                        target_cap = sizeof(st->draft.custom_bg_hex);
+                        cur_rgb = st->preview_palette.window_bg;
+                    } else if (id == IDC_APP_PANEL_PICK) {
+                        target_hex = st->draft.custom_surface1_hex;
+                        target_cap = sizeof(st->draft.custom_surface1_hex);
+                        cur_rgb = st->preview_palette.surface_1;
+                    } else if (id == IDC_APP_CARD_PICK) {
+                        target_hex = st->draft.custom_surface2_hex;
+                        target_cap = sizeof(st->draft.custom_surface2_hex);
+                        cur_rgb = st->preview_palette.surface_2;
+                    } else if (id == IDC_APP_TEXT_PICK) {
+                        target_hex = st->draft.text_primary_custom_hex;
+                        target_cap = sizeof(st->draft.text_primary_custom_hex);
+                        dm_theme_parse_hex_rgb(target_hex, &cur_rgb);
+                        st->draft.text_colour_mode = DM_TEXT_CUSTOM;
+                    } else if (id == IDC_APP_ICON_PICK) {
+                        target_hex = st->draft.icon_custom_hex;
+                        target_cap = sizeof(st->draft.icon_custom_hex);
+                        dm_theme_parse_hex_rgb(target_hex, &cur_rgb);
+                        st->draft.icon_colour_mode = DM_ICON_CUSTOM;
+                    }
+                    if (pick_color_dialog(hwnd, &cur_rgb)) {
+                        dm_theme_format_hex_rgb(cur_rgb, target_hex, target_cap);
+                        if (id == IDC_APP_ACCENT_PICK) {
+                            dm_copy_str(st->draft.accent_color, sizeof(st->draft.accent_color), target_hex);
+                        }
+                        if (id != IDC_APP_TEXT_PICK && id != IDC_APP_ICON_PICK) {
+                            st->draft.theme_preset = DM_PRESET_CUSTOM;
+                        }
+                        refresh_dlg_theme_resources(st);
+                        build_category_page(st);
+                        InvalidateRect(hwnd, NULL, TRUE);
+                    }
+                    return 0;
+                }
+                if ((code == EN_CHANGE && (id == IDC_APP_WIN_HEX || id == IDC_APP_PANEL_HEX ||
+                                           id == IDC_APP_CARD_HEX || id == IDC_APP_ACCENT_HEX ||
+                                           id == IDC_APP_TEXT_HEX || id == IDC_APP_ICON_HEX)) ||
+                    (code == CBN_SELCHANGE && (id == IDC_APP_TEXT_MODE || id == IDC_APP_ICON_MODE))) {
+                    if (code == EN_CHANGE && id != IDC_APP_TEXT_HEX && id != IDC_APP_ICON_HEX &&
+                        st->draft.theme_preset != DM_PRESET_CUSTOM) {
+                        sync_custom_hexes_from_palette(&st->draft, &st->preview_palette);
+                        st->draft.theme_preset = DM_PRESET_CUSTOM;
+                        SendMessageW(GetDlgItem(st->content_pane, IDC_APP_PRESET), CB_SETCURSEL, (WPARAM)DM_PRESET_CUSTOM, 0);
+                    }
+                    read_current_page_into_draft(st);
+                    update_contrast_status_label(st);
+                    InvalidateRect(st->content_pane, NULL, TRUE);
+                    return 0;
+                }
+            }
+
+            /* Gallery Quality Preset handler */
+            if (st->active_cat == DM_SCAT_GALLERY) {
+                if (id == IDC_GAL_QUALITY_PRESET && code == CBN_SELCHANGE) {
+                    int q = combo_sel(st->content_pane, IDC_GAL_QUALITY_PRESET);
+                    if (q >= 0 && q < DM_QUALITY_CUSTOM) {
+                        dm_settings_apply_quality_preset(&st->draft, (DmQualityPreset)q);
+                        build_category_page(st);
+                        InvalidateRect(st->content_pane, NULL, TRUE);
+                    }
+                    return 0;
+                }
+                if ((code == CBN_SELCHANGE && (id == IDC_GAL_FPS || id == IDC_GAL_JOBS || id == IDC_GAL_MAX_DIM || id == IDC_GAL_STILL_DIM)) ||
+                    (code == EN_CHANGE && id == IDC_GAL_MEM_MB)) {
+                    SendMessageW(GetDlgItem(st->content_pane, IDC_GAL_QUALITY_PRESET), CB_SETCURSEL, (WPARAM)DM_QUALITY_CUSTOM, 0);
+                    return 0;
+                }
+            }
+
             if (id == IDC_KEY_SEARCH && code == EN_CHANGE) {
                 wchar_t f[128] = L"";
-                GetDlgItemTextW(hwnd, IDC_KEY_SEARCH, f, 128);
+                GetDlgItemTextW(st->content_pane, IDC_KEY_SEARCH, f, 128);
                 populate_shortcuts_list(st, f);
                 return 0;
             }
-            if (id == IDC_QL_EXE_BROWSE) {
+            if (id == IDC_QL_EXE_BROWSE || id == IDC_QL_BRIDGE_BROWSE ||
+                id == IDC_QL_DJV_BROWSE || id == IDC_QL_EVERYTHING_BROWSE) {
+                int target_edit = (id == IDC_QL_EXE_BROWSE) ? IDC_QL_EXE_EDIT :
+                                  (id == IDC_QL_BRIDGE_BROWSE) ? IDC_QL_BRIDGE_EDIT :
+                                  (id == IDC_QL_DJV_BROWSE) ? IDC_QL_DJV_EDIT : IDC_QL_EVERYTHING_EDIT;
                 wchar_t path[DM_MAX_PATH] = L"";
-                GetDlgItemTextW(hwnd, IDC_QL_EXE_EDIT, path, DM_MAX_PATH);
+                GetDlgItemTextW(st->content_pane, target_edit, path, DM_MAX_PATH);
                 if (browse_exe_dialog(hwnd, path, DM_MAX_PATH)) {
-                    SetDlgItemTextW(hwnd, IDC_QL_EXE_EDIT, path);
-                }
-                return 0;
-            }
-            if (id == IDC_QL_BRIDGE_BROWSE) {
-                wchar_t path[DM_MAX_PATH] = L"";
-                GetDlgItemTextW(hwnd, IDC_QL_BRIDGE_EDIT, path, DM_MAX_PATH);
-                if (browse_exe_dialog(hwnd, path, DM_MAX_PATH)) {
-                    SetDlgItemTextW(hwnd, IDC_QL_BRIDGE_EDIT, path);
-                }
-                return 0;
-            }
-            if (id == IDC_QL_DJV_BROWSE) {
-                wchar_t path[DM_MAX_PATH] = L"";
-                GetDlgItemTextW(hwnd, IDC_QL_DJV_EDIT, path, DM_MAX_PATH);
-                if (browse_exe_dialog(hwnd, path, DM_MAX_PATH)) {
-                    SetDlgItemTextW(hwnd, IDC_QL_DJV_EDIT, path);
-                }
-                return 0;
-            }
-            if (id == IDC_QL_EVERYTHING_BROWSE) {
-                wchar_t path[DM_MAX_PATH] = L"";
-                GetDlgItemTextW(hwnd, IDC_QL_EVERYTHING_EDIT, path, DM_MAX_PATH);
-                if (browse_exe_dialog(hwnd, path, DM_MAX_PATH)) {
-                    SetDlgItemTextW(hwnd, IDC_QL_EVERYTHING_EDIT, path);
+                    SetDlgItemTextW(st->content_pane, target_edit, path);
                 }
                 return 0;
             }
@@ -884,27 +1598,12 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 bool any_ql = dm_quicklook_auto_detect(ql, sizeof(ql), br, sizeof(br));
                 bool any_djv = dm_djv_auto_detect(djv, sizeof(djv));
                 bool any_ev = dm_everything_auto_detect(ev, sizeof(ev));
-                if (ql[0]) {
-                    wchar_t wql[DM_MAX_PATH];
-                    dlg_u8_to_w(ql, wql, DM_MAX_PATH);
-                    SetDlgItemTextW(hwnd, IDC_QL_EXE_EDIT, wql);
-                }
-                if (br[0]) {
-                    wchar_t wbr[DM_MAX_PATH];
-                    dlg_u8_to_w(br, wbr, DM_MAX_PATH);
-                    SetDlgItemTextW(hwnd, IDC_QL_BRIDGE_EDIT, wbr);
-                }
-                if (djv[0]) {
-                    wchar_t wdjv[DM_MAX_PATH];
-                    dlg_u8_to_w(djv, wdjv, DM_MAX_PATH);
-                    SetDlgItemTextW(hwnd, IDC_QL_DJV_EDIT, wdjv);
-                }
-                if (ev[0]) {
-                    wchar_t wev[DM_MAX_PATH];
-                    dlg_u8_to_w(ev, wev, DM_MAX_PATH);
-                    SetDlgItemTextW(hwnd, IDC_QL_EVERYTHING_EDIT, wev);
-                }
-                SetDlgItemTextW(hwnd, IDC_QL_STATUS,
+                wchar_t wtmp[DM_MAX_PATH];
+                if (ql[0]) { dlg_u8_to_w(ql, wtmp, DM_MAX_PATH); SetDlgItemTextW(st->content_pane, IDC_QL_EXE_EDIT, wtmp); }
+                if (br[0]) { dlg_u8_to_w(br, wtmp, DM_MAX_PATH); SetDlgItemTextW(st->content_pane, IDC_QL_BRIDGE_EDIT, wtmp); }
+                if (djv[0]) { dlg_u8_to_w(djv, wtmp, DM_MAX_PATH); SetDlgItemTextW(st->content_pane, IDC_QL_DJV_EDIT, wtmp); }
+                if (ev[0]) { dlg_u8_to_w(ev, wtmp, DM_MAX_PATH); SetDlgItemTextW(st->content_pane, IDC_QL_EVERYTHING_EDIT, wtmp); }
+                SetDlgItemTextW(st->content_pane, IDC_QL_STATUS,
                                 (any_ql || any_djv || any_ev)
                                     ? L"Auto-detect populated detected tool path(s)."
                                     : L"No optional external tools detected automatically; browse manually.");
@@ -918,7 +1617,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 }
                 wchar_t wmsg[256];
                 dlg_u8_to_w(msg, wmsg, 256);
-                SetDlgItemTextW(hwnd, IDC_QL_STATUS, wmsg);
+                SetDlgItemTextW(st->content_pane, IDC_QL_STATUS, wmsg);
                 return 0;
             }
             if (id == IDC_TB_OPEN_DLG) {
@@ -949,7 +1648,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 return 0;
             }
             if (id == IDC_EXP_ENABLE) {
-                if (is_checked(hwnd, IDC_EXP_ENABLE)) {
+                if (is_checked(st->content_pane, IDC_EXP_ENABLE)) {
                     dm_shell_install_context_menu(NULL);
                 } else {
                     dm_shell_uninstall_context_menu();
@@ -969,8 +1668,8 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 return 0;
             }
             if (id == IDC_DIAG_COPY) {
-                wchar_t buf[2048] = L"";
-                GetDlgItemTextW(hwnd, IDC_DIAG_TEXT, buf, 2048);
+                wchar_t buf[3072] = L"";
+                GetDlgItemTextW(st->content_pane, IDC_DIAG_TEXT, buf, 3072);
                 if (OpenClipboard(hwnd)) {
                     EmptyClipboard();
                     size_t bytes = (wcslen(buf) + 1) * sizeof(wchar_t);
@@ -1008,13 +1707,17 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 );
                 if (ans == IDYES) {
                     dm_settings_reset_all(&st->draft);
+                    refresh_dlg_theme_resources(st);
                     build_category_page(st);
+                    InvalidateRect(hwnd, NULL, TRUE);
                 }
                 return 0;
             }
             if (id == IDC_SET_BTN_RESET_CAT) {
                 dm_settings_reset_category(&st->draft, st->active_cat);
+                refresh_dlg_theme_resources(st);
                 build_category_page(st);
+                InvalidateRect(hwnd, NULL, TRUE);
                 return 0;
             }
             if (id == IDC_SET_BTN_APPLY) {
@@ -1023,6 +1726,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 if (st->host.on_apply) {
                     st->host.on_apply(&st->draft, false, st->host.user_data);
                 }
+                InvalidateRect(hwnd, NULL, TRUE);
                 return 0;
             }
             if (id == IDC_SET_BTN_SAVE) {
@@ -1060,6 +1764,14 @@ void dm_dialogs_open_settings(const DmDialogsHost *host, DmSettingsCategory init
     WNDCLASSEXW wc;
     memset(&wc, 0, sizeof(wc));
     wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = settings_pane_proc;
+    wc.hInstance = host->hinstance;
+    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.lpszClassName = DM_SETTINGS_PANE_CLASS;
+    RegisterClassExW(&wc);
+
+    memset(&wc, 0, sizeof(wc));
+    wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = settings_wnd_proc;
     wc.hInstance = host->hinstance;
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
@@ -1075,20 +1787,18 @@ void dm_dialogs_open_settings(const DmDialogsHost *host, DmSettingsCategory init
 
     UINT dpi = host->owner_hwnd ? GetDpiForWindow(host->owner_hwnd) : 96;
     if (dpi == 0) dpi = 96;
-    st.font_ui = CreateFontW(-MulDiv(14, (int)dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    st.font_title = CreateFontW(-MulDiv(18, (int)dpi, 96), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    st.font_ui = CreateFontW(-MulDiv(13, (int)dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    st.font_title = CreateFontW(-MulDiv(17, (int)dpi, 96), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     st.font_mono = CreateFontW(-MulDiv(12, (int)dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
-    st.brush_bg = CreateSolidBrush(RGB(17, 19, 24));
-    st.brush_panel = CreateSolidBrush(RGB(25, 28, 36));
-    st.brush_ctrl = CreateSolidBrush(RGB(25, 28, 36));
+    refresh_dlg_theme_resources(&st);
 
-    int w = MulDiv(820, (int)dpi, 96);
-    int h = MulDiv(580, (int)dpi, 96);
+    int w = MulDiv(880, (int)dpi, 96);
+    int h = MulDiv(630, (int)dpi, 96);
 
     HWND dlg = CreateWindowExW(
         WS_EX_DLGMODALFRAME,
         DM_SETTINGS_CLASS,
-        L"Dynamic Media — Settings",
+        L"Dynamic Media - Settings",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_VISIBLE,
         CW_USEDEFAULT, CW_USEDEFAULT, w, h,
         host->owner_hwnd, NULL, host->hinstance, &st
@@ -1115,9 +1825,9 @@ void dm_dialogs_open_settings(const DmDialogsHost *host, DmSettingsCategory init
     DeleteObject(st.font_ui);
     DeleteObject(st.font_title);
     DeleteObject(st.font_mono);
-    DeleteObject(st.brush_bg);
-    DeleteObject(st.brush_panel);
-    DeleteObject(st.brush_ctrl);
+    if (st.brush_bg) DeleteObject(st.brush_bg);
+    if (st.brush_panel) DeleteObject(st.brush_panel);
+    if (st.brush_ctrl) DeleteObject(st.brush_ctrl);
 }
 
 /* ============================================================================
@@ -1132,6 +1842,7 @@ typedef struct DmToolbarDlgState {
     HFONT font_ui;
     HBRUSH brush_bg;
     HBRUSH brush_ctrl;
+    DmThemePalette pal;
 
     DmCommandId vis[DM_MAX_TOOLBAR_ITEMS];
     size_t vis_count;
@@ -1275,7 +1986,7 @@ static LRESULT CALLBACK vis_listbox_subclass_proc(HWND lb, UINT msg, WPARAM wPar
                     }
                     RECT cr;
                     GetClientRect(lb, &cr);
-                    HPEN p = CreatePen(PS_SOLID, 2, RGB(59, 130, 246));
+                    HPEN p = CreatePen(PS_SOLID, 2, cr_rgb(st->pal.accent));
                     HPEN old = (HPEN)SelectObject(hdc, p);
                     MoveToEx(hdc, 2, y, NULL);
                     LineTo(hdc, cr.right - 2, y);
@@ -1368,15 +2079,15 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         case WM_CTLCOLORSTATIC: {
             if (!st) break;
             HDC hdc = (HDC)wParam;
-            SetTextColor(hdc, RGB(226, 232, 240));
-            SetBkColor(hdc, RGB(17, 19, 24));
+            SetTextColor(hdc, cr_rgb(st->pal.text_primary));
+            SetBkColor(hdc, cr_rgb(st->pal.window_bg));
             return (LRESULT)st->brush_bg;
         }
         case WM_CTLCOLORLISTBOX: {
             if (!st) break;
             HDC hdc = (HDC)wParam;
-            SetTextColor(hdc, RGB(241, 245, 249));
-            SetBkColor(hdc, RGB(25, 28, 36));
+            SetTextColor(hdc, cr_rgb(st->pal.text_primary));
+            SetBkColor(hdc, cr_rgb(st->pal.surface_2));
             return (LRESULT)st->brush_ctrl;
         }
         case WM_PAINT: {
@@ -1412,9 +2123,6 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                 ++st->vis_count;
                 sync_toolbar_listboxes(st, insert_at, sh);
             } else if (id == IDC_TBD_HIDE && sv >= 0 && sv < (int)st->vis_count && st->vis_count > 1) {
-                if (st->vis[sv] == DM_CMD_SETTINGS && st->vis_count <= 2) {
-                    /* Keep at least one useful command visible */
-                }
                 for (size_t i = (size_t)sv; i + 1 < st->vis_count; ++i) st->vis[i] = st->vis[i + 1];
                 --st->vis_count;
                 sync_toolbar_listboxes(st, sv, sh);
@@ -1472,14 +2180,15 @@ void dm_dialogs_open_toolbar_customizer(const DmDialogsHost *host) {
     memset(&st, 0, sizeof(st));
     st.host = *host;
     st.snapshot = *host->current_settings;
+    dm_theme_resolve_palette(&st.snapshot, &st.pal);
     memcpy(st.vis, host->current_settings->toolbar_items, sizeof(st.vis));
     st.vis_count = host->current_settings->toolbar_count;
 
     UINT dpi = host->owner_hwnd ? GetDpiForWindow(host->owner_hwnd) : 96;
     if (dpi == 0) dpi = 96;
-    st.font_ui = CreateFontW(-MulDiv(14, (int)dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    st.brush_bg = CreateSolidBrush(RGB(17, 19, 24));
-    st.brush_ctrl = CreateSolidBrush(RGB(25, 28, 36));
+    st.font_ui = CreateFontW(-MulDiv(13, (int)dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    st.brush_bg = CreateSolidBrush(cr_rgb(st.pal.window_bg));
+    st.brush_ctrl = CreateSolidBrush(cr_rgb(st.pal.surface_2));
 
     int w = MulDiv(616, (int)dpi, 96);
     int h = MulDiv(450, (int)dpi, 96);

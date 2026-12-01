@@ -1,7 +1,7 @@
 # Dynamic Media — Complete Native Settings Menu Specification
 
 **Purpose:** Detailed design contract for the Settings interface in the native Windows desktop application.
-**Status:** Implemented in `native/src/dm_settings.c` and `native/src/dm_dialogs.c` (with pure-C17 tests passing and Windows CI Run #32 green on baseline; post-#32 `QuickLook & Tools` additions await push CI and manual desktop validation).
+**Status:** Implemented in `native/src/dm_settings.c`, `native/src/dm_theme.c`, and `native/src/dm_dialogs.c` (78-key `resources/defaults.ini` + SQLite schema, pure-C17 settings/theme tests passing on Linux `-std=c17` + ASan/UBSan; Windows CI build & interactive Win32 dialog checks await push).
 **Related document:** DESKTOP_REDESIGN_IMPLEMENTATION.md.
 
 ## 1. Settings window layout and behavior

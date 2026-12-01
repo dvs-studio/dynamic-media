@@ -10,14 +10,17 @@
 #define DM_MAX_PATH 1024
 #define DM_MAX_NAME 256
 #define DM_THUMB_MAX_DIM 256
+#define DM_THUMB_RESAMPLER_VERSION 2
+#define DM_SELECTED_STILL_DEFAULT_DIM 1280
+#define DM_SELECTED_STILL_MAX_DIM 2048
 #define DM_GALLERY_PREVIEW_SECONDS 5
 #define DM_GALLERY_PREVIEW_MAX_MS 5000
 #define DM_GALLERY_DEFAULT_FPS 15
 #define DM_GALLERY_DEFAULT_MAX_DIM 320
-#define DM_GALLERY_DEFAULT_JOBS 4
+#define DM_GALLERY_DEFAULT_JOBS 2
 #define DM_MAX_ANIM_FRAMES 240
 #define DM_AUDIO_WAVEFORM_BINS 48
-#define DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES (128ULL * 1024ULL * 1024ULL)
+#define DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES (96ULL * 1024ULL * 1024ULL)
 
 typedef enum DmMediaKind {
     DM_MEDIA_UNKNOWN = 0,
@@ -47,6 +50,29 @@ typedef enum DmTileSize {
     DM_TILE_AUTO = 3
 } DmTileSize;
 
+typedef enum DmPreviewLoopMode {
+    DM_LOOP_SOURCE = 0,
+    DM_LOOP_LOOP = 1,
+    DM_LOOP_INFINITE = 2,
+    DM_LOOP_OFF = 3
+} DmPreviewLoopMode;
+
+typedef enum DmQualityPreset {
+    DM_QUALITY_EFFICIENT = 0,
+    DM_QUALITY_BALANCED = 1,
+    DM_QUALITY_HIGH = 2,
+    DM_QUALITY_CUSTOM = 3
+} DmQualityPreset;
+
+typedef enum DmAudioSpeakerStatus {
+    DM_SPEAKER_IDLE = 0,
+    DM_SPEAKER_PLAYING = 1,
+    DM_SPEAKER_MUTED = 2,
+    DM_SPEAKER_UNAVAILABLE = 3,
+    DM_SPEAKER_LOADING = 4,
+    DM_SPEAKER_ERROR = 5
+} DmAudioSpeakerStatus;
+
 typedef struct DmRect {
     int32_t left;
     int32_t top;
@@ -72,6 +98,7 @@ typedef struct DmThumbnailRecord {
     int32_t width;
     int32_t height;
     int32_t thumb_max_dim;
+    int32_t resampler_ver;
     int64_t cache_bytes;
     int64_t updated_at;
 } DmThumbnailRecord;
@@ -118,6 +145,10 @@ typedef struct DmCardPreviewState {
     bool failed;
     bool ready;
     bool finished_segment;
+    bool paused;
+    bool has_loop_override;
+    DmPreviewLoopMode loop_override;
+    size_t accounted_bytes;
     DmDecodedMedia media;
     size_t current_frame_idx;
     int64_t elapsed_ms;
@@ -137,6 +168,7 @@ typedef struct DmMediaEntry {
     bool thumb_ready;
     bool thumb_failed;
     bool live_updated;
+    bool selected;
     DmCardPreviewState preview;
     DmAudioWaveform audio_wave;
     uint32_t vu_phase;

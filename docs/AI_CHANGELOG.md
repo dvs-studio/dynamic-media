@@ -1,4 +1,18 @@
 
+## 2026-12-01 — Full Visual Redesign (Sections 1–17), Header Alignment Audit & Linux C17 Verification
+- **Visual System, Presets, Contrast & DWM Materials (`dm_theme.c/.h`, `dm_icons.c/.h`, `dm_splash.c/.h`, `resources/`)**:
+  - Implemented 5 theme presets (`Graphite Studio`, `Arctic Slate`, `Carbon Cyan`, `Forest Night`, `Warm Sand`) + editable `Custom` palette (`surface_1`/`surface_2`/`surface_3`/`border`/`selection_bg`), WCAG auto text/icon contrast, 4 ClearType font profiles (`90–130%`), `DmThemeGdiCache`, documented DWM Solid/Mica/Acrylic/Tinted backdrop probing/fallback (`dwmapi`), local vector/PNG icon assets (`resources/icons/{source,16,20,24}/`), branding `.ico` (`resources/branding/`), and staged non-blocking `DmSplashState`.
+- **Looping Previews, Resampler & Still Cache (`dm_preview_scheduler.c/.h`, `dm_resampler.c/.h`, `dm_still_preview.c/.h`, `dm_decoder.c`, `dm_db.c`, `dm_settings.c/.h`, `resources/defaults.ini`)**:
+  - Implemented `Source` / `Loop` / `Infinite` / `Off` loop policy (infinite video repeats only the pre-decoded 5s muted segment without reopening FFmpeg), optional boundary blending, `Efficient` / `Balanced` (256px poster, 320px/15fps, 2 jobs, 96 MiB, 1280px selected still) / `High` / `Custom` profiles with pre-allocation memory reservation, true area/bilinear resampler (`resampler_ver = 2`) replacing nearest-neighbour `scale_bgra_bilinear()`, and 2-slot 32 MiB selected-still Inspector LRU caching.
+- **Audio Hover Audition, OLE Bidirectional Drag/Drop & Explorer Reveal (`dm_audio_preview.c/.h`, `dm_dragdrop.c/.h`, `dm_drag_source.c/.h`, `dm_shell_actions.c/.h`, `dm_gallery_input.c/.h`, `dm_dialogs.c`, `dm_main.c`)**:
+  - Added FFmpeg+WASAPI hover/click audition (`DM_MEDIA_AUDIO` only: 300 ms dwell, 5s cap, 30% volume, 100 ms fade) preserving muted video playback and waveform/VU focus animation.
+  - Added inbound OLE `IDropTarget` (`Tree`/`Bookmarks`/`Gallery`/`Inspector`), outbound OLE `DoDragDrop` (`CF_HDROP` copy-only), and shared `explorer.exe /select` helper triggered via configurable `Ctrl+click` or right-click `Show in File Explorer`.
+- **Win32 Header/API Alignment & Verification**:
+  - Resolved header/call/field drift across `dm_types.h` (`DM_SPEAKER_LOADING`, `DM_SPEAKER_ERROR`), `dm_splash.c`, `dm_dialogs.c`, and `dm_main.c` (`194` `dm_*` prototypes, all struct members, and enum constants verified with zero mismatches via static audit).
+  - Pure-C17 test executables (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) compiled cleanly with `gcc -std=c17 -Wall -Wextra -Werror` under both `-O2 -DNDEBUG` and `-g -O1 -fsanitize=address,undefined` and passed.
+  - Validated `vcpkg.json`, 78-key `resources/defaults.ini`, and `resources/dynamic_media.rc` asset paths, plus React/Vite web console build & lint.
+  - **Status:** Implemented and pure-C17 unit-tested on Linux; full Windows MSVC x64 + Ninja compilation, all 5 CTest suites (`test_db_and_xcache`, `test_decoder_smoke`), `--self-check`, packaging, and manual Win32 desktop verification await the next GitHub push.
+
 ## 2026-11-30 (post-#32) — P0/P1/P2 backlog completion: stills, audio waveform/VU, folder-local hidden .Xcache, Browse/DJV/Everything & expanded CTest
 - **Decoder hardening (`native/src/dm_decoder.c/.h`, `dm_paths.c/.h`, `dm_types.h`)**:
   - Implemented `dm_decoder_diagnose_ffmpeg` and updated `decode_apng_or_png` so animated APNG gallery requests fail fast instead of faking a 1-frame poster when FFmpeg animation decode fails.

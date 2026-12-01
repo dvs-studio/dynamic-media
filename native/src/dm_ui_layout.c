@@ -275,3 +275,71 @@ DmCommandId dm_ui_hit_test_toolbar(const DmUiLayout *layout, int32_t mx, int32_t
     }
     return DM_CMD_NONE;
 }
+
+void dm_ui_compute_card_overlay_rects(
+    DmRect card_rect,
+    int32_t dpi,
+    int32_t ui_scale_pct,
+    bool has_playback_controls,
+    bool is_video,
+    bool is_audio,
+    DmCardOverlayRects *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+
+    int32_t pad = dm_ui_scale_px(8, dpi, ui_scale_pct);
+    int32_t btn = dm_ui_scale_px(26, dpi, ui_scale_pct);
+    int32_t gap = dm_ui_scale_px(5, dpi, ui_scale_pct);
+    int32_t text_area_h = dm_ui_scale_px(42, dpi, ui_scale_pct);
+
+    int32_t media_top = card_rect.top + pad;
+    int32_t media_bot = card_rect.bottom - text_area_h;
+    int32_t media_left = card_rect.left + pad;
+    int32_t media_right = card_rect.right - pad;
+    if (media_bot <= media_top + btn + 4 || media_right <= media_left + btn * 2) {
+        return;
+    }
+
+    int32_t bx = media_left + 4;
+    int32_t by = media_bot - btn - 4;
+    if (has_playback_controls) {
+        out->play_pause_rect = (DmRect){ bx, by, bx + btn, by + btn };
+        bx += btn + gap;
+        out->loop_mode_rect = (DmRect){ bx, by, bx + btn, by + btn };
+    }
+
+    out->quicklook_rect = (DmRect){ media_right - btn - 4, media_top + 4, media_right - 4, media_top + 4 + btn };
+
+    if (is_video) {
+        int32_t bw = dm_ui_scale_px(48, dpi, ui_scale_pct);
+        int32_t bh = dm_ui_scale_px(18, dpi, ui_scale_pct);
+        out->speaker_or_muted_rect = (DmRect){ media_left + 4, media_top + 4, media_left + 4 + bw, media_top + 4 + bh };
+    } else if (is_audio) {
+        out->speaker_or_muted_rect = (DmRect){ media_left + 4, media_top + 4, media_left + 4 + btn, media_top + 4 + btn };
+    }
+}
+
+DmCardOverlayHit dm_ui_hit_test_card_overlay(
+    const DmCardOverlayRects *overlays,
+    int32_t mx,
+    int32_t my) {
+    if (!overlays) return DM_OVERLAY_NONE;
+    if (overlays->play_pause_rect.right > overlays->play_pause_rect.left &&
+        dm_ui_rect_contains(overlays->play_pause_rect, mx, my)) {
+        return DM_OVERLAY_PLAY_PAUSE;
+    }
+    if (overlays->loop_mode_rect.right > overlays->loop_mode_rect.left &&
+        dm_ui_rect_contains(overlays->loop_mode_rect, mx, my)) {
+        return DM_OVERLAY_LOOP_MODE;
+    }
+    if (overlays->quicklook_rect.right > overlays->quicklook_rect.left &&
+        dm_ui_rect_contains(overlays->quicklook_rect, mx, my)) {
+        return DM_OVERLAY_QUICKLOOK;
+    }
+    if (overlays->speaker_or_muted_rect.right > overlays->speaker_or_muted_rect.left &&
+        dm_ui_rect_contains(overlays->speaker_or_muted_rect, mx, my)) {
+        return DM_OVERLAY_SPEAKER;
+    }
+    return DM_OVERLAY_NONE;
+}
+

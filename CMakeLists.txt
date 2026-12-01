@@ -25,6 +25,16 @@ add_library(dm_core STATIC
     native/src/dm_integrations.c
     native/src/dm_preview_scheduler.c
     native/src/dm_ui_layout.c
+    native/src/dm_resampler.c
+    native/src/dm_theme.c
+    native/src/dm_icons.c
+    native/src/dm_splash.c
+    native/src/dm_still_preview.c
+    native/src/dm_audio_preview.c
+    native/src/dm_dragdrop.c
+    native/src/dm_drag_source.c
+    native/src/dm_shell_actions.c
+    native/src/dm_gallery_input.c
     native/src/dm_db.c
     native/src/dm_decoder.c
     native/src/dm_watcher.c
@@ -59,6 +69,9 @@ if(WIN32)
             shell32
             ole32
             advapi32
+            dwmapi
+            avrt
+            uuid
     )
     target_compile_definitions(dm_core
         PUBLIC
@@ -116,11 +129,15 @@ if(BUILD_TESTING)
         native/src/dm_navigation.c
         native/src/dm_quicklook.c
         native/src/dm_integrations.c
+        native/src/dm_dragdrop.c
+        native/src/dm_drag_source.c
+        native/src/dm_shell_actions.c
     )
     target_include_directories(test_navigation_quicklook PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native/include")
     set_target_properties(test_navigation_quicklook PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     if(WIN32)
         target_compile_definitions(test_navigation_quicklook PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(test_navigation_quicklook PRIVATE ole32 shell32 user32 uuid)
     endif()
     if(MSVC)
         target_compile_options(test_navigation_quicklook PRIVATE $<$<COMPILE_LANGUAGE:C>:/W4 /utf-8 /std:c17>)
@@ -135,11 +152,17 @@ if(BUILD_TESTING)
         native/src/dm_settings.c
         native/src/dm_ui_layout.c
         native/src/dm_preview_scheduler.c
+        native/src/dm_resampler.c
+        native/src/dm_theme.c
+        native/src/dm_icons.c
+        native/src/dm_gallery_input.c
+        native/src/dm_still_preview.c
     )
     target_include_directories(test_settings_and_layout PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/native/include")
     set_target_properties(test_settings_and_layout PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     if(WIN32)
         target_compile_definitions(test_settings_and_layout PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+        target_link_libraries(test_settings_and_layout PRIVATE user32 gdi32 dwmapi)
     endif()
     if(MSVC)
         target_compile_options(test_settings_and_layout PRIVATE $<$<COMPILE_LANGUAGE:C>:/W4 /utf-8 /std:c17>)
@@ -169,9 +192,16 @@ install(FILES
     DESTINATION resources
 )
 
+install(DIRECTORY
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/branding"
+    DESTINATION resources
+)
+
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/DESKTOP_REDESIGN_IMPLEMENTATION.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/SETTINGS_MENU_SPEC.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/WORKFLOW_UPDATE_REQUEST.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/GUI_RETOUCHING.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/AI_HANDOVER.md"

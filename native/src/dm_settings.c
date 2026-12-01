@@ -113,7 +113,6 @@ void dm_toolbar_validate_list(DmCommandId *items, size_t *in_out_count, size_t c
     for (size_t i = 0; i < raw_count; ++i) {
         DmCommandId id = items[i];
         if (id == DM_CMD_SEPARATOR) {
-            /* No leading separator, no consecutive separators */
             if (clean_count == 0 || clean[clean_count - 1] == DM_CMD_SEPARATOR) {
                 continue;
             }
@@ -135,7 +134,6 @@ void dm_toolbar_validate_list(DmCommandId *items, size_t *in_out_count, size_t c
         }
     }
 
-    /* Strip trailing separator */
     while (clean_count > 0 && clean[clean_count - 1] == DM_CMD_SEPARATOR) {
         --clean_count;
     }
@@ -243,6 +241,18 @@ static bool parse_int_strict(const char *val, int32_t *out) {
     return true;
 }
 
+static bool is_valid_hex6_str(const char *s) {
+    if (!s || s[0] != '#' || strlen(s) != 7) {
+        return false;
+    }
+    for (int i = 1; i < 7; ++i) {
+        if (!isxdigit((unsigned char)s[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void init_general(DmSettings *s) {
     s->startup_page = DM_STARTUP_QUICK_ACCESS;
     s->remember_last_folder = true;
@@ -265,7 +275,32 @@ static void init_general(DmSettings *s) {
 
 static void init_appearance(DmSettings *s) {
     s->theme = DM_THEME_DARK;
-    dm_copy_str(s->accent_color, sizeof(s->accent_color), "blue");
+    dm_copy_str(s->accent_color, sizeof(s->accent_color), "#54A6FF");
+    s->theme_preset = DM_PRESET_GRAPHITE_STUDIO;
+    dm_copy_str(s->custom_bg_hex, sizeof(s->custom_bg_hex), "#171A20");
+    dm_copy_str(s->custom_surface1_hex, sizeof(s->custom_surface1_hex), "#202630");
+    dm_copy_str(s->custom_surface2_hex, sizeof(s->custom_surface2_hex), "#29313D");
+    dm_copy_str(s->custom_surface3_hex, sizeof(s->custom_surface3_hex), "#11161D");
+    dm_copy_str(s->custom_border_hex, sizeof(s->custom_border_hex), "#323C4A");
+    dm_copy_str(s->custom_accent_hex, sizeof(s->custom_accent_hex), "#54A6FF");
+    s->text_colour_mode = DM_TEXT_AUTO;
+    dm_copy_str(s->text_primary_custom_hex, sizeof(s->text_primary_custom_hex), "#F2F5F9");
+    dm_copy_str(s->text_secondary_custom_hex, sizeof(s->text_secondary_custom_hex), "#B8C2D0");
+    s->icon_colour_mode = DM_ICON_AUTO;
+    dm_copy_str(s->icon_custom_hex, sizeof(s->icon_custom_hex), "#F2F5F9");
+    s->icon_accent_selected = true;
+    s->font_profile = DM_FONT_WINDOWS_FLUENT;
+    dm_copy_str(s->font_ui_custom, sizeof(s->font_ui_custom), "Segoe UI Variable Text");
+    dm_copy_str(s->font_heading_custom, sizeof(s->font_heading_custom), "Segoe UI Variable Display");
+    dm_copy_str(s->font_mono_custom, sizeof(s->font_mono_custom), "Cascadia Mono");
+    s->font_size_pct = 100;
+    s->font_bold_ui = false;
+    s->material_enabled = true;
+    s->material_mode = DM_MATERIAL_MICA;
+    s->material_tint_enabled = true;
+    dm_copy_str(s->material_tint_hex, sizeof(s->material_tint_hex), "#171A20");
+    s->material_tint_opacity_pct = 75;
+    s->material_scope = DM_MAT_SCOPE_WINDOW;
     s->ui_scale_pct = 0;
     s->density = DM_DENSITY_COMFORTABLE;
     s->tile_size = DM_TILE_MEDIUM;
@@ -275,6 +310,7 @@ static void init_appearance(DmSettings *s) {
     s->show_media_badge = true;
     s->show_preview_meta = true;
     s->toolbar_labels = DM_TOOLBAR_LABELS_AUTO;
+    s->saw_theme_preset_key = false;
 }
 
 static void init_navigation(DmSettings *s) {
@@ -287,6 +323,7 @@ static void init_navigation(DmSettings *s) {
     s->folders_first = true;
     s->watch_current_folder = true;
     s->restore_selection_refresh = true;
+    s->ctrl_click_reveals_explorer = true;
     s->history_limit = 20;
 }
 
@@ -294,14 +331,26 @@ static void init_gallery(DmSettings *s) {
     s->animate_eligible = true;
     s->gallery_preview_seconds = DM_GALLERY_PREVIEW_SECONDS;
     s->gallery_preview_muted = true;
+    s->quality_preset = DM_QUALITY_BALANCED;
     s->target_fps = DM_GALLERY_DEFAULT_FPS;
     s->concurrent_jobs = DM_GALLERY_DEFAULT_JOBS;
     s->max_preview_dim = DM_GALLERY_DEFAULT_MAX_DIM;
+    s->preview_memory_mb = 96;
+    s->selected_still_max_dim = DM_SELECTED_STILL_DEFAULT_DIM;
+    s->loop_mode = DM_LOOP_INFINITE;
+    s->blend_loop_boundary = false;
     s->loop_animated_images = true;
     s->pause_offscreen = true;
     s->pause_inactive = true;
     s->show_muted_badge = true;
     s->restart_on_reenter = true;
+
+    s->audio_hover_preview_enabled = true;
+    s->audio_preview_duration_ms = DM_GALLERY_PREVIEW_MAX_MS;
+    s->audio_preview_volume_pct = 30;
+    s->audio_hover_delay_ms = 300;
+    s->audio_stop_fade_ms = 100;
+    s->saw_loop_mode_key = false;
 }
 
 static void init_quicklook(DmSettings *s) {
@@ -324,6 +373,38 @@ static void init_cache(DmSettings *s) {
     s->auto_clean_obsolete = true;
     s->retain_posters = true;
     s->show_cache_telemetry = true;
+}
+
+void dm_settings_apply_quality_preset(DmSettings *s, DmQualityPreset preset) {
+    if (!s) return;
+    s->quality_preset = preset;
+    switch (preset) {
+        case DM_QUALITY_EFFICIENT:
+            s->thumb_max_dim = 192;
+            s->max_preview_dim = 240;
+            s->target_fps = 12;
+            s->concurrent_jobs = 1;
+            s->preview_memory_mb = 48;
+            break;
+        case DM_QUALITY_BALANCED:
+            s->thumb_max_dim = 256;
+            s->max_preview_dim = 320;
+            s->target_fps = 15;
+            s->concurrent_jobs = 2;
+            s->preview_memory_mb = 96;
+            break;
+        case DM_QUALITY_HIGH:
+            s->thumb_max_dim = 384;
+            s->max_preview_dim = 480;
+            s->target_fps = 24;
+            s->concurrent_jobs = 1;
+            s->preview_memory_mb = 128;
+            break;
+        case DM_QUALITY_CUSTOM:
+        default:
+            break;
+    }
+    dm_settings_validate(s);
 }
 
 void dm_settings_init_defaults(DmSettings *s) {
@@ -360,7 +441,7 @@ void dm_settings_reset_all(DmSettings *s) {
 void dm_settings_validate(DmSettings *s) {
     if (!s) return;
 
-    /* Fixed non-negotiable gallery preview contract */
+    /* Fixed non-negotiable video preview contract */
     s->gallery_preview_seconds = DM_GALLERY_PREVIEW_SECONDS;
     s->gallery_preview_muted = true;
 
@@ -374,19 +455,56 @@ void dm_settings_validate(DmSettings *s) {
         s->ui_scale_pct = 0;
     }
 
+    if (s->font_size_pct != 90 && s->font_size_pct != 100 && s->font_size_pct != 110 &&
+        s->font_size_pct != 120 && s->font_size_pct != 130) {
+        s->font_size_pct = 100;
+    }
+
+    if (!is_valid_hex6_str(s->custom_bg_hex)) dm_copy_str(s->custom_bg_hex, sizeof(s->custom_bg_hex), "#171A20");
+    if (!is_valid_hex6_str(s->custom_surface1_hex)) dm_copy_str(s->custom_surface1_hex, sizeof(s->custom_surface1_hex), "#202630");
+    if (!is_valid_hex6_str(s->custom_surface2_hex)) dm_copy_str(s->custom_surface2_hex, sizeof(s->custom_surface2_hex), "#29313D");
+    if (!is_valid_hex6_str(s->custom_surface3_hex)) dm_copy_str(s->custom_surface3_hex, sizeof(s->custom_surface3_hex), "#11161D");
+    if (!is_valid_hex6_str(s->custom_border_hex)) dm_copy_str(s->custom_border_hex, sizeof(s->custom_border_hex), "#323C4A");
+    if (!is_valid_hex6_str(s->custom_accent_hex)) dm_copy_str(s->custom_accent_hex, sizeof(s->custom_accent_hex), "#54A6FF");
+    if (!is_valid_hex6_str(s->text_primary_custom_hex)) dm_copy_str(s->text_primary_custom_hex, sizeof(s->text_primary_custom_hex), "#F2F5F9");
+    if (!is_valid_hex6_str(s->text_secondary_custom_hex)) dm_copy_str(s->text_secondary_custom_hex, sizeof(s->text_secondary_custom_hex), "#B8C2D0");
+    if (!is_valid_hex6_str(s->icon_custom_hex)) dm_copy_str(s->icon_custom_hex, sizeof(s->icon_custom_hex), "#F2F5F9");
+    if (!is_valid_hex6_str(s->material_tint_hex)) dm_copy_str(s->material_tint_hex, sizeof(s->material_tint_hex), "#171A20");
+
+    if (s->material_tint_opacity_pct < 0) s->material_tint_opacity_pct = 0;
+    if (s->material_tint_opacity_pct > 95) s->material_tint_opacity_pct = 95;
+
     if (s->history_limit < 5) s->history_limit = 5;
     if (s->history_limit > 100) s->history_limit = 100;
 
-    if (s->target_fps != 12 && s->target_fps != 15 && s->target_fps != 24) {
+    if (s->target_fps < 8 || s->target_fps > 30) {
         s->target_fps = DM_GALLERY_DEFAULT_FPS;
     }
-    if (s->concurrent_jobs != 1 && s->concurrent_jobs != 2 &&
-        s->concurrent_jobs != 4 && s->concurrent_jobs != 6) {
+    if (s->concurrent_jobs < 1 || s->concurrent_jobs > 4) {
         s->concurrent_jobs = DM_GALLERY_DEFAULT_JOBS;
     }
-    if (s->max_preview_dim != 240 && s->max_preview_dim != 320 && s->max_preview_dim != 480) {
+    if (s->max_preview_dim < 192 || s->max_preview_dim > 480) {
         s->max_preview_dim = DM_GALLERY_DEFAULT_MAX_DIM;
     }
+    if (s->preview_memory_mb < 32 || s->preview_memory_mb > 256) {
+        s->preview_memory_mb = 96;
+    }
+    if (s->selected_still_max_dim < 512) s->selected_still_max_dim = 512;
+    if (s->selected_still_max_dim > DM_SELECTED_STILL_MAX_DIM) s->selected_still_max_dim = DM_SELECTED_STILL_MAX_DIM;
+
+    if ((int)s->loop_mode < (int)DM_LOOP_SOURCE || (int)s->loop_mode > (int)DM_LOOP_OFF) {
+        s->loop_mode = DM_LOOP_INFINITE;
+    }
+    s->loop_animated_images = (s->loop_mode != DM_LOOP_OFF);
+
+    if (s->audio_preview_duration_ms < 1000) s->audio_preview_duration_ms = 1000;
+    if (s->audio_preview_duration_ms > DM_GALLERY_PREVIEW_MAX_MS) s->audio_preview_duration_ms = DM_GALLERY_PREVIEW_MAX_MS;
+    if (s->audio_preview_volume_pct < 0) s->audio_preview_volume_pct = 0;
+    if (s->audio_preview_volume_pct > 100) s->audio_preview_volume_pct = 100;
+    if (s->audio_hover_delay_ms < 100) s->audio_hover_delay_ms = 100;
+    if (s->audio_hover_delay_ms > 1000) s->audio_hover_delay_ms = 1000;
+    if (s->audio_stop_fade_ms < 0) s->audio_stop_fade_ms = 0;
+    if (s->audio_stop_fade_ms > 300) s->audio_stop_fade_ms = 300;
 
     if (s->thumb_max_dim < 64 || s->thumb_max_dim > 512) {
         s->thumb_max_dim = DM_THUMB_MAX_DIM;
@@ -396,6 +514,29 @@ void dm_settings_validate(DmSettings *s) {
     }
 
     dm_toolbar_validate_list(s->toolbar_items, &s->toolbar_count, DM_MAX_TOOLBAR_ITEMS);
+}
+
+static DmThemePreset parse_theme_preset(const char *v, bool *ok) {
+    if (ok) *ok = true;
+    if (dm_strcasecmp_ascii(v, "graphite_studio") == 0) return DM_PRESET_GRAPHITE_STUDIO;
+    if (dm_strcasecmp_ascii(v, "arctic_slate") == 0)    return DM_PRESET_ARCTIC_SLATE;
+    if (dm_strcasecmp_ascii(v, "carbon_cyan") == 0)     return DM_PRESET_CARBON_CYAN;
+    if (dm_strcasecmp_ascii(v, "forest_night") == 0)    return DM_PRESET_FOREST_NIGHT;
+    if (dm_strcasecmp_ascii(v, "warm_sand") == 0)       return DM_PRESET_WARM_SAND;
+    if (dm_strcasecmp_ascii(v, "custom") == 0)          return DM_PRESET_CUSTOM;
+    if (ok) *ok = false;
+    return DM_PRESET_GRAPHITE_STUDIO;
+}
+
+static const char *theme_preset_str(DmThemePreset p) {
+    switch (p) {
+        case DM_PRESET_ARCTIC_SLATE:    return "arctic_slate";
+        case DM_PRESET_CARBON_CYAN:     return "carbon_cyan";
+        case DM_PRESET_FOREST_NIGHT:    return "forest_night";
+        case DM_PRESET_WARM_SAND:       return "warm_sand";
+        case DM_PRESET_CUSTOM:          return "custom";
+        default:                        return "graphite_studio";
+    }
 }
 
 bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
@@ -432,11 +573,79 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
     /* Appearance */
     if (strcmp(key, "appearance.theme") == 0) {
         if (dm_strcasecmp_ascii(value, "system") == 0) s->theme = DM_THEME_SYSTEM;
-        else if (dm_strcasecmp_ascii(value, "light") == 0) s->theme = DM_THEME_LIGHT;
-        else if (dm_strcasecmp_ascii(value, "dark") == 0) s->theme = DM_THEME_DARK;
+        else if (dm_strcasecmp_ascii(value, "light") == 0) {
+            s->theme = DM_THEME_LIGHT;
+            if (!s->saw_theme_preset_key) s->theme_preset = DM_PRESET_ARCTIC_SLATE;
+        } else if (dm_strcasecmp_ascii(value, "dark") == 0) {
+            s->theme = DM_THEME_DARK;
+            if (!s->saw_theme_preset_key) s->theme_preset = DM_PRESET_GRAPHITE_STUDIO;
+        }
+        return true;
+    }
+    if (strcmp(key, "appearance.theme_preset") == 0) {
+        bool ok = false;
+        DmThemePreset tp = parse_theme_preset(value, &ok);
+        if (ok) {
+            s->theme_preset = tp;
+            s->saw_theme_preset_key = true;
+        }
         return true;
     }
     if (strcmp(key, "appearance.accent_color") == 0 && *value) { dm_copy_str(s->accent_color, sizeof(s->accent_color), value); return true; }
+    if (strcmp(key, "appearance.custom_bg_hex") == 0 && is_valid_hex6_str(value)) { dm_copy_str(s->custom_bg_hex, sizeof(s->custom_bg_hex), value); return true; }
+    if (strcmp(key, "appearance.custom_surface1_hex") == 0 && is_valid_hex6_str(value)) { dm_copy_str(s->custom_surface1_hex, sizeof(s->custom_surface1_hex), value); return true; }
+    if (strcmp(key, "appearance.custom_surface2_hex") == 0 && is_valid_hex6_str(value)) { dm_copy_str(s->custom_surface2_hex, sizeof(s->custom_surface2_hex), value); return true; }
+    if (strcmp(key, "appearance.custom_surface3_hex") == 0 && is_valid_hex6_str(value)) { dm_copy_str(s->custom_surface3_hex, sizeof(s->custom_surface3_hex), value); return true; }
+    if (strcmp(key, "appearance.custom_border_hex") == 0 && is_valid_hex6_str(value)) { dm_copy_str(s->custom_border_hex, sizeof(s->custom_border_hex), value); return true; }
+    if (strcmp(key, "appearance.custom_accent_hex") == 0 && is_valid_hex6_str(value)) { dm_copy_str(s->custom_accent_hex, sizeof(s->custom_accent_hex), value); return true; }
+    if (strcmp(key, "appearance.text_colour_mode") == 0) {
+        if (dm_strcasecmp_ascii(value, "light") == 0) s->text_colour_mode = DM_TEXT_LIGHT;
+        else if (dm_strcasecmp_ascii(value, "dark") == 0) s->text_colour_mode = DM_TEXT_DARK;
+        else if (dm_strcasecmp_ascii(value, "custom") == 0) s->text_colour_mode = DM_TEXT_CUSTOM;
+        else s->text_colour_mode = DM_TEXT_AUTO;
+        return true;
+    }
+    if (strcmp(key, "appearance.text_primary_custom") == 0 && is_valid_hex6_str(value)) { dm_copy_str(s->text_primary_custom_hex, sizeof(s->text_primary_custom_hex), value); return true; }
+    if (strcmp(key, "appearance.text_secondary_custom") == 0 && is_valid_hex6_str(value)) { dm_copy_str(s->text_secondary_custom_hex, sizeof(s->text_secondary_custom_hex), value); return true; }
+    if (strcmp(key, "appearance.icon_colour_mode") == 0) {
+        if (dm_strcasecmp_ascii(value, "match_text") == 0) s->icon_colour_mode = DM_ICON_MATCH_TEXT;
+        else if (dm_strcasecmp_ascii(value, "custom") == 0) s->icon_colour_mode = DM_ICON_CUSTOM;
+        else s->icon_colour_mode = DM_ICON_AUTO;
+        return true;
+    }
+    if (strcmp(key, "appearance.icon_custom") == 0 && is_valid_hex6_str(value)) { dm_copy_str(s->icon_custom_hex, sizeof(s->icon_custom_hex), value); return true; }
+    if (strcmp(key, "appearance.icon_accent_selected") == 0 && parse_bool_strict(value, &bval)) { s->icon_accent_selected = bval; return true; }
+    if (strcmp(key, "appearance.font_profile") == 0) {
+        if (dm_strcasecmp_ascii(value, "classic_windows") == 0) s->font_profile = DM_FONT_CLASSIC_WINDOWS;
+        else if (dm_strcasecmp_ascii(value, "compact_studio") == 0) s->font_profile = DM_FONT_COMPACT_STUDIO;
+        else if (dm_strcasecmp_ascii(value, "custom") == 0) s->font_profile = DM_FONT_CUSTOM;
+        else s->font_profile = DM_FONT_WINDOWS_FLUENT;
+        return true;
+    }
+    if (strcmp(key, "appearance.font_ui_custom") == 0 && *value) { dm_copy_str(s->font_ui_custom, sizeof(s->font_ui_custom), value); return true; }
+    if (strcmp(key, "appearance.font_heading_custom") == 0 && *value) { dm_copy_str(s->font_heading_custom, sizeof(s->font_heading_custom), value); return true; }
+    if (strcmp(key, "appearance.font_mono_custom") == 0 && *value) { dm_copy_str(s->font_mono_custom, sizeof(s->font_mono_custom), value); return true; }
+    if (strcmp(key, "appearance.font_size_pct") == 0 && parse_int_strict(value, &ival)) { s->font_size_pct = ival; dm_settings_validate(s); return true; }
+    if (strcmp(key, "appearance.font_bold_ui") == 0 && parse_bool_strict(value, &bval)) { s->font_bold_ui = bval; return true; }
+    if (strcmp(key, "appearance.material_enabled") == 0 && parse_bool_strict(value, &bval)) { s->material_enabled = bval; return true; }
+    if (strcmp(key, "appearance.material_mode") == 0) {
+        if (dm_strcasecmp_ascii(value, "mica") == 0) s->material_mode = DM_MATERIAL_MICA;
+        else if (dm_strcasecmp_ascii(value, "acrylic") == 0) s->material_mode = DM_MATERIAL_ACRYLIC;
+        else if (dm_strcasecmp_ascii(value, "tinted") == 0) s->material_mode = DM_MATERIAL_TINTED;
+        else s->material_mode = DM_MATERIAL_SOLID;
+        return true;
+    }
+    if (strcmp(key, "appearance.material_tint_enabled") == 0 && parse_bool_strict(value, &bval)) { s->material_tint_enabled = bval; return true; }
+    if (strcmp(key, "appearance.material_tint_hex") == 0 && is_valid_hex6_str(value)) { dm_copy_str(s->material_tint_hex, sizeof(s->material_tint_hex), value); return true; }
+    if (strcmp(key, "appearance.material_tint_opacity_pct") == 0 && parse_int_strict(value, &ival)) { s->material_tint_opacity_pct = ival; dm_settings_validate(s); return true; }
+    if (strcmp(key, "appearance.material_scope") == 0) {
+        if (dm_strcasecmp_ascii(value, "chrome") == 0) s->material_scope = DM_MAT_SCOPE_CHROME;
+        else if (dm_strcasecmp_ascii(value, "panels") == 0) s->material_scope = DM_MAT_SCOPE_PANELS;
+        else if (dm_strcasecmp_ascii(value, "transient") == 0) s->material_scope = DM_MAT_SCOPE_TRANSIENT;
+        else s->material_scope = DM_MAT_SCOPE_WINDOW;
+        return true;
+    }
+
     if (strcmp(key, "appearance.ui_scale_pct") == 0 && parse_int_strict(value, &ival)) { s->ui_scale_pct = ival; dm_settings_validate(s); return true; }
     if (strcmp(key, "appearance.density") == 0) {
         if (dm_strcasecmp_ascii(value, "compact") == 0) s->density = DM_DENSITY_COMPACT;
@@ -482,19 +691,53 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
         return true;
     }
     if (strcmp(key, "navigation.restore_selection_refresh") == 0 && parse_bool_strict(value, &bval)) { s->restore_selection_refresh = bval; return true; }
+    if (strcmp(key, "navigation.ctrl_click_reveals_explorer") == 0 && parse_bool_strict(value, &bval)) { s->ctrl_click_reveals_explorer = bval; return true; }
     if (strcmp(key, "navigation.history_limit") == 0 && parse_int_strict(value, &ival)) { s->history_limit = ival; dm_settings_validate(s); return true; }
 
-    /* Gallery */
+    /* Gallery & Quality Presets */
     if (strcmp(key, "gallery.animate_eligible") == 0 && parse_bool_strict(value, &bval)) { s->animate_eligible = bval; return true; }
+    if (strcmp(key, "gallery.quality_preset") == 0) {
+        if (dm_strcasecmp_ascii(value, "efficient") == 0) s->quality_preset = DM_QUALITY_EFFICIENT;
+        else if (dm_strcasecmp_ascii(value, "high") == 0) s->quality_preset = DM_QUALITY_HIGH;
+        else if (dm_strcasecmp_ascii(value, "custom") == 0) s->quality_preset = DM_QUALITY_CUSTOM;
+        else s->quality_preset = DM_QUALITY_BALANCED;
+        return true;
+    }
     if (strcmp(key, "gallery.target_fps") == 0 && parse_int_strict(value, &ival)) { s->target_fps = ival; dm_settings_validate(s); return true; }
     if (strcmp(key, "gallery.concurrent_jobs") == 0 && parse_int_strict(value, &ival)) { s->concurrent_jobs = ival; dm_settings_validate(s); return true; }
     if (strcmp(key, "gallery.max_preview_dim") == 0 && parse_int_strict(value, &ival)) { s->max_preview_dim = ival; dm_settings_validate(s); return true; }
-    if (strcmp(key, "gallery.loop_animated_images") == 0 && parse_bool_strict(value, &bval)) { s->loop_animated_images = bval; return true; }
+    if (strcmp(key, "gallery.preview_memory_mb") == 0 && parse_int_strict(value, &ival)) { s->preview_memory_mb = ival; dm_settings_validate(s); return true; }
+    if (strcmp(key, "gallery.selected_still_max_dim") == 0 && parse_int_strict(value, &ival)) { s->selected_still_max_dim = ival; dm_settings_validate(s); return true; }
+    if (strcmp(key, "gallery.loop_mode") == 0) {
+        s->saw_loop_mode_key = true;
+        if (dm_strcasecmp_ascii(value, "source") == 0) s->loop_mode = DM_LOOP_SOURCE;
+        else if (dm_strcasecmp_ascii(value, "loop") == 0) s->loop_mode = DM_LOOP_LOOP;
+        else if (dm_strcasecmp_ascii(value, "off") == 0) s->loop_mode = DM_LOOP_OFF;
+        else s->loop_mode = DM_LOOP_INFINITE;
+        s->loop_animated_images = (s->loop_mode != DM_LOOP_OFF);
+        return true;
+    }
+    if (strcmp(key, "gallery.blend_loop_boundary") == 0 && parse_bool_strict(value, &bval)) { s->blend_loop_boundary = bval; return true; }
+    if (strcmp(key, "gallery.loop_animated_images") == 0 && parse_bool_strict(value, &bval)) {
+        s->loop_animated_images = bval;
+        if (!s->saw_loop_mode_key) {
+            s->loop_mode = bval ? DM_LOOP_SOURCE : DM_LOOP_OFF;
+        }
+        return true;
+    }
     if (strcmp(key, "gallery.pause_offscreen") == 0 && parse_bool_strict(value, &bval)) { s->pause_offscreen = bval; return true; }
     if (strcmp(key, "gallery.pause_inactive") == 0 && parse_bool_strict(value, &bval)) { s->pause_inactive = bval; return true; }
     if (strcmp(key, "gallery.show_muted_badge") == 0 && parse_bool_strict(value, &bval)) { s->show_muted_badge = bval; return true; }
     if (strcmp(key, "gallery.restart_on_reenter") == 0 && parse_bool_strict(value, &bval)) { s->restart_on_reenter = bval; return true; }
-    /* Enforce fixed contracts regardless of INI/SQLite edits */
+
+    /* Audio Hover Preview */
+    if (strcmp(key, "audio.hover_preview_enabled") == 0 && parse_bool_strict(value, &bval)) { s->audio_hover_preview_enabled = bval; return true; }
+    if (strcmp(key, "audio.preview_duration_ms") == 0 && parse_int_strict(value, &ival)) { s->audio_preview_duration_ms = ival; dm_settings_validate(s); return true; }
+    if (strcmp(key, "audio.preview_volume_pct") == 0 && parse_int_strict(value, &ival)) { s->audio_preview_volume_pct = ival; dm_settings_validate(s); return true; }
+    if (strcmp(key, "audio.hover_delay_ms") == 0 && parse_int_strict(value, &ival)) { s->audio_hover_delay_ms = ival; dm_settings_validate(s); return true; }
+    if (strcmp(key, "audio.stop_fade_ms") == 0 && parse_int_strict(value, &ival)) { s->audio_stop_fade_ms = ival; dm_settings_validate(s); return true; }
+
+    /* Fixed contracts regardless of INI/SQLite edits */
     if (strcmp(key, "gallery_preview_seconds") == 0 || strcmp(key, "gallery.preview_seconds") == 0) {
         s->gallery_preview_seconds = DM_GALLERY_PREVIEW_SECONDS;
         return true;
@@ -585,6 +828,7 @@ bool dm_settings_load_ini_file(DmSettings *s, const char *ini_path) {
     return true;
 }
 
+/* Important: legacy keys precede canonical keys so explicit keys win over legacy mirrors during batch load */
 static const char *const kPersistedKeys[] = {
     "general.startup_page",
     "general.remember_last_folder",
@@ -603,7 +847,32 @@ static const char *const kPersistedKeys[] = {
     "window.nav_width",
     "window.inspector_width",
     "appearance.theme",
+    "appearance.theme_preset",
     "appearance.accent_color",
+    "appearance.custom_bg_hex",
+    "appearance.custom_surface1_hex",
+    "appearance.custom_surface2_hex",
+    "appearance.custom_surface3_hex",
+    "appearance.custom_border_hex",
+    "appearance.custom_accent_hex",
+    "appearance.text_colour_mode",
+    "appearance.text_primary_custom",
+    "appearance.text_secondary_custom",
+    "appearance.icon_colour_mode",
+    "appearance.icon_custom",
+    "appearance.icon_accent_selected",
+    "appearance.font_profile",
+    "appearance.font_ui_custom",
+    "appearance.font_heading_custom",
+    "appearance.font_mono_custom",
+    "appearance.font_size_pct",
+    "appearance.font_bold_ui",
+    "appearance.material_enabled",
+    "appearance.material_mode",
+    "appearance.material_tint_enabled",
+    "appearance.material_tint_hex",
+    "appearance.material_tint_opacity_pct",
+    "appearance.material_scope",
     "appearance.ui_scale_pct",
     "appearance.density",
     "appearance.tile_size",
@@ -622,16 +891,27 @@ static const char *const kPersistedKeys[] = {
     "navigation.folders_first",
     "navigation.watch_current_folder",
     "navigation.restore_selection_refresh",
+    "navigation.ctrl_click_reveals_explorer",
     "navigation.history_limit",
     "gallery.animate_eligible",
+    "gallery.quality_preset",
     "gallery.target_fps",
     "gallery.concurrent_jobs",
     "gallery.max_preview_dim",
+    "gallery.preview_memory_mb",
+    "gallery.selected_still_max_dim",
     "gallery.loop_animated_images",
+    "gallery.loop_mode",
+    "gallery.blend_loop_boundary",
     "gallery.pause_offscreen",
     "gallery.pause_inactive",
     "gallery.show_muted_badge",
     "gallery.restart_on_reenter",
+    "audio.hover_preview_enabled",
+    "audio.preview_duration_ms",
+    "audio.preview_volume_pct",
+    "audio.hover_delay_ms",
+    "audio.stop_fade_ms",
     "quicklook.enabled",
     "quicklook.exe_path",
     "quicklook.bridge_path",
@@ -669,6 +949,61 @@ static const char *theme_str(DmThemeMode v) {
     if (v == DM_THEME_SYSTEM) return "system";
     if (v == DM_THEME_LIGHT) return "light";
     return "dark";
+}
+static const char *text_mode_str(DmTextColourMode v) {
+    switch (v) {
+        case DM_TEXT_LIGHT:  return "light";
+        case DM_TEXT_DARK:   return "dark";
+        case DM_TEXT_CUSTOM: return "custom";
+        default:             return "auto";
+    }
+}
+static const char *icon_mode_str(DmIconColourMode v) {
+    switch (v) {
+        case DM_ICON_MATCH_TEXT: return "match_text";
+        case DM_ICON_CUSTOM:     return "custom";
+        default:                 return "auto";
+    }
+}
+static const char *font_profile_str(DmFontProfile v) {
+    switch (v) {
+        case DM_FONT_CLASSIC_WINDOWS: return "classic_windows";
+        case DM_FONT_COMPACT_STUDIO:  return "compact_studio";
+        case DM_FONT_CUSTOM:          return "custom";
+        default:                      return "windows_fluent";
+    }
+}
+static const char *material_mode_str(DmMaterialMode v) {
+    switch (v) {
+        case DM_MATERIAL_MICA:    return "mica";
+        case DM_MATERIAL_ACRYLIC: return "acrylic";
+        case DM_MATERIAL_TINTED:  return "tinted";
+        default:                  return "solid";
+    }
+}
+static const char *material_scope_str(DmMaterialScope v) {
+    switch (v) {
+        case DM_MAT_SCOPE_CHROME:    return "chrome";
+        case DM_MAT_SCOPE_PANELS:    return "panels";
+        case DM_MAT_SCOPE_TRANSIENT: return "transient";
+        default:                     return "window";
+    }
+}
+static const char *quality_preset_str(DmQualityPreset v) {
+    switch (v) {
+        case DM_QUALITY_EFFICIENT: return "efficient";
+        case DM_QUALITY_HIGH:      return "high";
+        case DM_QUALITY_CUSTOM:    return "custom";
+        default:                   return "balanced";
+    }
+}
+static const char *loop_mode_str(DmPreviewLoopMode v) {
+    switch (v) {
+        case DM_LOOP_SOURCE: return "source";
+        case DM_LOOP_LOOP:   return "loop";
+        case DM_LOOP_OFF:    return "off";
+        default:             return "infinite";
+    }
 }
 static const char *density_str(DmDensityMode v) {
     return v == DM_DENSITY_COMPACT ? "compact" : "comfortable";
@@ -730,7 +1065,32 @@ bool dm_settings_save_store(const DmSettings *s, DmSettingSetFn set_fn, void *ct
     SET_I("window.inspector_width", s->inspector_width);
 
     SET_S("appearance.theme", theme_str(s->theme));
+    SET_S("appearance.theme_preset", theme_preset_str(s->theme_preset));
     SET_S("appearance.accent_color", s->accent_color);
+    SET_S("appearance.custom_bg_hex", s->custom_bg_hex);
+    SET_S("appearance.custom_surface1_hex", s->custom_surface1_hex);
+    SET_S("appearance.custom_surface2_hex", s->custom_surface2_hex);
+    SET_S("appearance.custom_surface3_hex", s->custom_surface3_hex);
+    SET_S("appearance.custom_border_hex", s->custom_border_hex);
+    SET_S("appearance.custom_accent_hex", s->custom_accent_hex);
+    SET_S("appearance.text_colour_mode", text_mode_str(s->text_colour_mode));
+    SET_S("appearance.text_primary_custom", s->text_primary_custom_hex);
+    SET_S("appearance.text_secondary_custom", s->text_secondary_custom_hex);
+    SET_S("appearance.icon_colour_mode", icon_mode_str(s->icon_colour_mode));
+    SET_S("appearance.icon_custom", s->icon_custom_hex);
+    SET_B("appearance.icon_accent_selected", s->icon_accent_selected);
+    SET_S("appearance.font_profile", font_profile_str(s->font_profile));
+    SET_S("appearance.font_ui_custom", s->font_ui_custom);
+    SET_S("appearance.font_heading_custom", s->font_heading_custom);
+    SET_S("appearance.font_mono_custom", s->font_mono_custom);
+    SET_I("appearance.font_size_pct", s->font_size_pct);
+    SET_B("appearance.font_bold_ui", s->font_bold_ui);
+    SET_B("appearance.material_enabled", s->material_enabled);
+    SET_S("appearance.material_mode", material_mode_str(s->material_mode));
+    SET_B("appearance.material_tint_enabled", s->material_tint_enabled);
+    SET_S("appearance.material_tint_hex", s->material_tint_hex);
+    SET_I("appearance.material_tint_opacity_pct", s->material_tint_opacity_pct);
+    SET_S("appearance.material_scope", material_scope_str(s->material_scope));
     SET_I("appearance.ui_scale_pct", s->ui_scale_pct);
     SET_S("appearance.density", density_str(s->density));
     SET_S("appearance.tile_size", tile_str(s->tile_size));
@@ -750,17 +1110,29 @@ bool dm_settings_save_store(const DmSettings *s, DmSettingSetFn set_fn, void *ct
     SET_B("navigation.folders_first", s->folders_first);
     SET_B("navigation.watch_current_folder", s->watch_current_folder);
     SET_B("navigation.restore_selection_refresh", s->restore_selection_refresh);
+    SET_B("navigation.ctrl_click_reveals_explorer", s->ctrl_click_reveals_explorer);
     SET_I("navigation.history_limit", s->history_limit);
 
     SET_B("gallery.animate_eligible", s->animate_eligible);
+    SET_S("gallery.quality_preset", quality_preset_str(s->quality_preset));
     SET_I("gallery.target_fps", s->target_fps);
     SET_I("gallery.concurrent_jobs", s->concurrent_jobs);
     SET_I("gallery.max_preview_dim", s->max_preview_dim);
-    SET_B("gallery.loop_animated_images", s->loop_animated_images);
+    SET_I("gallery.preview_memory_mb", s->preview_memory_mb);
+    SET_I("gallery.selected_still_max_dim", s->selected_still_max_dim);
+    SET_S("gallery.loop_mode", loop_mode_str(s->loop_mode));
+    SET_B("gallery.blend_loop_boundary", s->blend_loop_boundary);
+    SET_B("gallery.loop_animated_images", s->loop_mode != DM_LOOP_OFF);
     SET_B("gallery.pause_offscreen", s->pause_offscreen);
     SET_B("gallery.pause_inactive", s->pause_inactive);
     SET_B("gallery.show_muted_badge", s->show_muted_badge);
     SET_B("gallery.restart_on_reenter", s->restart_on_reenter);
+
+    SET_B("audio.hover_preview_enabled", s->audio_hover_preview_enabled);
+    SET_I("audio.preview_duration_ms", s->audio_preview_duration_ms);
+    SET_I("audio.preview_volume_pct", s->audio_preview_volume_pct);
+    SET_I("audio.hover_delay_ms", s->audio_hover_delay_ms);
+    SET_I("audio.stop_fade_ms", s->audio_stop_fade_ms);
 
     SET_B("quicklook.enabled", s->quicklook_enabled);
     SET_S("quicklook.exe_path", s->quicklook_exe_path);
@@ -805,16 +1177,17 @@ bool dm_settings_load_all(
 }
 
 uint32_t dm_settings_accent_rgb(const DmSettings *s) {
-    if (!s) return 0x00F6823BUL; /* COLORREF 0x00BBGGRR for #3B82F6 */
+    if (!s) return 0x00FFA654UL; /* COLORREF 0x00BBGGRR for #54A6FF */
+    if (dm_strcasecmp_ascii(s->accent_color, "blue") == 0)    return 0x00F6823BUL; /* #3B82F6 */
     if (dm_strcasecmp_ascii(s->accent_color, "emerald") == 0) return 0x0099D334UL; /* #34D399 */
-    if (dm_strcasecmp_ascii(s->accent_color, "amber") == 0)   return 0x0024BBF5UL; /* #F59E0B / #F5BB24 */
+    if (dm_strcasecmp_ascii(s->accent_color, "amber") == 0)   return 0x000B9EF5UL; /* #F59E0B */
     if (dm_strcasecmp_ascii(s->accent_color, "violet") == 0)  return 0x00F65C8BUL; /* #8B5CF6 */
     if (dm_strcasecmp_ascii(s->accent_color, "rose") == 0)    return 0x005E3FF4UL; /* #F43F5E */
     if (s->accent_color[0] == '#' && strlen(s->accent_color) == 7) {
-        unsigned int r = 59, g = 130, b = 246;
+        unsigned int r = 84, g = 166, b = 255;
         if (sscanf(s->accent_color + 1, "%2x%2x%2x", &r, &g, &b) == 3) {
             return (uint32_t)((r & 0xFFu) | ((g & 0xFFu) << 8) | ((b & 0xFFu) << 16));
         }
     }
-    return 0x00F6823BUL; /* #3B82F6 */
+    return 0x00FFA654UL; /* #54A6FF */
 }

@@ -109,3 +109,28 @@ See Sections 14–15 of `VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` for the fu
 - Add Ctrl+click on a card to reveal its source file in Explorer, with a Settings toggle because Ctrl+click normally means multi-select. Explicit controls retain their own actions.
 - Add a right-click Show in File Explorer command with a folder-open/search icon. Both entry points call one Shell helper. Files are selected in their parent folder; folder items open the folder itself.
 - Use original filesystem paths only, never thumbnail or .Xcache paths. See redesign specification Sections 16–17.
+
+---
+
+## 4. Implemented Visual Redesign & Interaction Reference (2026-12-01)
+
+For further visual retouching of the native Win32 C17 UI (`native/src/dm_theme.c`, `dm_icons.c`, `dm_splash.c`, `dm_dialogs.c`, `dm_main.c`):
+
+- **Semantic Theme Palette (`DmThemePalette` & `DmThemeGdiCache` in `dm_theme.h`)**:
+  - Replaces legacy hard-coded `panel_bg`/`card_bg`/`border_subtle` fields with `window_bg`, `surface_1` (panels/chrome), `surface_2` (cards/inputs), `surface_3` (hover/breadcrumbs), `border`, `selection_bg`, `focus_ring`, `accent`, `accent_hover`, `accent_pressed`, `text_primary`, `text_secondary`, `text_muted`, `text_disabled`, `icon_primary`, `icon_secondary`, `icon_disabled`, `success`, `warning`, `error`, and `overlay_scrim`.
+  - Five presets (`Graphite Studio`, `Arctic Slate`, `Carbon Cyan`, `Forest Night`, `Warm Sand`) plus editable `Custom` hex strings (`appearance.custom_bg_hex`, `custom_surface1_hex`, `custom_surface2_hex`, `custom_surface3_hex`, `custom_border_hex`, `custom_accent_hex`), automatic/manual `text_colour_mode` & `icon_colour_mode` with WCAG contrast checking (`dm_theme_pick_auto_foreground`), and cached GDI brushes/pens rebuilt only on theme or `WM_DPICHANGED`.
+- **DWM Surface Materials & Font Profiles**:
+  - `dm_theme_apply_window_material()` applies documented Win32 DWM attributes (`Solid`, `Mica`, `Acrylic`, `Tinted`) across `Window`, `Chrome`, `Panels`, or `Transient` scopes and falls back cleanly when unsupported (`dm_theme_probe_dwm_backdrop_support`). Chrome fills honor `fill_chrome_surface()` + `dm_theme_paint_tinted_rect()`.
+  - Four font profiles (`Windows Fluent` / `Classic Windows` / `Compact Studio` / `Custom`) with `90%–130%` `font_size_pct` and `font_bold_ui` ClearType scaling.
+- **Icons, Branding & Non-Blocking Splash (`dm_icons.c`, `dm_splash.c`, `resources/`)**:
+  - Complete `DmIconId` GDI polyline/vector icon family paired with `/resources/icons/{source,16,20,24}/` PNGs and `/resources/branding/dynamic_media.ico` embedded via `resources/dynamic_media.rc`.
+  - `DmSplashState` displays a compact theme-aware startup window updated via `dm_splash_set_stage()` without blocking `wWinMain`.
+- **Gallery Card Overlays, Still LRU, & Audio Audition (`dm_ui_layout.c`, `dm_still_preview.c`, `dm_audio_preview.c`)**:
+  - `dm_ui_compute_card_overlay_rects` computes per-card hover/selected controls: `Play/Pause`, `Loop` (`DM_LOOP_SOURCE`/`INFINITE`/`OFF`), `QuickLook`, and video-only `MUTED` badge or audio-only clickable `Speaker` toggle.
+  - Still images (`PNG`, `APNG` 1-frame, `JPEG`, `BMP`, `TIFF`) use true area/bilinear resampling (`dm_resampler.c`, `resampler_ver = 2` cache busting) plus on-demand Inspector decoding into `DmStillPreviewCache` (2-slot, 32 MiB LRU, default 1280 px cap).
+  - Audio cards (`DM_MEDIA_AUDIO`) combine 48-bin waveform + animated L/R VU bars with optional hover/click WASAPI audition (`dm_audio_preview.c`: 300 ms dwell, 5 s cap, 30% default volume, 100 ms fade-out).
+- **Bidirectional OLE Drag & Drop + Shared Explorer Reveal (`dm_dragdrop.c`, `dm_drag_source.c`, `dm_shell_actions.c`)**:
+  - Inbound drops highlight `Tree`, `Bookmarks`, `Gallery`, or `Inspector` non-destructively (navigate, select, pin bookmark).
+  - Dragging beyond `SM_CXDRAG`/`SM_CYDRAG` triggers `dm_drag_source_begin_files()` (`DoDragDrop`, copy-only Unicode `CF_HDROP` over original filesystem paths).
+  - Configurable `Ctrl+click` (`navigation.ctrl_click_reveals_explorer`) and right-click `Show in File Explorer` invoke `dm_shell_reveal_path_in_explorer()`.
+

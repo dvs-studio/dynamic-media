@@ -134,3 +134,16 @@ Implement both drag directions. In addition to accepting files dropped into Dyna
 Add Ctrl+click on a file card to reveal its original file in Windows Explorer, plus a right-click Show in File Explorer command. Both invoke one shared Shell helper. Ctrl+click must be configurable because it conflicts with common multi-select expectations; explicit card controls must not trigger it. Folder items open directly; files are selected in their containing directory. Never reveal cache/thumbnail paths.
 
 See docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md, Sections 16–17, for native API guidance, code placement, edge cases and acceptance tests.
+
+
+## 2026-12-01 — Full Visual Redesign, Audio Audition, Still Resampling, DWM Materials & Shell Drag/Reveal Implementation
+
+Sections 1–17 of `docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` are now **implemented** in strict ISO C17 across `native/`, `resources/`, `CMakeLists.txt`, and `tests/`, and a full static Win32 header/API/struct/enum alignment audit has been completed:
+
+- **Theme, Material & Typography Engine (`dm_theme.c/.h`, `dm_dialogs.c`)**: 5 semantic presets + editable `Custom` palette hex fields, WCAG contrast auto-foreground selection, 4 font profiles (90–130% scale), `DmThemeGdiCache`, and DWM Solid/Mica/Acrylic/Tinted backdrop application (`dwmapi` + solid fallback).
+- **Icons, Branding & Splash (`dm_icons.c/.h`, `dm_splash.c/.h`, `resources/`)**: Vector icon registry paired with generated 16/20/24 px PNGs & app `.ico`, plus non-blocking staged splash UI.
+- **Resampler & High-Res Still Preview (`dm_resampler.c/.h`, `dm_still_preview.c/.h`, `dm_decoder.c`, `dm_db.c`)**: Replaced nearest-neighbour `scale_bgra_bilinear()` with true area/bilinear resampling (`resampler_ver = 2`) and added 2-slot 32 MiB Inspector high-res still LRU caching.
+- **Audio Hover Audition & Looping Budgets (`dm_audio_preview.c/.h`, `dm_preview_scheduler.c/.h`, `dm_settings.c/.h`)**: Added FFmpeg+WASAPI hover/click audition (`DM_MEDIA_AUDIO` only; 300 ms dwell, 5 s cap, 30% default gain, 100 ms fade) while keeping video previews strictly 5 s muted (`Source`/`Loop`/`Infinite`/`Off`, Efficient/Balanced/High/Custom memory budgets).
+- **Bidirectional OLE Drag & Drop + Shared Explorer Reveal (`dm_dragdrop.c/.h`, `dm_drag_source.c/.h`, `dm_shell_actions.c/.h`, `dm_gallery_input.c/.h`)**: Inbound drop zones + outbound `DoDragDrop` copy-only `CF_HDROP` + shared `explorer.exe /select` (`Ctrl+click` toggle & right-click `Show in File Explorer`).
+- **Header Alignment & Linux Verification**: Fixed Win32 call/field alignment in `dm_types.h`, `dm_splash.c`, `dm_dialogs.c`, and `dm_main.c` (194 `dm_*` prototypes & all struct fields verified cleanly). Pure-C17 tests (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) pass on Linux under `gcc -std=c17 -Wall -Wextra -Werror` (`-O2 -DNDEBUG` and `-fsanitize=address,undefined`). Windows MSVC x64 CI (`test_db_and_xcache`, `test_decoder_smoke`, `--self-check`, packaging) and manual Win32 testing remain **pending** next GitHub push.
+

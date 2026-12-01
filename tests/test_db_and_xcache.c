@@ -87,6 +87,7 @@ int main(void) {
     rec.width = 16;
     rec.height = 16;
     rec.thumb_max_dim = 256;
+    rec.resampler_ver = DM_THUMB_RESAMPLER_VERSION;
     rec.cache_bytes = bytes_written;
     DM_CHECK(dm_db_upsert_thumbnail(db, &rec));
 
@@ -96,7 +97,11 @@ int main(void) {
     DM_CHECK(found);
     DM_CHECK(loaded.width == 16 && loaded.height == 16);
     DM_CHECK(loaded.thumb_max_dim == 256);
+    DM_CHECK(loaded.resampler_ver == DM_THUMB_RESAMPLER_VERSION);
     DM_CHECK(dm_db_is_thumbnail_fresh(&loaded, 1000, 2048, 256));
+    DmThumbnailRecord old_rec = loaded;
+    old_rec.resampler_ver = 1;
+    DM_CHECK(!dm_db_is_thumbnail_fresh(&old_rec, 1000, 2048, 256));
     DM_CHECK(!dm_db_is_thumbnail_fresh(&loaded, 1000, 2048, 512));
     DM_CHECK(!dm_db_is_thumbnail_fresh(&loaded, 1001, 2048, 256));
     DM_CHECK(!dm_db_is_thumbnail_fresh(&loaded, 1000, 4096, 256));

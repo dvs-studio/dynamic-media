@@ -1,7 +1,14 @@
+#include "dm_gallery_input.h"
+#include "dm_icons.h"
+#include "dm_paths.h"
 #include "dm_preview_scheduler.h"
+#include "dm_resampler.h"
 #include "dm_settings.h"
+#include "dm_still_preview.h"
+#include "dm_theme.h"
 #include "dm_ui_layout.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,7 +32,7 @@ typedef struct MockKvPair {
 } MockKvPair;
 
 typedef struct MockStore {
-    MockKvPair pairs[16];
+    MockKvPair pairs[24];
     size_t count;
 } MockStore;
 
@@ -89,6 +96,36 @@ int main(void) {
     DM_CHECK(s.history_limit == 5); /* clamped from 1 to min 5 */
     DM_CHECK(strcmp(s.djv_exe_path, "C:\\Tools\\DJV2\\bin\\djv.exe") == 0);
     DM_CHECK(strcmp(s.everything_exe_path, "C:\\Tools\\Everything\\Everything.exe") == 0);
+    DM_CHECK(s.loop_mode == DM_LOOP_INFINITE);
+    DM_CHECK(s.audio_hover_preview_enabled == true);
+    DM_CHECK(s.audio_preview_volume_pct == 30);
+    DM_CHECK(s.ctrl_click_reveals_explorer == true);
+
+    /* Quality presets */
+    dm_settings_apply_quality_preset(&s, DM_QUALITY_EFFICIENT);
+    DM_CHECK(s.thumb_max_dim == 192 && s.target_fps == 12 && s.concurrent_jobs == 1 && s.max_preview_dim == 240 && s.preview_memory_mb == 48);
+    dm_settings_apply_quality_preset(&s, DM_QUALITY_HIGH);
+    DM_CHECK(s.thumb_max_dim == 384 && s.target_fps == 24 && s.concurrent_jobs == 1 && s.max_preview_dim == 480 && s.preview_memory_mb == 128);
+    dm_settings_apply_quality_preset(&s, DM_QUALITY_BALANCED);
+    DM_CHECK(s.thumb_max_dim == 256 && s.target_fps == 15 && s.concurrent_jobs == 2 && s.max_preview_dim == 320 && s.preview_memory_mb == 96);
+
+    /* Legacy key migrations + explicit precedence */
+    MockStore mig_store;
+    memset(&mig_store, 0, sizeof(mig_store));
+    mig_store.pairs[mig_store.count++] = (MockKvPair){ "gallery.loop_animated_images", "0" };
+    mig_store.pairs[mig_store.count++] = (MockKvPair){ "appearance.theme", "light" };
+    DM_CHECK(dm_settings_load_all(&s, NULL, mock_get_fn, &mig_store));
+    DM_CHECK(s.loop_mode == DM_LOOP_OFF);
+    DM_CHECK(s.theme_preset == DM_PRESET_ARCTIC_SLATE);
+
+    mig_store.pairs[mig_store.count++] = (MockKvPair){ "gallery.loop_mode", "infinite" };
+    mig_store.pairs[mig_store.count++] = (MockKvPair){ "appearance.theme_preset", "carbon_cyan" };
+    DM_CHECK(dm_settings_load_all(&s, NULL, mock_get_fn, &mig_store));
+    DM_CHECK(s.loop_mode == DM_LOOP_INFINITE);
+    DM_CHECK(s.theme_preset == DM_PRESET_CARBON_CYAN);
+
+    /* Reload main store to restore toolbar/settings expectations */
+    DM_CHECK(dm_settings_load_all(&s, NULL, mock_get_fn, &store));
 
     /* Toolbar deduplication & separator cleanup */
     DM_CHECK(s.toolbar_count == 6);
@@ -156,6 +193,25 @@ int main(void) {
     DM_CHECK(dm_ui_card_rect(&lay, 0, &c0));
     DM_CHECK(dm_ui_hit_test_card(&lay, 12, (c0.left + c0.right) / 2, (c0.top + c0.bottom) / 2) == 0);
 
+    /* Card overlay rects & hit testing (video vs audio) */
+    DmCardOverlayRects ov_vid, ov_aud;
+    dm_ui_compute_card_overlay_rects(c0, 96, 0, true, true, false, &ov_vid);
+    DM_CHECK(dm_ui_hit_test_card_overlay(&ov_vid,
+        (ov_vid.play_pause_rect.left + ov_vid.play_pause_rect.right) / 2,
+        (ov_vid.play_pause_rect.top + ov_vid.play_pause_rect.bottom) / 2) == DM_OVERLAY_PLAY_PAUSE);
+    DM_CHECK(dm_ui_hit_test_card_overlay(&ov_vid,
+        (ov_vid.loop_mode_rect.left + ov_vid.loop_mode_rect.right) / 2,
+        (ov_vid.loop_mode_rect.top + ov_vid.loop_mode_rect.bottom) / 2) == DM_OVERLAY_LOOP_MODE);
+    DM_CHECK(dm_ui_hit_test_card_overlay(&ov_vid,
+        (ov_vid.quicklook_rect.left + ov_vid.quicklook_rect.right) / 2,
+        (ov_vid.quicklook_rect.top + ov_vid.quicklook_rect.bottom) / 2) == DM_OVERLAY_QUICKLOOK);
+    DM_CHECK(dm_ui_hit_test_card_overlay(&ov_vid, c0.left + 2, c0.bottom - 2) == DM_OVERLAY_NONE);
+
+    dm_ui_compute_card_overlay_rects(c0, 96, 0, false, false, true, &ov_aud);
+    DM_CHECK(dm_ui_hit_test_card_overlay(&ov_aud,
+        (ov_aud.speaker_or_muted_rect.left + ov_aud.speaker_or_muted_rect.right) / 2,
+        (ov_aud.speaker_or_muted_rect.top + ov_aud.speaker_or_muted_rect.bottom) / 2) == DM_OVERLAY_SPEAKER);
+
     /* Home view uses header offset cleanly for hit testing */
     lp.is_home_view = true;
     dm_ui_compute_layout(&lp, &lay);
@@ -173,9 +229,9 @@ int main(void) {
     DM_CHECK(lay.has_overflow);
     DM_CHECK(lay.overflow_count > 0);
 
-    /* 3. Bounded Preview Scheduler, selection priority, stale-token rejection, 5s playback */
+    /* 3. Bounded Preview Scheduler, selection priority, memory reservation, stale-token rejection, loop modes */
     DmPreviewScheduler sched;
-    dm_scheduler_init(&sched, 2, 1024);
+    dm_scheduler_init(&sched, 2, DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES);
 
     uint64_t r1 = 0, r2 = 0, r3 = 0;
     DM_CHECK(dm_scheduler_enqueue(&sched, 0, "C:\\dir\\a.mp4", false, 320, 15, &r1));
@@ -185,25 +241,46 @@ int main(void) {
     DmPreviewJob j1, j2, j3;
     DM_CHECK(dm_scheduler_pop_next(&sched, &j1));
     DM_CHECK(j1.entry_index == 2); /* Selected card takes highest priority */
+    DM_CHECK(j1.reserved_bytes > 0);
     DM_CHECK(dm_scheduler_pop_next(&sched, &j2));
     DM_CHECK(!dm_scheduler_pop_next(&sched, &j3)); /* Concurrency cap = 2 respected */
 
+    dm_scheduler_release_reservation(&sched, j1.reserved_bytes);
     dm_scheduler_job_finished(&sched);
     DM_CHECK(dm_scheduler_pop_next(&sched, &j3));
+    dm_scheduler_release_reservation(&sched, j2.reserved_bytes);
+    dm_scheduler_release_reservation(&sched, j3.reserved_bytes);
+    dm_scheduler_job_finished(&sched);
+    dm_scheduler_job_finished(&sched);
+
+    /* Tight memory budget reservation blocks pop cleanly until memory is released */
+    size_t est = dm_scheduler_estimate_job_bytes(320, 15, 5000);
+    DM_CHECK(est > 1024);
+    dm_scheduler_init(&sched, 2, est + 1024);
+    DM_CHECK(dm_scheduler_enqueue(&sched, 0, "C:\\dir\\m1.mp4", false, 320, 15, &r1));
+    DM_CHECK(dm_scheduler_enqueue(&sched, 1, "C:\\dir\\m2.mp4", false, 320, 15, &r2));
+    DM_CHECK(dm_scheduler_pop_next(&sched, &j1));
+    DM_CHECK(!dm_scheduler_pop_next(&sched, &j2)); /* Blocked by memory budget despite 2-job concurrency */
+    dm_scheduler_release_reservation(&sched, j1.reserved_bytes);
+    dm_scheduler_job_finished(&sched);
+    DM_CHECK(dm_scheduler_pop_next(&sched, &j2));
+    dm_scheduler_release_reservation(&sched, j2.reserved_bytes);
+    dm_scheduler_job_finished(&sched);
 
     /* 3-factor stale rejection */
-    DM_CHECK(dm_scheduler_should_accept_result(&sched, sched.folder_generation, r3, "C:\\dir\\c.mp4", r3, "C:\\dir\\c.mp4"));
-    DM_CHECK(!dm_scheduler_should_accept_result(&sched, sched.folder_generation - 1, r3, "C:\\dir\\c.mp4", r3, "C:\\dir\\c.mp4"));
-    DM_CHECK(!dm_scheduler_should_accept_result(&sched, sched.folder_generation, r1, "C:\\dir\\c.mp4", r3, "C:\\dir\\c.mp4"));
-    DM_CHECK(!dm_scheduler_should_accept_result(&sched, sched.folder_generation, r3, "C:\\dir\\other.mp4", r3, "C:\\dir\\c.mp4"));
+    DM_CHECK(dm_scheduler_should_accept_result(&sched, sched.folder_generation, r2, "C:\\dir\\m2.mp4", r2, "C:\\dir\\m2.mp4"));
+    DM_CHECK(!dm_scheduler_should_accept_result(&sched, sched.folder_generation - 1, r2, "C:\\dir\\m2.mp4", r2, "C:\\dir\\m2.mp4"));
+    DM_CHECK(!dm_scheduler_should_accept_result(&sched, sched.folder_generation, r1, "C:\\dir\\m2.mp4", r2, "C:\\dir\\m2.mp4"));
+    DM_CHECK(!dm_scheduler_should_accept_result(&sched, sched.folder_generation, r2, "C:\\dir\\other.mp4", r2, "C:\\dir\\m2.mp4"));
 
     /* Memory budget tracking */
+    dm_scheduler_init(&sched, 2, 1024);
     dm_scheduler_account_alloc(&sched, 2048);
     DM_CHECK(dm_scheduler_over_budget(&sched));
     dm_scheduler_account_free(&sched, 1500);
     DM_CHECK(!dm_scheduler_over_budget(&sched));
 
-    /* Video 5s non-loop playback vs animated image loop */
+    /* Video 5s non-loop under DM_LOOP_SOURCE vs infinite predecoded wrap under DM_LOOP_INFINITE & paused */
     DmCardPreviewState vp;
     memset(&vp, 0, sizeof(vp));
     vp.ready = true;
@@ -217,14 +294,28 @@ int main(void) {
     vp.media.frames[1].delay_ms = 2500;
     vp.media.frames[1].pts_ms = 2500;
 
-    DM_CHECK(dm_scheduler_step_card_playback(&vp, 2600, true));
+    DM_CHECK(dm_scheduler_step_card_playback(&vp, 2600, DM_LOOP_SOURCE));
     DM_CHECK(vp.current_frame_idx == 1);
     DM_CHECK(!vp.finished_segment);
-    dm_scheduler_step_card_playback(&vp, 2600, true);
+    dm_scheduler_step_card_playback(&vp, 2600, DM_LOOP_SOURCE);
     DM_CHECK(vp.finished_segment);
-    DM_CHECK(vp.current_frame_idx == 1); /* Holds final frame; never loops video */
+    DM_CHECK(vp.current_frame_idx == 1); /* Holds final frame in DM_LOOP_SOURCE */
+
+    dm_scheduler_restart_card_segment(&vp);
+    DM_CHECK(!vp.finished_segment && vp.current_frame_idx == 0);
+    DM_CHECK(dm_scheduler_step_card_playback(&vp, 2600, DM_LOOP_INFINITE));
+    DM_CHECK(vp.current_frame_idx == 1);
+    DM_CHECK(dm_scheduler_step_card_playback(&vp, 2600, DM_LOOP_INFINITE));
+    DM_CHECK(vp.current_frame_idx == 0); /* Repeats predecoded 5s frames infinitely without finishing */
+    DM_CHECK(!vp.finished_segment);
+    DM_CHECK(vp.loops_completed >= 1);
+
+    vp.paused = true;
+    DM_CHECK(!dm_scheduler_step_card_playback(&vp, 2600, DM_LOOP_INFINITE));
+    DM_CHECK(vp.current_frame_idx == 0); /* Pause freezes frame */
     free(vp.media.frames);
 
+    /* Animated GIF loop source vs off */
     DmCardPreviewState gp;
     memset(&gp, 0, sizeof(gp));
     gp.ready = true;
@@ -236,12 +327,146 @@ int main(void) {
     gp.media.frames[0].delay_ms = 100;
     gp.media.frames[1].delay_ms = 100;
 
-    DM_CHECK(dm_scheduler_step_card_playback(&gp, 110, true));
+    DM_CHECK(dm_scheduler_step_card_playback(&gp, 110, DM_LOOP_SOURCE));
     DM_CHECK(gp.current_frame_idx == 1);
-    DM_CHECK(dm_scheduler_step_card_playback(&gp, 110, true));
-    DM_CHECK(gp.current_frame_idx == 0); /* Looped back cleanly */
+    DM_CHECK(dm_scheduler_step_card_playback(&gp, 110, DM_LOOP_SOURCE));
+    DM_CHECK(gp.current_frame_idx == 0);
     DM_CHECK(!gp.finished_segment);
+
+    dm_scheduler_restart_card_segment(&gp);
+    DM_CHECK(dm_scheduler_step_card_playback(&gp, 110, DM_LOOP_OFF));
+    dm_scheduler_step_card_playback(&gp, 110, DM_LOOP_OFF);
+    DM_CHECK(gp.finished_segment && gp.current_frame_idx == 1);
     free(gp.media.frames);
+
+    /* 4. Theme presets, HEX roundtrip, WCAG contrast & custom warning */
+    uint32_t parsed_rgb = 0;
+    char hex_out[16];
+    DM_CHECK(dm_theme_parse_hex_rgb("#3B82F6", &parsed_rgb));
+    DM_CHECK(parsed_rgb == 0x3B82F6u);
+    dm_theme_format_hex_rgb(parsed_rgb, hex_out, sizeof(hex_out));
+    DM_CHECK(strcmp(hex_out, "#3B82F6") == 0);
+    DM_CHECK(!dm_theme_parse_hex_rgb("nothex", &parsed_rgb));
+
+    DM_CHECK(fabs(dm_theme_contrast_ratio(0xFFFFFFu, 0x000000u) - 21.0) < 0.1);
+
+    DmThemePalette p_dark, p_light, p_cyan, p_forest, p_sand;
+    dm_theme_get_preset_palette(DM_PRESET_GRAPHITE_STUDIO, &p_dark);
+    dm_theme_get_preset_palette(DM_PRESET_ARCTIC_SLATE, &p_light);
+    dm_theme_get_preset_palette(DM_PRESET_CARBON_CYAN, &p_cyan);
+    dm_theme_get_preset_palette(DM_PRESET_FOREST_NIGHT, &p_forest);
+    dm_theme_get_preset_palette(DM_PRESET_WARM_SAND, &p_sand);
+    DM_CHECK(p_dark.is_dark && !p_light.is_dark && p_cyan.is_dark && p_forest.is_dark && p_sand.is_dark);
+    DM_CHECK(p_dark.text_contrast_ratio >= 4.5);
+    DM_CHECK(p_light.text_contrast_ratio >= 4.5);
+    DM_CHECK(p_cyan.text_contrast_ratio >= 4.5);
+    DM_CHECK(p_forest.text_contrast_ratio >= 4.5);
+    DM_CHECK(p_sand.text_contrast_ratio >= 4.5);
+    DM_CHECK(p_cyan.accent != p_dark.accent);
+    DM_CHECK(p_forest.window_bg != p_dark.window_bg);
+
+    DmSettings custom_s;
+    dm_settings_init_defaults(&custom_s);
+    custom_s.theme_preset = DM_PRESET_CUSTOM;
+    dm_copy_str(custom_s.custom_bg_hex, sizeof(custom_s.custom_bg_hex), "#F5F5F5");
+    dm_copy_str(custom_s.custom_surface1_hex, sizeof(custom_s.custom_surface1_hex), "#FFFFFF");
+    custom_s.text_colour_mode = DM_TEXT_AUTO;
+    DmThemePalette resolved;
+    dm_theme_resolve_palette(&custom_s, &resolved);
+    DM_CHECK(!resolved.is_dark);
+    DM_CHECK(resolved.text_contrast_ratio >= 4.5);
+    DM_CHECK(!resolved.low_contrast_warning);
+
+    /* Low contrast manual warning check */
+    custom_s.text_colour_mode = DM_TEXT_CUSTOM;
+    dm_copy_str(custom_s.text_primary_custom_hex, sizeof(custom_s.text_primary_custom_hex), "#E5E5E5");
+    dm_theme_resolve_palette(&custom_s, &resolved);
+    DM_CHECK(resolved.low_contrast_warning);
+    DM_CHECK(resolved.text_contrast_ratio < 4.5);
+
+    /* 5. Complete SVG/PNG vector icon registry */
+    DM_CHECK(dm_icon_registry_is_complete());
+    DM_CHECK(dm_icon_for_command(DM_CMD_BACK) == DM_ICON_BACK);
+    DM_CHECK(dm_icon_for_command(DM_CMD_QUICKLOOK) == DM_ICON_QUICKLOOK);
+    DM_CHECK(dm_icon_for_command(DM_CMD_DJV) == DM_ICON_DJV);
+
+    /* 6. True premultiplied-alpha resampler (area downscale + bilinear upscale) */
+    uint8_t src4x4[4 * 4 * 4];
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            uint8_t *px = src4x4 + (y * 4 + x) * 4;
+            if (x < 2) {
+                px[0] = 255; px[1] = 255; px[2] = 255; px[3] = 255;
+            } else {
+                px[0] = 0; px[1] = 0; px[2] = 0; px[3] = 0;
+            }
+        }
+    }
+    uint8_t *down2x2 = dm_resample_bgra_auto(src4x4, 4, 4, 2, 2);
+    DM_CHECK(down2x2 != NULL);
+    DM_CHECK(down2x2[0] == 255 && down2x2[3] == 255);
+    DM_CHECK(down2x2[4 + 3] == 0);
+    free(down2x2);
+
+    uint8_t src2x1[2 * 4] = { 255, 255, 255, 255,   0, 0, 0, 0 };
+    uint8_t *down1x1 = dm_resample_bgra_auto(src2x1, 2, 1, 1, 1);
+    DM_CHECK(down1x1 != NULL);
+    DM_CHECK(down1x1[3] >= 127 && down1x1[3] <= 128);
+    DM_CHECK(down1x1[0] >= 250 && down1x1[1] >= 250 && down1x1[2] >= 250);
+    free(down1x1);
+
+    uint8_t *up4x4 = dm_resample_bgra_auto(src2x1, 2, 1, 4, 2);
+    DM_CHECK(up4x4 != NULL);
+    free(up4x4);
+
+    /* 7. Selected Still Preview LRU Cache (2 slots + 32 MiB cap + stale rejection) */
+    DmStillPreviewCache scache;
+    dm_still_cache_init(&scache);
+    uint8_t *p1 = (uint8_t *)calloc(1, 64 * 64 * 4);
+    uint8_t *p2 = (uint8_t *)calloc(1, 64 * 64 * 4);
+    uint8_t *p3 = (uint8_t *)calloc(1, 64 * 64 * 4);
+    DM_CHECK(dm_still_cache_insert(&scache, "C:\\a.png", 10, 100, 1280, 2000, 1000, 64, 64, p1));
+    DM_CHECK(dm_still_cache_insert(&scache, "C:\\b.png", 10, 200, 1280, 2000, 1000, 64, 64, p2));
+    DM_CHECK(dm_still_cache_find(&scache, "C:\\a.png", 10, 100, 1000) != NULL); /* touch a.png so b.png becomes LRU */
+    DM_CHECK(dm_still_cache_insert(&scache, "C:\\c.png", 10, 300, 1280, 2000, 1000, 64, 64, p3));
+    DM_CHECK(dm_still_cache_find(&scache, "C:\\b.png", 10, 200, 1000) == NULL); /* b.png evicted */
+    DM_CHECK(dm_still_cache_find(&scache, "C:\\a.png", 10, 100, 1000) != NULL);
+    DM_CHECK(dm_still_cache_find(&scache, "C:\\c.png", 10, 300, 1000) != NULL);
+
+    uint64_t sreq = dm_still_cache_begin_request(&scache, "C:\\c.png");
+    DM_CHECK(dm_still_cache_accept_request(&scache, sreq, "C:\\c.png"));
+    uint64_t sreq2 = dm_still_cache_begin_request(&scache, "C:\\a.png");
+    DM_CHECK(!dm_still_cache_accept_request(&scache, sreq, "C:\\c.png"));
+    DM_CHECK(dm_still_cache_accept_request(&scache, sreq2, "C:\\a.png"));
+    dm_still_cache_clear(&scache);
+
+    /* 8. Gallery Input Classification, Selection, Range, Multi-select Drag & Threshold */
+    DM_CHECK(dm_gallery_input_click_action(true,  true, false, true)  == DM_CLICK_OVERLAY_HANDLE);
+    DM_CHECK(dm_gallery_input_click_action(false, true, false, true)  == DM_CLICK_REVEAL_EXPLORER);
+    DM_CHECK(dm_gallery_input_click_action(false, true, false, false) == DM_CLICK_SELECT_TOGGLE);
+    DM_CHECK(dm_gallery_input_click_action(false, false, true, true)  == DM_CLICK_SELECT_RANGE);
+    DM_CHECK(dm_gallery_input_click_action(false, false, false, true) == DM_CLICK_SELECT_SINGLE);
+
+    DmMediaEntry gitems[4];
+    memset(gitems, 0, sizeof(gitems));
+    int anchor = -1;
+    DM_CHECK(dm_gallery_input_apply_selection(gitems, 4, 1, DM_CLICK_SELECT_SINGLE, &anchor) == 1);
+    DM_CHECK(gitems[1].selected && anchor == 1);
+    DM_CHECK(dm_gallery_input_apply_selection(gitems, 4, 3, DM_CLICK_SELECT_RANGE, &anchor) == 3);
+    DM_CHECK(gitems[1].selected && gitems[2].selected && gitems[3].selected && !gitems[0].selected);
+
+    /* Multi-select outbound drag keeps all selected items when pressed card is already selected */
+    size_t drag_idxs[4];
+    size_t dcount = dm_gallery_input_collect_drag_indices(gitems, 4, 2, drag_idxs, 4);
+    DM_CHECK(dcount == 3);
+    DM_CHECK(drag_idxs[0] == 1 && drag_idxs[1] == 2 && drag_idxs[2] == 3);
+
+    /* Dragging unselected item collects only that item */
+    dcount = dm_gallery_input_collect_drag_indices(gitems, 4, 0, drag_idxs, 4);
+    DM_CHECK(dcount == 1 && drag_idxs[0] == 0);
+
+    DM_CHECK(!dm_gallery_input_exceeds_drag_threshold(10, 10, 12, 12, 4, 4));
+    DM_CHECK(dm_gallery_input_exceeds_drag_threshold(10, 10, 15, 10, 4, 4));
 
     printf("test_settings_and_layout: PASSED\n");
     return 0;

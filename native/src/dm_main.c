@@ -1,6 +1,15 @@
+#ifndef COBJMACROS
+#define COBJMACROS
+#endif
+
+#include "dm_audio_preview.h"
 #include "dm_db.h"
 #include "dm_decoder.h"
 #include "dm_dialogs.h"
+#include "dm_drag_source.h"
+#include "dm_dragdrop.h"
+#include "dm_gallery_input.h"
+#include "dm_icons.h"
 #include "dm_integrations.h"
 #include "dm_navigation.h"
 #include "dm_paths.h"
@@ -8,6 +17,10 @@
 #include "dm_quicklook.h"
 #include "dm_settings.h"
 #include "dm_shell.h"
+#include "dm_shell_actions.h"
+#include "dm_splash.h"
+#include "dm_still_preview.h"
+#include "dm_theme.h"
 #include "dm_types.h"
 #include "dm_ui_layout.h"
 #include "dm_watcher.h"
@@ -27,17 +40,22 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <commctrl.h>
+#include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <windowsx.h>
 
+#define IDI_APP_ICON 101
+
 #define WM_DM_THUMB_READY   (WM_APP + 1)
 #define WM_DM_FILE_CHANGED  (WM_APP + 2)
 #define WM_DM_PREVIEW_READY (WM_APP + 3)
+#define WM_DM_STILL_READY   (WM_APP + 4)
 
-#define ID_TIMER_GALLERY 2002
-#define IDC_ADDR_EDIT    2101
-#define IDC_SEARCH_EDIT  2102
+#define ID_TIMER_GALLERY     2002
+#define ID_TIMER_AUDIO_DWELL 2003
+#define IDC_ADDR_EDIT        2101
+#define IDC_SEARCH_EDIT      2102
 
 /* Popup Menu IDs */
 enum {
@@ -70,10 +88,12 @@ enum {
     IDM_OVERFLOW_BASE     = 5400,
 
     IDM_CTX_QUICKLOOK    = 5500,
-    IDM_CTX_BROWSE_LOC   = 5501,
+    IDM_CTX_REVEAL_EXP   = 5501,
     IDM_CTX_DJV          = 5502,
     IDM_CTX_EVERYTHING   = 5503,
-    IDM_CTX_BOOKMARK_DIR = 5504
+    IDM_CTX_BOOKMARK_DIR = 5504,
+    IDM_CTX_TOGGLE_PAUSE = 5505,
+    IDM_CTX_CYCLE_LOOP   = 5506
 };
 
 #define DM_WND_CLASS L"DynamicMediaMainWindowClass"
@@ -103,7 +123,7 @@ typedef struct DmAppState {
     WNDPROC orig_search_proc;
     bool editing_address;
 
-    /* GDI & Backbuffer (UI Thread Only) */
+    /* GDI, Theme & Backbuffer (UI Thread Only) */
     UINT dpi;
     HFONT font_ui;
     HFONT font_title;
@@ -113,6 +133,10 @@ typedef struct DmAppState {
     HBITMAP back_bmp;
     int back_w;
     int back_h;
+    HBRUSH edit_brush;
+    DmThemePalette theme_pal;
+    DmThemeGdiCache theme_gdi;
+    bool material_applied;
 
     /* Persistence & Settings */
     DmDatabase *db;
@@ -140,6 +164,7 @@ typedef struct DmAppState {
     size_t *visible_indices;
     size_t visible_count;
     int selected_vis_index;
+    int selection_anchor_vis;
     DmMediaKind filter_kind;
     char search_query[128];
     int32_t scroll_y;
@@ -159,9 +184,36 @@ typedef struct DmAppState {
     bool dragging_nav_split;
     bool dragging_insp_split;
     DmRect prep_cancel_rect;
+    DmRect insp_btn_quicklook;
     DmRect insp_btn_browse;
     DmRect insp_btn_djv;
     DmRect insp_btn_everything;
+
+    /* Gallery Drag/Click State */
+    bool card_mouse_down;
+    int card_down_vis;
+    int card_down_x;
+    int card_down_y;
+    bool card_down_ctrl;
+    bool card_down_shift;
+    bool card_down_was_selected;
+
+    /* OLE Drop Target & Audio Hover */
+    DmDropTargetHandle *drop_target;
+    DmDropTargetZone active_drop_zone;
+    DmDropPlan active_drop_plan;
+    bool active_drop_valid;
+
+    DmAudioPreviewService *audio_svc;
+    char pending_audio_path[DM_MAX_PATH];
+    char playing_audio_path[DM_MAX_PATH];
+    float audio_l_rms;
+    float audio_r_rms;
+    DmAudioSpeakerStatus audio_status;
+
+    /* High-Res Selected Still Cache */
+    DmStillPreviewCache still_cache;
+    volatile LONG still_request_seq;
 
     /* Workers, Watcher & Preview Scheduler */
     DmWatcher *watcher;
@@ -198,10 +250,36 @@ typedef struct DmPreviewResultMsg {
     uint64_t folder_generation;
     uint64_t request_id;
     size_t entry_index;
+    size_t reserved_bytes;
     char file_path[DM_MAX_PATH];
     bool success;
     DmDecodedMedia media;
 } DmPreviewResultMsg;
+
+typedef struct DmStillTaskArgs {
+    DmAppState *app;
+    LONG generation;
+    LONG still_seq;
+    int32_t target_dim;
+    int64_t mtime;
+    int64_t file_size;
+    char file_path[DM_MAX_PATH];
+} DmStillTaskArgs;
+
+typedef struct DmStillResultMsg {
+    LONG generation;
+    LONG still_seq;
+    int32_t target_dim;
+    int64_t mtime;
+    int64_t file_size;
+    int32_t source_w;
+    int32_t source_h;
+    char file_path[DM_MAX_PATH];
+    bool success;
+    uint8_t *bgra;
+    int32_t width;
+    int32_t height;
+} DmStillResultMsg;
 
 /* Forward declarations */
 static void recompute_layout(DmAppState *app);
@@ -209,6 +287,7 @@ static void pump_visible_previews(DmAppState *app);
 static void open_folder(DmAppState *app, const char *folder_path, bool record_history);
 static void go_home(DmAppState *app);
 static void rebuild_tree(DmAppState *app);
+static void request_selected_still_decode(DmAppState *app);
 
 static DmDatabase *active_cache_db(DmAppState *app) {
     if (app && app->view_mode == DM_VIEW_FOLDER && app->using_folder_xcache && app->folder_db) {
@@ -241,8 +320,11 @@ static void invalidate_dm_rect(HWND hwnd, DmRect r) {
     InvalidateRect(hwnd, &wr, FALSE);
 }
 
-static COLORREF accent_colorref(const DmSettings *s) {
-    return (COLORREF)dm_settings_accent_rgb(s);
+static size_t active_mem_budget_bytes(const DmAppState *app) {
+    int mb = app->settings.preview_memory_mb;
+    if (mb < 32) mb = 32;
+    if (mb > 512) mb = 512;
+    return (size_t)mb * 1024ULL * 1024ULL;
 }
 
 static void destroy_fonts(DmAppState *app) {
@@ -258,12 +340,41 @@ static void create_fonts_for_dpi(DmAppState *app, UINT dpi) {
     if (app->settings.ui_scale_pct >= 100 && app->settings.ui_scale_pct <= 200) {
         eff = (96 * app->settings.ui_scale_pct) / 100;
     }
-    app->font_ui = CreateFontW(-MulDiv(13, eff, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    app->font_title = CreateFontW(-MulDiv(15, eff, 96), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    app->font_small = CreateFontW(-MulDiv(11, eff, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    app->font_mono = CreateFontW(-MulDiv(11, eff, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
+    int fsc = app->settings.font_size_pct;
+    if (fsc < 90) fsc = 90;
+    if (fsc > 130) fsc = 130;
+    eff = (eff * fsc) / 100;
+
+    wchar_t wui[64], wdisp[64], wmono[64];
+    utf8_to_wide(app->theme_pal.ui_font[0] ? app->theme_pal.ui_font : "Segoe UI", wui, 64);
+    utf8_to_wide(app->theme_pal.heading_font[0] ? app->theme_pal.heading_font : "Segoe UI Semibold", wdisp, 64);
+    utf8_to_wide(app->theme_pal.mono_font[0] ? app->theme_pal.mono_font : "Consolas", wmono, 64);
+
+    int ui_weight = app->settings.font_bold_ui ? FW_SEMIBOLD : FW_NORMAL;
+    app->font_ui = CreateFontW(-MulDiv(13, eff, 96), 0, 0, 0, ui_weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, wui);
+    app->font_title = CreateFontW(-MulDiv(15, eff, 96), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, wdisp);
+    app->font_small = CreateFontW(-MulDiv(11, eff, 96), 0, 0, 0, ui_weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, wui);
+    app->font_mono = CreateFontW(-MulDiv(11, eff, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, wmono);
     if (app->addr_edit) SendMessageW(app->addr_edit, WM_SETFONT, (WPARAM)app->font_ui, TRUE);
     if (app->search_edit) SendMessageW(app->search_edit, WM_SETFONT, (WPARAM)app->font_ui, TRUE);
+}
+
+static void refresh_theme_and_fonts(DmAppState *app, bool recreate_fonts) {
+    dm_theme_resolve_palette(&app->settings, &app->theme_pal);
+    dm_theme_gdi_rebuild(&app->theme_gdi, &app->theme_pal, (int32_t)(app->dpi > 0 ? app->dpi : 96));
+    if (app->edit_brush) {
+        DeleteObject(app->edit_brush);
+        app->edit_brush = NULL;
+    }
+    app->edit_brush = CreateSolidBrush((COLORREF)dm_rgb_to_colorref(app->theme_pal.surface_2));
+    if (app->hwnd) {
+        DmThemeMaterialStatus mat_st;
+        dm_theme_apply_window_material(app->hwnd, &app->settings, &app->theme_pal, false, &mat_st);
+        app->material_applied = mat_st.active;
+    }
+    if (recreate_fonts) {
+        create_fonts_for_dpi(app, app->dpi);
+    }
 }
 
 static void ensure_backbuffer(DmAppState *app, int w, int h) {
@@ -323,7 +434,8 @@ static int run_self_check(void) {
     png_uint_32 png_ver = png_access_version_number();
     const char *sq_ver = sqlite3_libversion();
 
-    if (!stats_ok || !settings_ok || s.gallery_preview_seconds != 5 || !s.gallery_preview_muted ||
+    if (!stats_ok || !settings_ok || !dm_icon_registry_is_complete() ||
+        s.gallery_preview_seconds != 5 || !s.gallery_preview_muted ||
         av_ver == 0 || webp_ver == 0 || png_ver == 0 || !sq_ver) {
         return 3;
     }
@@ -345,6 +457,7 @@ static void free_entries(DmAppState *app) {
     app->entry_count = 0;
     app->visible_count = 0;
     app->selected_vis_index = -1;
+    app->selection_anchor_vis = -1;
     LeaveCriticalSection(&app->media_lock);
 }
 
@@ -401,9 +514,55 @@ static void apply_filter_and_sort(DmAppState *app, const char *preserve_path) {
         int found = dm_find_entry_index_by_path(app->entries, app->visible_indices, app->visible_count, preserve_path);
         if (found >= 0) next_sel = found;
     }
+    for (size_t i = 0; i < app->entry_count; ++i) {
+        app->entries[i].selected = false;
+    }
     app->selected_vis_index = next_sel;
+    app->selection_anchor_vis = next_sel;
+    if (next_sel >= 0 && (size_t)next_sel < app->visible_count) {
+        app->entries[app->visible_indices[next_sel]].selected = true;
+    }
     LeaveCriticalSection(&app->media_lock);
     recompute_layout(app);
+    request_selected_still_decode(app);
+}
+
+static void select_paths_after_open(DmAppState *app, const char paths[][DM_MAX_PATH], size_t count) {
+    if (!app || count == 0 || app->visible_count == 0) return;
+    int first_vis = -1;
+    EnterCriticalSection(&app->media_lock);
+    for (size_t i = 0; i < app->entry_count; ++i) {
+        app->entries[i].selected = false;
+    }
+    for (size_t vi = 0; vi < app->visible_count; ++vi) {
+        size_t idx = app->visible_indices[vi];
+        for (size_t p = 0; p < count; ++p) {
+            if (dm_strcasecmp_ascii(app->entries[idx].file_path, paths[p]) == 0) {
+                app->entries[idx].selected = true;
+                if (first_vis < 0) first_vis = (int)vi;
+                break;
+            }
+        }
+    }
+    if (first_vis >= 0) {
+        app->selected_vis_index = first_vis;
+        app->selection_anchor_vis = first_vis;
+    }
+    LeaveCriticalSection(&app->media_lock);
+    if (first_vis >= 0) {
+        DmRect cr;
+        if (dm_ui_card_rect(&app->layout, (size_t)first_vis, &cr)) {
+            if (cr.top < app->layout.gallery_rect.top) {
+                app->scroll_y -= (app->layout.gallery_rect.top - cr.top + app->layout.pad);
+            } else if (cr.bottom > app->layout.gallery_rect.bottom) {
+                app->scroll_y += (cr.bottom - app->layout.gallery_rect.bottom + app->layout.pad);
+            }
+            if (app->scroll_y < 0) app->scroll_y = 0;
+            recompute_layout(app);
+        }
+        request_selected_still_decode(app);
+        InvalidateRect(app->hwnd, NULL, FALSE);
+    }
 }
 
 static bool is_path_expanded(const DmAppState *app, const char *path) {
@@ -529,8 +688,97 @@ static void rebuild_tree(DmAppState *app) {
 }
 
 /* ============================================================================
- * Bounded Worker Pool for Posters & 5-Second Silent Previews
+ * Bounded Worker Pool for Posters, Stills & 5-Second Silent Previews
  * ========================================================================== */
+
+static DWORD WINAPI still_worker_proc(LPVOID param) {
+    DmStillTaskArgs *args = (DmStillTaskArgs *)param;
+    DmAppState *app = args->app;
+
+    DmStillResultMsg *msg = (DmStillResultMsg *)calloc(1, sizeof(DmStillResultMsg));
+    if (msg) {
+        msg->generation = args->generation;
+        msg->still_seq = args->still_seq;
+        msg->target_dim = args->target_dim;
+        msg->mtime = args->mtime;
+        msg->file_size = args->file_size;
+        dm_copy_str(msg->file_path, sizeof(msg->file_path), args->file_path);
+
+        if (InterlockedCompareExchange(&app->folder_generation, 0, 0) == args->generation &&
+            InterlockedCompareExchange(&app->still_request_seq, 0, 0) == args->still_seq) {
+            DmDecodedMedia media;
+            memset(&media, 0, sizeof(media));
+            if (dm_decode_still_preview(args->file_path, args->target_dim, &media) &&
+                media.frame_count > 0 && media.frames && media.frames[0].bgra) {
+                msg->bgra = media.frames[0].bgra;
+                media.frames[0].bgra = NULL;
+                msg->width = media.frames[0].width;
+                msg->height = media.frames[0].height;
+                msg->source_w = media.source_width;
+                msg->source_h = media.source_height;
+                msg->success = true;
+            }
+            dm_decoded_media_free(&media);
+        }
+
+        if (!PostMessageW(app->hwnd, WM_DM_STILL_READY, 0, (LPARAM)msg)) {
+            free(msg->bgra);
+            free(msg);
+        }
+    }
+
+    free(args);
+    InterlockedDecrement(&app->active_workers);
+    return 0;
+}
+
+static void request_selected_still_decode(DmAppState *app) {
+    if (!app || app->view_mode != DM_VIEW_FOLDER || !app->layout.inspector_visible) return;
+    if (app->selected_vis_index < 0) return;
+
+    char target[DM_MAX_PATH] = "";
+    int64_t fmtime = 0;
+    int64_t fsize = 0;
+    EnterCriticalSection(&app->media_lock);
+    if ((size_t)app->selected_vis_index < app->visible_count) {
+        size_t idx = app->visible_indices[app->selected_vis_index];
+        DmMediaKind kind = app->entries[idx].kind;
+        if (!dm_is_animatable_kind(kind) && kind != DM_MEDIA_FOLDER && kind != DM_MEDIA_AUDIO) {
+            dm_copy_str(target, sizeof(target), app->entries[idx].file_path);
+            fmtime = app->entries[idx].mtime;
+            fsize = app->entries[idx].file_size;
+        }
+    }
+    LeaveCriticalSection(&app->media_lock);
+
+    if (!target[0]) return;
+    int32_t stage_w = app->layout.inspector_stage_rect.right - app->layout.inspector_stage_rect.left;
+    int32_t stage_h = app->layout.inspector_stage_rect.bottom - app->layout.inspector_stage_rect.top;
+    int32_t target_dim = dm_still_preview_target_dim(stage_w, stage_h, app->settings.selected_still_max_dim);
+    if (dm_still_cache_find(&app->still_cache, target, fmtime, fsize, target_dim)) {
+        return; /* Already cached */
+    }
+
+    LONG seq = InterlockedIncrement(&app->still_request_seq);
+    DmStillTaskArgs *args = (DmStillTaskArgs *)calloc(1, sizeof(DmStillTaskArgs));
+    if (!args) return;
+    args->app = app;
+    args->generation = InterlockedCompareExchange(&app->folder_generation, 0, 0);
+    args->still_seq = seq;
+    args->target_dim = target_dim;
+    args->mtime = fmtime;
+    args->file_size = fsize;
+    dm_copy_str(args->file_path, sizeof(args->file_path), target);
+
+    InterlockedIncrement(&app->active_workers);
+    HANDLE th = CreateThread(NULL, 0, still_worker_proc, args, 0, NULL);
+    if (th) {
+        CloseHandle(th);
+    } else {
+        InterlockedDecrement(&app->active_workers);
+        free(args);
+    }
+}
 
 static DWORD WINAPI preview_worker_proc(LPVOID param) {
     DmPreviewTaskArgs *args = (DmPreviewTaskArgs *)param;
@@ -543,6 +791,7 @@ static DWORD WINAPI preview_worker_proc(LPVOID param) {
         res->folder_generation = job.folder_generation;
         res->request_id = job.request_id;
         res->entry_index = job.entry_index;
+        res->reserved_bytes = job.reserved_bytes;
         dm_copy_str(res->file_path, sizeof(res->file_path), job.file_path);
 
         if ((uint64_t)InterlockedCompareExchange(&app->folder_generation, 0, 0) == job.folder_generation) {
@@ -573,7 +822,7 @@ static void pump_visible_previews(DmAppState *app) {
     dm_scheduler_set_limits(
         &app->scheduler,
         app->settings.concurrent_jobs,
-        DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES
+        active_mem_budget_bytes(app)
     );
 
     EnterCriticalSection(&app->media_lock);
@@ -605,7 +854,7 @@ static void pump_visible_previews(DmAppState *app) {
                 &app->scheduler,
                 idx,
                 ent->file_path,
-                ((int)vi == app->selected_vis_index),
+                ((int)vi == app->selected_vis_index || ent->selected),
                 app->settings.max_preview_dim,
                 app->settings.target_fps,
                 &req_id)) {
@@ -619,6 +868,7 @@ static void pump_visible_previews(DmAppState *app) {
     while (dm_scheduler_pop_next(&app->scheduler, &job)) {
         DmPreviewTaskArgs *targs = (DmPreviewTaskArgs *)calloc(1, sizeof(DmPreviewTaskArgs));
         if (!targs) {
+            dm_scheduler_release_reservation(&app->scheduler, job.reserved_bytes);
             dm_scheduler_job_finished(&app->scheduler);
             break;
         }
@@ -630,6 +880,7 @@ static void pump_visible_previews(DmAppState *app) {
             CloseHandle(th);
         } else {
             InterlockedDecrement(&app->active_workers);
+            dm_scheduler_release_reservation(&app->scheduler, job.reserved_bytes);
             dm_scheduler_job_finished(&app->scheduler);
             free(targs);
             break;
@@ -679,7 +930,6 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
         if (!has_item) break;
         if (skip_item) continue;
 
-        /* Audio files never bake .dmthumb or touch .Xcache; analyze waveform in memory */
         if (kind == DM_MEDIA_AUDIO) {
             DmAudioWaveform wave;
             bool ok = dm_decode_audio_waveform(file_path, &wave);
@@ -696,7 +946,6 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
             continue;
         }
 
-        /* Probe PNG for APNG and video candidate for decodable video stream */
         DmMediaKind refined_kind = kind;
         bool probe_failed = false;
         if (kind == DM_MEDIA_PNG && dm_probe_png_is_apng(file_path)) {
@@ -742,6 +991,7 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
                         new_rec.height = th;
                         new_rec.thumb_max_dim = thumb_max;
                         new_rec.cache_bytes = written;
+                        new_rec.resampler_ver = DM_THUMB_RESAMPLER_VERSION;
                         dm_db_upsert_thumbnail(cdb, &new_rec);
                     }
                 }
@@ -820,6 +1070,15 @@ static bool dir_exists_utf8(const char *path) {
     return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
 }
 
+static void stop_hover_audio(DmAppState *app, bool fade) {
+    if (!app || !app->hwnd) return;
+    KillTimer(app->hwnd, ID_TIMER_AUDIO_DWELL);
+    app->pending_audio_path[0] = '\0';
+    if (app->audio_svc) {
+        dm_audio_preview_stop(app->audio_svc, fade);
+    }
+}
+
 static void recompute_layout(DmAppState *app) {
     RECT client;
     GetClientRect(app->hwnd, &client);
@@ -868,11 +1127,13 @@ static void close_folder_db(DmAppState *app) {
 }
 
 static void go_home(DmAppState *app) {
+    stop_hover_audio(app, false);
     dm_watcher_stop(app->watcher);
     app->watcher = NULL;
     KillTimer(app->hwnd, ID_TIMER_GALLERY);
 
     LONG next_gen = InterlockedIncrement(&app->folder_generation);
+    InterlockedIncrement(&app->still_request_seq);
     dm_scheduler_reset_folder(&app->scheduler, (uint64_t)next_gen);
     free_entries(app);
     close_folder_db(app);
@@ -939,11 +1200,13 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
         app->cancel_return_folder[0] = '\0';
     }
 
+    stop_hover_audio(app, false);
     dm_watcher_stop(app->watcher);
     app->watcher = NULL;
     KillTimer(app->hwnd, ID_TIMER_GALLERY);
 
     LONG next_gen = InterlockedIncrement(&app->folder_generation);
+    InterlockedIncrement(&app->still_request_seq);
     dm_scheduler_reset_folder(&app->scheduler, (uint64_t)next_gen);
     free_entries(app);
     close_folder_db(app);
@@ -952,12 +1215,12 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
     dm_copy_str(app->settings.last_folder, sizeof(app->settings.last_folder), norm);
     app->view_mode = DM_VIEW_FOLDER;
     app->scroll_y = 0;
+    app->hover_card = -1;
     app->prep_total = 0;
     app->prep_done = 0;
     app->prep_cancel_rect = (DmRect){ 0, 0, 0, 0 };
     app->quicklook_prompt_banner = false;
 
-    /* Resolve folder-local hidden .Xcache when cache_mode == AUTO and directory is writable */
     if (app->settings.cache_mode == DM_CACHE_AUTO) {
         char folder_xcache[DM_MAX_PATH];
         if (dm_resolve_folder_xcache_root(norm, folder_xcache, sizeof(folder_xcache))) {
@@ -1000,7 +1263,7 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
             char fname[DM_MAX_NAME];
             wide_to_utf8(fd.cFileName, fname, sizeof(fname));
             if (is_dir && dm_is_xcache_dir_name(fname)) {
-                continue; /* Never expose .Xcache in gallery */
+                continue;
             }
             if (!app->settings.show_hidden &&
                 (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) != 0) {
@@ -1030,7 +1293,7 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
             ent->mtime = (int64_t)mt.QuadPart;
 
             if (is_dir) {
-                ent->thumb_ready = true; /* Folders never go to media decoder */
+                ent->thumb_ready = true;
                 ++folder_count;
             } else {
                 ++media_count;
@@ -1039,7 +1302,6 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
         FindClose(hFind);
     }
 
-    /* Pre-hydrate fresh thumbnail cache hits before launching worker (avoids re-generating unchanged folders) */
     DmDatabase *cdb = active_cache_db(app);
     size_t pending_work = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -1106,7 +1368,7 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
     snprintf(
         app->status_text,
         sizeof(app->status_text),
-        "%s  |  %zu folders, %zu media  |  %s  |  5s muted gallery preview",
+        "%s  |  %zu folders, %zu media  |  %s  |  5s muted video preview",
         norm,
         folder_count,
         media_count,
@@ -1116,7 +1378,7 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
 }
 
 /* ============================================================================
- * Settings / QuickLook / Toolbar Host Callbacks
+ * Settings / QuickLook / Toolbar / Explorer / Drag-Drop Callbacks
  * ========================================================================== */
 
 static void host_apply_settings(const DmSettings *new_s, bool persist, void *user) {
@@ -1126,7 +1388,10 @@ static void host_apply_settings(const DmSettings *new_s, bool persist, void *use
                          app->settings.folders_first != new_s->folders_first ||
                          app->settings.show_folders_in_gallery != new_s->show_folders_in_gallery ||
                          app->settings.show_hidden != new_s->show_hidden);
-    bool scale_changed = (app->settings.ui_scale_pct != new_s->ui_scale_pct);
+    bool font_changed = (app->settings.ui_scale_pct != new_s->ui_scale_pct ||
+                         app->settings.font_profile != new_s->font_profile ||
+                         app->settings.font_size_pct != new_s->font_size_pct ||
+                         app->settings.font_bold_ui != new_s->font_bold_ui);
 
     app->settings = *new_s;
     dm_settings_validate(&app->settings);
@@ -1134,19 +1399,23 @@ static void host_apply_settings(const DmSettings *new_s, bool persist, void *use
         dm_settings_save_store(&app->settings, db_set_cb, app->db);
         app->saved_settings = app->settings;
     }
-    if (scale_changed) {
-        create_fonts_for_dpi(app, app->dpi);
+    refresh_theme_and_fonts(app, font_changed);
+    if (app->audio_svc) {
+        dm_audio_preview_set_volume(app->audio_svc, app->settings.audio_preview_volume_pct);
     }
     dm_nav_history_set_limit(&app->nav_history, (size_t)app->settings.history_limit);
-    dm_scheduler_set_limits(&app->scheduler, app->settings.concurrent_jobs, DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES);
+    dm_scheduler_set_limits(&app->scheduler, app->settings.concurrent_jobs, active_mem_budget_bytes(app));
 
     if (app->view_mode == DM_VIEW_FOLDER) {
-        if (app->settings.show_hidden != new_s->show_hidden) {
-            open_folder(app, app->active_folder, false);
-        } else if (sort_changed) {
-            apply_filter_and_sort(app, NULL);
+        if (sort_changed) {
+            if (app->settings.show_hidden != app->saved_settings.show_hidden) {
+                open_folder(app, app->active_folder, false);
+            } else {
+                apply_filter_and_sort(app, NULL);
+            }
         }
         pump_visible_previews(app);
+        request_selected_still_decode(app);
     }
     rebuild_tree(app);
     recompute_layout(app);
@@ -1168,6 +1437,7 @@ static void host_clear_cache(void *user) {
     }
     int64_t removed = 0;
     dm_db_clear_all_thumbnails(cdb, &removed);
+    dm_still_cache_clear(&app->still_cache);
     EnterCriticalSection(&app->media_lock);
     for (size_t i = 0; i < app->entry_count; ++i) {
         if (app->entries[i].kind != DM_MEDIA_FOLDER && app->entries[i].kind != DM_MEDIA_AUDIO) {
@@ -1213,24 +1483,52 @@ static void host_build_diag(char *out_buf, size_t out_cap, void *user) {
     DmCacheStats app_cs;
     memset(&app_cs, 0, sizeof(app_cs));
     dm_db_get_cache_stats(app->db, &app_cs);
+
+    float lrms = 0.0f, rrms = 0.0f;
+    int64_t ael = 0;
+    uint64_t atok = 0;
+    char apath[DM_MAX_PATH] = "";
+    DmAudioSpeakerStatus ast = dm_audio_preview_get_status(app->audio_svc, apath, sizeof(apath), &atok, &lrms, &rrms, &ael);
+
+    size_t still_slots = 0;
+    for (size_t i = 0; i < DM_STILL_LRU_CAP; ++i) {
+        if (app->still_cache.slots[i].valid) ++still_slots;
+    }
+
     snprintf(
         out_buf,
         out_cap,
         "Dynamic Media %s (ISO C17 / Win32 x64)\r\n"
         "Decoders: %s\r\n"
-        "Preview Scheduler: queue=%zu, active_workers=%ld/%d, mem=%zu KB / %zu MB\r\n"
+        "Resampler Engine: v%d | Icons Registry: %s (%d icons)\r\n"
+        "Theme Preset: %s | DWM Material: %s (%s)\r\n"
+        "Preview Scheduler: queue=%zu, active=%ld/%d, active_mem=%zu KB, reserved=%zu KB, budget=%zu MB\r\n"
+        "Still Preview LRU: %zu/%d slots (%zu KB)\r\n"
+        "Audio Hover Service: status=%d, L=%.2f R=%.2f\r\n"
         "Active Cache Scope: %s (%s)\r\n"
         "Active Cache Stats: %lld thumbs, %.2f MB\r\n"
         "App Cache / Bookmarks: %s (%lld thumbs, %lld bookmarks)\r\n"
-        "Folder Watcher: %s\r\n"
-        "Explorer Integration (HKCU): %s\r\n",
+        "Folder Watcher: %s | Explorer HKCU: %s\r\n",
         DM_APP_VERSION,
         vers,
+        DM_THUMB_RESAMPLER_VERSION,
+        dm_icon_registry_is_complete() ? "Complete" : "Incomplete",
+        (int)DM_ICON_COUNT,
+        dm_theme_preset_label(app->settings.theme_preset),
+        dm_theme_probe_dwm_backdrop_support() ? "Supported (Win11+)" : "Solid Fallback",
+        app->material_applied ? "Applied" : "Standard Chrome",
         app->scheduler.queue_count,
         (long)app->scheduler.active_jobs,
         app->scheduler.max_concurrent_jobs,
         app->scheduler.current_memory_bytes / 1024u,
+        app->scheduler.reserved_memory_bytes / 1024u,
         (size_t)(app->scheduler.memory_budget_bytes / (1024ULL * 1024ULL)),
+        still_slots,
+        DM_STILL_LRU_CAP,
+        app->still_cache.total_bytes / 1024u,
+        (int)ast,
+        lrms,
+        rrms,
         app->using_folder_xcache ? "Folder-local .Xcache" : "App-level fallback .xcache",
         cdb ? dm_db_xcache_root(cdb) : "none",
         (long long)cs.entry_count,
@@ -1319,8 +1617,7 @@ static void trigger_quicklook_selected(DmAppState *app) {
     );
     app->quicklook_prompt_banner = !ok;
     dm_copy_str(app->status_text, sizeof(app->status_text), msg);
-    RECT sr = to_win_rect(app->layout.status_bar_rect);
-    InvalidateRect(app->hwnd, &sr, FALSE);
+    invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
 }
 
 static void trigger_browse_location(DmAppState *app) {
@@ -1337,7 +1634,7 @@ static void trigger_browse_location(DmAppState *app) {
         return;
     }
     char msg[256] = "";
-    dm_browse_open_location(target, msg, sizeof(msg));
+    dm_shell_reveal_path_in_explorer(target, msg, sizeof(msg));
     dm_copy_str(app->status_text, sizeof(app->status_text), msg);
     invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
 }
@@ -1392,6 +1689,71 @@ static void trigger_everything_search(DmAppState *app) {
     dm_everything_launch(&app->settings, app->active_folder, app->search_query, msg, sizeof(msg));
     dm_copy_str(app->status_text, sizeof(app->status_text), msg);
     invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+}
+
+/* OLE Inbound Drop Target Callbacks */
+static DmDropTargetZone drop_hit_test_cb(void *user_data, POINT client_pt) {
+    DmAppState *app = (DmAppState *)user_data;
+    if (!app) return DM_DROP_ZONE_NONE;
+    if (app->layout.nav_visible && dm_ui_rect_contains(app->layout.nav_rect, client_pt.x, client_pt.y)) {
+        int row_h = dm_ui_scale_px(26, (int32_t)app->dpi, app->settings.ui_scale_pct);
+        int idx = (client_pt.y - (app->layout.nav_rect.top + 6) + app->tree_scroll_y) / row_h;
+        if (idx >= 0 && (size_t)idx < app->tree_count && app->tree_rows[idx].is_bookmark) {
+            return DM_DROP_ZONE_BOOKMARKS;
+        }
+        return DM_DROP_ZONE_TREE;
+    }
+    if (app->view_mode == DM_VIEW_HOME && dm_ui_rect_contains(app->layout.gallery_rect, client_pt.x, client_pt.y)) {
+        return DM_DROP_ZONE_BOOKMARKS;
+    }
+    if (app->layout.inspector_visible && dm_ui_rect_contains(app->layout.inspector_rect, client_pt.x, client_pt.y)) {
+        return DM_DROP_ZONE_INSPECTOR;
+    }
+    if (dm_ui_rect_contains(app->layout.gallery_rect, client_pt.x, client_pt.y)) {
+        return DM_DROP_ZONE_GALLERY;
+    }
+    return DM_DROP_ZONE_NONE;
+}
+
+static void drop_feedback_cb(void *user_data, DmDropTargetZone zone, const DmDropPlan *opt_plan, bool active) {
+    DmAppState *app = (DmAppState *)user_data;
+    if (!app || !app->hwnd) return;
+    bool next_valid = active && opt_plan && opt_plan->action != DM_DROP_ACTION_REJECTED && opt_plan->action != DM_DROP_ACTION_NONE;
+    if (app->active_drop_zone == zone && app->active_drop_valid == next_valid) {
+        return;
+    }
+    app->active_drop_zone = zone;
+    app->active_drop_valid = next_valid;
+    if (opt_plan) {
+        app->active_drop_plan = *opt_plan;
+        if (active && opt_plan->status_note[0]) {
+            dm_copy_str(app->status_text, sizeof(app->status_text), opt_plan->status_note);
+        }
+    }
+    InvalidateRect(app->hwnd, NULL, FALSE);
+}
+
+static void drop_commit_cb(void *user_data, const DmDropPlan *plan) {
+    DmAppState *app = (DmAppState *)user_data;
+    if (!app || !plan) return;
+    app->active_drop_zone = DM_DROP_ZONE_NONE;
+    app->active_drop_valid = false;
+
+    if (plan->action == DM_DROP_ACTION_ADD_BOOKMARKS) {
+        for (size_t i = 0; i < plan->select_count; ++i) {
+            dm_db_add_bookmark(app->db, plan->select_paths[i], NULL);
+        }
+        reload_bookmarks(app);
+        rebuild_tree(app);
+        recompute_layout(app);
+        snprintf(app->status_text, sizeof(app->status_text), "Added %zu folder bookmark(s).", plan->select_count);
+        InvalidateRect(app->hwnd, NULL, FALSE);
+    } else if (plan->action == DM_DROP_ACTION_NAV_FOLDER && plan->target_folder[0]) {
+        open_folder(app, plan->target_folder, true);
+    } else if (plan->action == DM_DROP_ACTION_OPEN_FILE_AND_SELECT && plan->target_folder[0]) {
+        open_folder(app, plan->target_folder, true);
+        select_paths_after_open(app, plan->select_paths, plan->select_count);
+    }
 }
 
 /* ============================================================================
@@ -1550,6 +1912,7 @@ static void execute_command(DmAppState *app, DmCommandId cmd, int anchor_x, int 
             dm_settings_save_store(&app->settings, db_set_cb, app->db);
             recompute_layout(app);
             pump_visible_previews(app);
+            request_selected_still_decode(app);
             InvalidateRect(app->hwnd, NULL, FALSE);
             break;
         case DM_CMD_QUICKLOOK:
@@ -1580,7 +1943,7 @@ static void execute_command(DmAppState *app, DmCommandId cmd, int anchor_x, int 
 }
 
 /* ============================================================================
- * Back-Buffered GDI Painting
+ * Back-Buffered GDI Painting using Semantic Theme Tokens & Vector Icons
  * ========================================================================== */
 
 static void blit_bgra_fit(HDC hdc, const uint8_t *bgra, int32_t w, int32_t h, RECT box) {
@@ -1619,6 +1982,19 @@ static void fill_solid(HDC hdc, DmRect r, COLORREF col) {
     DeleteObject(br);
 }
 
+static void fill_chrome_surface(HDC hdc, const DmAppState *app, DmRect r, HBRUSH solid_brush, uint32_t tint_rgb) {
+    RECT wr = to_win_rect(r);
+    if (app->material_applied && app->settings.material_enabled &&
+        (app->settings.material_scope == DM_MAT_SCOPE_CHROME ||
+         app->settings.material_scope == DM_MAT_SCOPE_PANELS ||
+         r.top < app->layout.location_bar.bottom)) {
+        FillRect(hdc, &wr, solid_brush);
+        dm_theme_paint_tinted_rect(hdc, wr, tint_rgb, app->settings.material_tint_opacity_pct);
+    } else {
+        FillRect(hdc, &wr, solid_brush);
+    }
+}
+
 static void draw_frame_rect(HDC hdc, DmRect r, COLORREF border, int thickness) {
     HPEN pen = CreatePen(PS_SOLID, thickness, border);
     HPEN old_p = (HPEN)SelectObject(hdc, pen);
@@ -1630,34 +2006,48 @@ static void draw_frame_rect(HDC hdc, DmRect r, COLORREF border, int thickness) {
 }
 
 static void draw_top_bars(HDC hdc, DmAppState *app) {
-    COLORREF bg_hdr = RGB(22, 25, 33);
-    COLORREF bg_loc = RGB(19, 22, 29);
-    COLORREF border = RGB(42, 48, 60);
-    COLORREF accent = accent_colorref(&app->settings);
+    const DmThemePalette *pal = &app->theme_pal;
+    COLORREF border = (COLORREF)dm_rgb_to_colorref(pal->border);
+    COLORREF accent = (COLORREF)dm_rgb_to_colorref(pal->accent);
+    COLORREF text_pri = (COLORREF)dm_rgb_to_colorref(pal->text_primary);
+    COLORREF text_mut = (COLORREF)dm_rgb_to_colorref(pal->text_muted);
+    COLORREF icon_pri = (COLORREF)dm_rgb_to_colorref(pal->icon_primary);
+    COLORREF icon_acc = (COLORREF)dm_rgb_to_colorref(pal->accent);
 
-    fill_solid(hdc, app->layout.title_bar, RGB(15, 17, 22));
-    fill_solid(hdc, app->layout.command_bar, bg_hdr);
-    fill_solid(hdc, app->layout.location_bar, bg_loc);
+    fill_chrome_surface(hdc, app, app->layout.title_bar, app->theme_gdi.br_window_bg, pal->window_bg);
+    fill_chrome_surface(hdc, app, app->layout.command_bar, app->theme_gdi.br_surface_1, pal->surface_1);
+    fill_chrome_surface(hdc, app, app->layout.location_bar, app->theme_gdi.br_surface_3, pal->surface_3);
 
-    /* Title row */
+    /* Title row with branding vector mark */
     SetBkMode(hdc, TRANSPARENT);
+    int mark_sz = dm_ui_scale_px(18, (int32_t)app->dpi, app->settings.ui_scale_pct);
+    int my = (app->layout.title_bar.top + app->layout.title_bar.bottom - mark_sz) / 2;
+    RECT mark_rc = { app->layout.pad, my, app->layout.pad + mark_sz, my + mark_sz };
+    dm_icon_draw(hdc, DM_ICON_APP_MARK, mark_rc, accent, false);
+
     SelectObject(hdc, app->font_title);
-    SetTextColor(hdc, RGB(241, 245, 249));
-    RECT tr = { app->layout.pad, app->layout.title_bar.top, app->layout.client_w / 2, app->layout.title_bar.bottom };
+    SetTextColor(hdc, text_pri);
+    RECT tr = { mark_rc.right + 8, app->layout.title_bar.top, app->layout.client_w / 2, app->layout.title_bar.bottom };
     DrawTextW(hdc, L"Dynamic Media", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
     if (app->settings.show_cache_telemetry) {
         SelectObject(hdc, app->font_mono);
-        SetTextColor(hdc, RGB(148, 163, 184));
+        SetTextColor(hdc, text_mut);
         wchar_t stats_w[160];
         double mb = (double)app->cache_stats.total_bytes / (1024.0 * 1024.0);
-        _snwprintf(stats_w, 160, L".xcache: %lld thumbs  |  %.2f MB  |  %lld bookmarks",
+        _snwprintf(stats_w, 160, L"%ls: %lld thumbs  |  %.2f MB  |  %lld bookmarks",
+                   app->using_folder_xcache ? L".Xcache" : L".xcache",
                    (long long)app->cache_stats.entry_count, mb, (long long)app->cache_stats.bookmark_count);
         RECT sr = { app->layout.client_w / 2, app->layout.title_bar.top, app->layout.client_w - app->layout.pad, app->layout.title_bar.bottom };
         DrawTextW(hdc, stats_w, -1, &sr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 
-    /* Command bar buttons */
+    /* Command bar buttons with vector icons */
+    bool compact_icons = (app->settings.toolbar_labels == DM_TOOLBAR_LABELS_ICONS) ||
+                         (app->settings.toolbar_labels == DM_TOOLBAR_LABELS_AUTO &&
+                          app->layout.client_w < dm_ui_scale_px(1080, (int32_t)app->dpi, app->settings.ui_scale_pct));
+
+    int ico_sz = dm_ui_scale_px(15, (int32_t)app->dpi, app->settings.ui_scale_pct);
     for (size_t i = 0; i < app->layout.toolbar_visible_count; ++i) {
         const DmUiToolbarButtonRect *b = &app->layout.toolbar_buttons[i];
         if (b->is_separator) {
@@ -1676,40 +2066,58 @@ static void draw_top_bars(HDC hdc, DmAppState *app) {
         else if (b->id == DM_CMD_UP) enabled = (app->view_mode == DM_VIEW_FOLDER);
         else if (b->id == DM_CMD_QUICKLOOK) enabled = (app->view_mode == DM_VIEW_FOLDER && app->selected_vis_index >= 0);
 
+        bool bookmarked_cur = (b->id == DM_CMD_BOOKMARK && app->view_mode == DM_VIEW_FOLDER && is_folder_bookmarked(app, app->active_folder));
         bool active = (b->id == DM_CMD_TOGGLE_NAV && app->settings.show_nav_pane) ||
                       (b->id == DM_CMD_TOGGLE_INSPECTOR && app->settings.show_inspector_pane) ||
-                      (b->id == DM_CMD_BOOKMARK && app->view_mode == DM_VIEW_FOLDER && is_folder_bookmarked(app, app->active_folder));
+                      bookmarked_cur;
 
-        COLORREF fill = RGB(28, 32, 42);
+        COLORREF fill = (COLORREF)dm_rgb_to_colorref(pal->surface_2);
         COLORREF brd = border;
-        if (b->id == app->pressed_cmd && enabled) fill = RGB(45, 55, 72);
-        else if (b->id == app->hover_cmd && enabled) { fill = RGB(37, 43, 56); brd = accent; }
-        else if (active) { fill = RGB(30, 41, 59); brd = accent; }
+        if (b->id == app->pressed_cmd && enabled) fill = (COLORREF)dm_rgb_to_colorref(pal->selection_bg);
+        else if (b->id == app->hover_cmd && enabled) { fill = (COLORREF)dm_rgb_to_colorref(pal->surface_3); brd = accent; }
+        else if (active) { fill = (COLORREF)dm_rgb_to_colorref(pal->selection_bg); brd = accent; }
 
         fill_solid(hdc, b->rect, fill);
         draw_frame_rect(hdc, b->rect, brd, 1);
 
-        const DmCommandMeta *meta = dm_toolbar_find_command(b->id);
-        wchar_t wlbl[64] = L"";
-        if (meta) utf8_to_wide(meta->label, wlbl, 64);
-        SelectObject(hdc, app->font_ui);
-        SetTextColor(hdc, enabled ? RGB(241, 245, 249) : RGB(100, 116, 139));
-        RECT wr = to_win_rect(b->rect);
-        DrawTextW(hdc, wlbl, -1, &wr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        DmIconId ic = dm_icon_for_command(b->id);
+        if (bookmarked_cur) ic = DM_ICON_BOOKMARK_FILLED;
+
+        COLORREF fg_col = enabled ? text_pri : text_mut;
+        COLORREF ic_col = enabled ? (active ? icon_acc : icon_pri) : text_mut;
+        int cy = (b->rect.top + b->rect.bottom) / 2;
+
+        if (compact_icons) {
+            int cx = (b->rect.left + b->rect.right) / 2;
+            RECT irc = { cx - ico_sz / 2, cy - ico_sz / 2, cx + ico_sz / 2, cy + ico_sz / 2 };
+            dm_icon_draw(hdc, ic, irc, ic_col, bookmarked_cur);
+        } else {
+            int pad_i = dm_ui_scale_px(6, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            RECT irc = { b->rect.left + pad_i, cy - ico_sz / 2, b->rect.left + pad_i + ico_sz, cy + ico_sz / 2 };
+            dm_icon_draw(hdc, ic, irc, ic_col, bookmarked_cur);
+
+            const DmCommandMeta *meta = dm_toolbar_find_command(b->id);
+            wchar_t wlbl[64] = L"";
+            if (meta) utf8_to_wide(meta->label, wlbl, 64);
+            SelectObject(hdc, app->font_ui);
+            SetTextColor(hdc, fg_col);
+            RECT wr = { irc.right + 4, b->rect.top, b->rect.right - 4, b->rect.bottom };
+            DrawTextW(hdc, wlbl, -1, &wr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
     }
 
     if (app->layout.has_overflow) {
-        fill_solid(hdc, app->layout.overflow_btn_rect, RGB(28, 32, 42));
+        fill_solid(hdc, app->layout.overflow_btn_rect, (COLORREF)dm_rgb_to_colorref(pal->surface_2));
         draw_frame_rect(hdc, app->layout.overflow_btn_rect, border, 1);
-        SelectObject(hdc, app->font_ui);
-        SetTextColor(hdc, RGB(226, 232, 240));
-        RECT wr = to_win_rect(app->layout.overflow_btn_rect);
-        DrawTextW(hdc, L">>", -1, &wr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        int cx = (app->layout.overflow_btn_rect.left + app->layout.overflow_btn_rect.right) / 2;
+        int cy = (app->layout.overflow_btn_rect.top + app->layout.overflow_btn_rect.bottom) / 2;
+        RECT irc = { cx - ico_sz / 2, cy - ico_sz / 2, cx + ico_sz / 2, cy + ico_sz / 2 };
+        dm_icon_draw(hdc, DM_ICON_OVERFLOW, irc, icon_pri, false);
     }
 
     /* Location / Breadcrumbs bar */
     if (!app->editing_address) {
-        fill_solid(hdc, app->layout.breadcrumb_rect, RGB(25, 28, 36));
+        fill_solid(hdc, app->layout.breadcrumb_rect, (COLORREF)dm_rgb_to_colorref(pal->surface_2));
         draw_frame_rect(hdc, app->layout.breadcrumb_rect, border, 1);
 
         int bx = app->layout.breadcrumb_rect.left + 8;
@@ -1718,7 +2126,7 @@ static void draw_top_bars(HDC hdc, DmAppState *app) {
         SelectObject(hdc, app->font_ui);
 
         if (app->view_mode == DM_VIEW_HOME || app->breadcrumb_count == 0) {
-            SetTextColor(hdc, RGB(203, 213, 225));
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_secondary));
             RECT hrc = { bx, bt, app->layout.breadcrumb_rect.right - 8, bb };
             DrawTextW(hdc, L"Quick Access  (Click here or press Ctrl+L to enter a path)", -1, &hrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         } else {
@@ -1734,13 +2142,13 @@ static void draw_top_bars(HDC hdc, DmAppState *app) {
                 }
                 DmRect seg_r = { bx, bt + 1, bx + sw, bb - 1 };
                 app->breadcrumb_rects[i] = seg_r;
-                fill_solid(hdc, seg_r, RGB(34, 39, 50));
-                SetTextColor(hdc, (i + 1 == app->breadcrumb_count) ? RGB(248, 250, 252) : RGB(148, 163, 184));
+                fill_solid(hdc, seg_r, (COLORREF)dm_rgb_to_colorref(pal->surface_3));
+                SetTextColor(hdc, (i + 1 == app->breadcrumb_count) ? text_pri : text_mut);
                 RECT wseg_rc = to_win_rect(seg_r);
                 DrawTextW(hdc, wseg, -1, &wseg_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                 bx += sw + 4;
                 if (i + 1 < app->breadcrumb_count && bx + 12 < app->layout.breadcrumb_rect.right) {
-                    SetTextColor(hdc, RGB(100, 116, 139));
+                    SetTextColor(hdc, text_mut);
                     RECT sep_rc = { bx, bt, bx + 10, bb };
                     DrawTextW(hdc, L">", -1, &sep_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
                     bx += 12;
@@ -1749,7 +2157,6 @@ static void draw_top_bars(HDC hdc, DmAppState *app) {
         }
     }
 
-    /* Hairline bottom dividers */
     HPEN div_pen = CreatePen(PS_SOLID, 1, border);
     HPEN old_p = (HPEN)SelectObject(hdc, div_pen);
     MoveToEx(hdc, 0, app->layout.command_bar.bottom - 1, NULL);
@@ -1762,13 +2169,15 @@ static void draw_top_bars(HDC hdc, DmAppState *app) {
 
 static void draw_nav_pane(HDC hdc, DmAppState *app) {
     if (!app->layout.nav_visible) return;
-    fill_solid(hdc, app->layout.nav_rect, RGB(20, 23, 30));
-    fill_solid(hdc, app->layout.nav_splitter_rect, RGB(32, 37, 48));
+    const DmThemePalette *pal = &app->theme_pal;
+    fill_chrome_surface(hdc, app, app->layout.nav_rect, app->theme_gdi.br_surface_1, pal->surface_1);
+    fill_solid(hdc, app->layout.nav_splitter_rect, (COLORREF)dm_rgb_to_colorref(pal->border));
 
     int row_h = dm_ui_scale_px(26, (int32_t)app->dpi, app->settings.ui_scale_pct);
     int top = app->layout.nav_rect.top + 6;
     int left = app->layout.nav_rect.left + 8;
     int right = app->layout.nav_rect.right - 8;
+    int ico_sz = dm_ui_scale_px(14, (int32_t)app->dpi, app->settings.ui_scale_pct);
 
     HRGN clip = CreateRectRgn(app->layout.nav_rect.left, app->layout.nav_rect.top, app->layout.nav_rect.right, app->layout.nav_rect.bottom);
     SelectClipRgn(hdc, clip);
@@ -1781,7 +2190,7 @@ static void draw_nav_pane(HDC hdc, DmAppState *app) {
 
         if (r->is_section) {
             SelectObject(hdc, app->font_small);
-            SetTextColor(hdc, RGB(100, 116, 139));
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
             wchar_t wl[DM_MAX_NAME];
             utf8_to_wide(r->label, wl, DM_MAX_NAME);
             RECT tr = { left, y + 4, right, y + row_h };
@@ -1793,32 +2202,54 @@ static void draw_nav_pane(HDC hdc, DmAppState *app) {
                       (app->view_mode == DM_VIEW_FOLDER && dm_strcasecmp_ascii(app->active_folder, r->full_path) == 0);
         if (active) {
             DmRect hl = { left - 4, y + 1, right + 4, y + row_h - 1 };
-            fill_solid(hdc, hl, RGB(37, 46, 66));
+            fill_solid(hdc, hl, (COLORREF)dm_rgb_to_colorref(pal->selection_bg));
         }
 
         int indent = r->depth * dm_ui_scale_px(14, (int32_t)app->dpi, app->settings.ui_scale_pct);
-        wchar_t wl[DM_MAX_NAME + 8];
+        DmIconId ic = DM_ICON_FOLDER;
+        if (strcmp(r->full_path, "__HOME__") == 0) ic = DM_ICON_HOME;
+        else if (r->is_bookmark) ic = DM_ICON_BOOKMARK_FILLED;
+        else if (r->depth == 1 && strlen(r->full_path) <= 4) ic = DM_ICON_DRIVE;
+
+        int cy = y + row_h / 2;
+        int ix = left + indent;
+        if (r->is_expandable) {
+            SelectObject(hdc, app->font_mono);
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
+            RECT ar = { ix, y, ix + 16, y + row_h };
+            DrawTextW(hdc, r->is_expanded ? L"v" : L">", -1, &ar, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            ix += 18;
+        }
+        RECT irc = { ix, cy - ico_sz / 2, ix + ico_sz, cy + ico_sz / 2 };
+        dm_icon_draw(hdc, ic, irc,
+                     (COLORREF)dm_rgb_to_colorref((active || r->is_bookmark) ? pal->accent : pal->icon_primary),
+                     r->is_bookmark);
+
         wchar_t raw_l[DM_MAX_NAME];
         utf8_to_wide(r->label, raw_l, DM_MAX_NAME);
-        if (r->is_expandable) {
-            _snwprintf(wl, DM_MAX_NAME + 8, L"%ls %ls", r->is_expanded ? L"[-]" : L"[+]", raw_l);
-        } else {
-            _snwprintf(wl, DM_MAX_NAME + 8, L"%ls", raw_l);
-        }
         SelectObject(hdc, app->font_ui);
-        SetTextColor(hdc, active ? RGB(248, 250, 252) : RGB(203, 213, 225));
-        RECT tr = { left + indent, y, right, y + row_h };
-        DrawTextW(hdc, wl, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        SetTextColor(hdc, dm_rgb_to_colorref(active ? pal->text_primary : pal->text_secondary));
+        RECT tr = { irc.right + 6, y, right, y + row_h };
+        DrawTextW(hdc, raw_l, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 
     SelectClipRgn(hdc, NULL);
     DeleteObject(clip);
 }
 
-static void draw_audio_waveform_stage(HDC hdc, RECT box, const DmMediaEntry *ent, bool animate_vu, const DmAppState *app) {
+static void draw_audio_waveform_stage(
+    HDC hdc,
+    RECT box,
+    const DmMediaEntry *ent,
+    bool animate_vu,
+    bool live_audio_playing,
+    float live_l_rms,
+    float live_r_rms,
+    const DmAppState *app) {
+    const DmThemePalette *pal = &app->theme_pal;
     DmRect br = { box.left, box.top, box.right, box.bottom };
-    fill_solid(hdc, br, RGB(14, 18, 28));
-    draw_frame_rect(hdc, br, RGB(35, 45, 64), 1);
+    fill_solid(hdc, br, (COLORREF)dm_rgb_to_colorref(pal->surface_1));
+    draw_frame_rect(hdc, br, (COLORREF)dm_rgb_to_colorref(pal->border), 1);
 
     int bw = box.right - box.left;
     int bh = box.bottom - box.top;
@@ -1831,6 +2262,9 @@ static void draw_audio_waveform_stage(HDC hdc, RECT box, const DmMediaEntry *ent
     int wave_mid = box.top + (bh / 2) + 4;
     int wave_max_half = (bh - 28) / 2;
     if (wave_max_half < 6) wave_max_half = 6;
+
+    COLORREF wave_active = dm_rgb_to_colorref(pal->success);
+    COLORREF wave_idle = dm_rgb_to_colorref(pal->accent);
 
     if (wave_w >= 24) {
         int bars = 24;
@@ -1853,7 +2287,7 @@ static void draw_audio_waveform_stage(HDC hdc, RECT box, const DmMediaEntry *ent
             }
             int hh = (peak * wave_max_half) / 255;
             if (hh < 2) hh = 2;
-            COLORREF col = animate_vu ? RGB(52, 211, 153) : RGB(56, 189, 248);
+            COLORREF col = (animate_vu || live_audio_playing) ? wave_active : wave_idle;
             DmRect bar_r = {
                 wave_left + b * step,
                 wave_mid - hh,
@@ -1864,17 +2298,24 @@ static void draw_audio_waveform_stage(HDC hdc, RECT box, const DmMediaEntry *ent
         }
     }
 
-    /* Stereo L / R VU meter bars on right edge */
     int vu_top = box.top + 8;
     int vu_bot = box.bottom - 8;
     int vu_h = vu_bot - vu_top;
     if (vu_h >= 16) {
-        size_t p_idx = (size_t)(ent->vu_phase % DM_AUDIO_WAVEFORM_BINS);
-        int base_l = ent->audio_wave.valid ? (int)ent->audio_wave.peaks[p_idx] : 96;
-        int base_r = ent->audio_wave.valid ? (int)ent->audio_wave.peaks[(p_idx + 7) % DM_AUDIO_WAVEFORM_BINS] : 76;
-        if (!animate_vu) {
-            base_l = base_l / 2;
-            base_r = base_r / 2;
+        int base_l = 0, base_r = 0;
+        if (live_audio_playing) {
+            base_l = (int)(live_l_rms * 255.0f);
+            base_r = (int)(live_r_rms * 255.0f);
+            if (base_l > 255) base_l = 255;
+            if (base_r > 255) base_r = 255;
+        } else {
+            size_t p_idx = (size_t)(ent->vu_phase % DM_AUDIO_WAVEFORM_BINS);
+            base_l = ent->audio_wave.valid ? (int)ent->audio_wave.peaks[p_idx] : 96;
+            base_r = ent->audio_wave.valid ? (int)ent->audio_wave.peaks[(p_idx + 7) % DM_AUDIO_WAVEFORM_BINS] : 76;
+            if (!animate_vu) {
+                base_l = base_l / 2;
+                base_r = base_r / 2;
+            }
         }
         int segs = 8;
         int seg_gap = 2;
@@ -1887,8 +2328,8 @@ static void draw_audio_waveform_stage(HDC hdc, RECT box, const DmMediaEntry *ent
         int lit_r = (base_r * segs + 127) / 255;
         for (int s = 0; s < segs; ++s) {
             int sy = vu_bot - (s + 1) * (seg_h + seg_gap) + seg_gap;
-            COLORREF on_col = (s >= 6) ? RGB(248, 113, 113) : ((s >= 4) ? RGB(251, 191, 36) : RGB(52, 211, 153));
-            COLORREF off_col = RGB(28, 35, 48);
+            COLORREF on_col = (s >= 6) ? (COLORREF)dm_rgb_to_colorref(pal->error) : ((s >= 4) ? (COLORREF)dm_rgb_to_colorref(pal->warning) : wave_active);
+            COLORREF off_col = (COLORREF)dm_rgb_to_colorref(pal->surface_3);
             DmRect rl = { box.right - vu_w - 4, sy, box.right - vu_w - 4 + ch_w, sy + seg_h };
             DmRect rr = { box.right - vu_w - 2 + ch_w, sy, box.right - vu_w - 2 + 2 * ch_w, sy + seg_h };
             fill_solid(hdc, rl, (s < lit_l) ? on_col : off_col);
@@ -1898,27 +2339,44 @@ static void draw_audio_waveform_stage(HDC hdc, RECT box, const DmMediaEntry *ent
 
     SetBkMode(hdc, TRANSPARENT);
     SelectObject(hdc, app->font_small);
-    SetTextColor(hdc, RGB(148, 163, 184));
+    SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
     wchar_t badge[48];
     if (ent->audio_wave.valid && ent->audio_wave.duration_ms > 0) {
         int total_s = (int)(ent->audio_wave.duration_ms / 1000);
-        _snwprintf(badge, 48, L"AUDIO %d:%02d", total_s / 60, total_s % 60);
+        _snwprintf(badge, 48, L"%d:%02d", total_s / 60, total_s % 60);
     } else {
         _snwprintf(badge, 48, L"AUDIO");
     }
-    RECT tr = { box.left + 8, box.top + 4, box.right - vu_w - 10, box.top + 20 };
+    RECT tr = { box.left + 32, box.top + 6, box.right - vu_w - 10, box.top + 22 };
     DrawTextW(hdc, badge, -1, &tr, DT_LEFT | DT_SINGLELINE);
+}
+
+static DmIconId loop_icon_for_mode(DmPreviewLoopMode mode) {
+    if (mode == DM_LOOP_OFF) return DM_ICON_LOOP_OFF;
+    if (mode == DM_LOOP_INFINITE || mode == DM_LOOP_LOOP) return DM_ICON_LOOP_INFINITE;
+    return DM_ICON_LOOP_SOURCE;
+}
+
+static void draw_overlay_button(HDC hdc, DmRect r, DmIconId ic, COLORREF bg, COLORREF border, COLORREF fg, bool active) {
+    if (r.right <= r.left || r.bottom <= r.top) return;
+    fill_solid(hdc, r, bg);
+    draw_frame_rect(hdc, r, border, 1);
+    int pad = 5;
+    RECT irc = { r.left + pad, r.top + pad, r.right - pad, r.bottom - pad };
+    dm_icon_draw(hdc, ic, irc, fg, active);
 }
 
 static void draw_single_card(HDC hdc, DmAppState *app, size_t vis_idx, DmRect r) {
     size_t idx = app->visible_indices[vis_idx];
     const DmMediaEntry *ent = &app->entries[idx];
+    const DmThemePalette *pal = &app->theme_pal;
 
-    bool is_sel = ((int)vis_idx == app->selected_vis_index);
+    bool is_sel = ent->selected || ((int)vis_idx == app->selected_vis_index);
     bool is_hov = ((int)vis_idx == app->hover_card);
-    COLORREF accent = accent_colorref(&app->settings);
-    COLORREF card_bg = is_sel ? RGB(30, 36, 48) : (is_hov ? RGB(28, 32, 42) : RGB(24, 27, 35));
-    COLORREF brd = is_sel ? accent : (is_hov ? RGB(71, 85, 105) : RGB(42, 48, 60));
+    COLORREF accent = (COLORREF)dm_rgb_to_colorref(pal->accent);
+    COLORREF card_bg = is_sel ? (COLORREF)dm_rgb_to_colorref(pal->selection_bg)
+                              : (is_hov ? (COLORREF)dm_rgb_to_colorref(pal->surface_3) : (COLORREF)dm_rgb_to_colorref(pal->surface_2));
+    COLORREF brd = is_sel ? accent : (is_hov ? accent : (COLORREF)dm_rgb_to_colorref(pal->border));
 
     fill_solid(hdc, r, card_bg);
     draw_frame_rect(hdc, r, brd, is_sel ? 2 : 1);
@@ -1926,13 +2384,20 @@ static void draw_single_card(HDC hdc, DmAppState *app, size_t vis_idx, DmRect r)
     int text_area_h = dm_ui_scale_px(42, (int32_t)app->dpi, app->settings.ui_scale_pct);
     RECT media_box = { r.left + 8, r.top + 8, r.right - 8, r.bottom - text_area_h };
 
+    bool playing_this_audio = (ent->kind == DM_MEDIA_AUDIO &&
+                               app->audio_status == DM_SPEAKER_PLAYING &&
+                               dm_strcasecmp_ascii(app->playing_audio_path, ent->file_path) == 0);
+
     if (ent->kind == DM_MEDIA_FOLDER) {
-        fill_solid(hdc, (DmRect){ media_box.left, media_box.top, media_box.right, media_box.bottom }, RGB(30, 38, 52));
-        SelectObject(hdc, app->font_title);
-        SetTextColor(hdc, RGB(96, 165, 250));
-        DrawTextW(hdc, L"[ FOLDER ]", -1, &media_box, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        fill_solid(hdc, (DmRect){ media_box.left, media_box.top, media_box.right, media_box.bottom }, (COLORREF)dm_rgb_to_colorref(pal->surface_1));
+        int fsz = dm_ui_scale_px(38, (int32_t)app->dpi, app->settings.ui_scale_pct);
+        int cx = (media_box.left + media_box.right) / 2;
+        int cy = (media_box.top + media_box.bottom) / 2;
+        RECT irc = { cx - fsz / 2, cy - fsz / 2, cx + fsz / 2, cy + fsz / 2 };
+        dm_icon_draw(hdc, DM_ICON_FOLDER, irc, accent, false);
     } else if (ent->kind == DM_MEDIA_AUDIO) {
-        draw_audio_waveform_stage(hdc, media_box, ent, (is_sel || is_hov) && app->window_active, app);
+        draw_audio_waveform_stage(hdc, media_box, ent, (is_sel || is_hov) && app->window_active,
+                                  playing_this_audio, app->audio_l_rms, app->audio_r_rms, app);
     } else if (ent->preview.ready && ent->preview.media.frame_count > 0 &&
                ent->preview.current_frame_idx < ent->preview.media.frame_count) {
         const DmFrame *f = &ent->preview.media.frames[ent->preview.current_frame_idx];
@@ -1941,25 +2406,55 @@ static void draw_single_card(HDC hdc, DmAppState *app, size_t vis_idx, DmRect r)
         blit_bgra_fit(hdc, ent->thumb_bgra, ent->thumb_width, ent->thumb_height, media_box);
     } else if (ent->thumb_failed) {
         SelectObject(hdc, app->font_small);
-        SetTextColor(hdc, RGB(248, 113, 113));
+        SetTextColor(hdc, dm_rgb_to_colorref(pal->error));
         DrawTextW(hdc, L"Unsupported", -1, &media_box, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else {
         SelectObject(hdc, app->font_mono);
-        SetTextColor(hdc, RGB(100, 116, 139));
+        SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
         DrawTextW(hdc, L"Loading...", -1, &media_box, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
-    /* Muted badge on video and audio cards */
-    if ((ent->kind == DM_MEDIA_VIDEO || ent->kind == DM_MEDIA_AUDIO) && app->settings.show_muted_badge) {
-        int bw = dm_ui_scale_px(50, (int32_t)app->dpi, app->settings.ui_scale_pct);
-        int bh = dm_ui_scale_px(18, (int32_t)app->dpi, app->settings.ui_scale_pct);
-        DmRect mbadge = { r.right - bw - 10, r.top + 10, r.right - 10, r.top + 10 + bh };
-        fill_solid(hdc, mbadge, RGB(15, 23, 42));
-        draw_frame_rect(hdc, mbadge, RGB(51, 65, 85), 1);
+    /* Overlay buttons & Video-only MUTED badge / Audio Speaker badge */
+    bool animatable = dm_is_animatable_kind(ent->kind);
+    DmCardOverlayRects ov;
+    dm_ui_compute_card_overlay_rects(
+        r,
+        (int32_t)app->dpi,
+        app->settings.ui_scale_pct,
+        animatable && (is_hov || is_sel),
+        (ent->kind == DM_MEDIA_VIDEO) && app->settings.show_muted_badge,
+        (ent->kind == DM_MEDIA_AUDIO),
+        &ov);
+
+    COLORREF ov_bg = (COLORREF)dm_rgb_to_colorref(pal->surface_1);
+    COLORREF ov_brd = (COLORREF)dm_rgb_to_colorref(pal->border);
+    COLORREF ov_fg = (COLORREF)dm_rgb_to_colorref(pal->icon_primary);
+
+    if (ent->kind == DM_MEDIA_VIDEO && app->settings.show_muted_badge && ov.speaker_or_muted_rect.right > 0) {
+        fill_solid(hdc, ov.speaker_or_muted_rect, ov_bg);
+        draw_frame_rect(hdc, ov.speaker_or_muted_rect, ov_brd, 1);
         SelectObject(hdc, app->font_small);
-        SetTextColor(hdc, RGB(148, 163, 184));
-        RECT wmb = to_win_rect(mbadge);
+        SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
+        RECT wmb = to_win_rect(ov.speaker_or_muted_rect);
         DrawTextW(hdc, L"MUTED", -1, &wmb, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    } else if (ent->kind == DM_MEDIA_AUDIO && ov.speaker_or_muted_rect.right > 0) {
+        COLORREF spk_col = playing_this_audio ? (COLORREF)dm_rgb_to_colorref(pal->success)
+                                              : (!app->settings.audio_hover_preview_enabled ? (COLORREF)dm_rgb_to_colorref(pal->text_muted) : ov_fg);
+        DmIconId spk_ic = app->settings.audio_hover_preview_enabled ? DM_ICON_SPEAKER : DM_ICON_MUTED;
+        draw_overlay_button(hdc, ov.speaker_or_muted_rect, spk_ic, ov_bg,
+                            playing_this_audio ? spk_col : ov_brd, spk_col, playing_this_audio);
+    }
+
+    if ((is_hov || is_sel) && ent->kind != DM_MEDIA_FOLDER) {
+        draw_overlay_button(hdc, ov.quicklook_rect, DM_ICON_QUICKLOOK, ov_bg, ov_brd, ov_fg, false);
+        if (animatable) {
+            DmIconId pp_ic = ent->preview.paused ? DM_ICON_PLAY : DM_ICON_PAUSE;
+            DmPreviewLoopMode lm = ent->preview.has_loop_override ? ent->preview.loop_override : app->settings.loop_mode;
+            draw_overlay_button(hdc, ov.play_pause_rect, pp_ic, ov_bg, ov_brd, ov_fg, false);
+            draw_overlay_button(hdc, ov.loop_mode_rect, loop_icon_for_mode(lm), ov_bg,
+                                (lm == DM_LOOP_INFINITE) ? accent : ov_brd,
+                                (lm == DM_LOOP_INFINITE) ? accent : ov_fg, false);
+        }
     }
 
     /* Filename + Metadata row */
@@ -1967,28 +2462,37 @@ static void draw_single_card(HDC hdc, DmAppState *app, size_t vis_idx, DmRect r)
         wchar_t wname[DM_MAX_NAME];
         utf8_to_wide(ent->file_name, wname, DM_MAX_NAME);
         SelectObject(hdc, app->font_ui);
-        SetTextColor(hdc, RGB(241, 245, 249));
+        SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
         RECT nr = { r.left + 8, r.bottom - text_area_h + 4, r.right - 8, r.bottom - text_area_h + 22 };
         DrawTextW(hdc, wname, -1, &nr, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
 
     if (app->settings.show_media_badge || app->settings.show_preview_meta) {
-        wchar_t meta[80] = L"";
+        wchar_t meta[96] = L"";
         if (app->settings.show_media_badge) {
             utf8_to_wide(dm_media_kind_label(ent->kind), meta, 32);
         }
         if (app->settings.show_preview_meta && ent->kind == DM_MEDIA_VIDEO && ent->preview.ready) {
-            wcsncat(meta, ent->preview.finished_segment ? L" \u00B7 5s END" : L" \u00B7 5s", 79 - wcslen(meta));
+            int el_s = (int)(ent->preview.elapsed_ms / 1000);
+            if (el_s > 5) el_s = 5;
+            wchar_t vbuf[32];
+            DmPreviewLoopMode lm = ent->preview.has_loop_override ? ent->preview.loop_override : app->settings.loop_mode;
+            if (lm == DM_LOOP_INFINITE) {
+                _snwprintf(vbuf, 32, L" \u00B7 %ds/5s", el_s);
+            } else {
+                _snwprintf(vbuf, 32, ent->preview.finished_segment ? L" \u00B7 5s END" : L" \u00B7 5s");
+            }
+            wcsncat(meta, vbuf, 95 - wcslen(meta));
         } else if (app->settings.show_preview_meta && ent->kind == DM_MEDIA_AUDIO && ent->audio_wave.valid) {
             wchar_t abuf[32];
             _snwprintf(abuf, 32, L" \u00B7 %dkHz", ent->audio_wave.sample_rate / 1000);
-            wcsncat(meta, abuf, 79 - wcslen(meta));
+            wcsncat(meta, abuf, 95 - wcslen(meta));
         }
         if (ent->live_updated) {
-            wcsncat(meta, L" \u00B7 LIVE", 79 - wcslen(meta));
-            SetTextColor(hdc, RGB(52, 211, 153));
+            wcsncat(meta, L" \u00B7 LIVE", 95 - wcslen(meta));
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->success));
         } else {
-            SetTextColor(hdc, RGB(148, 163, 184));
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
         }
         SelectObject(hdc, app->font_mono);
         RECT kr = { r.left + 8, r.bottom - 20, r.right - 8, r.bottom - 4 };
@@ -1997,8 +2501,9 @@ static void draw_single_card(HDC hdc, DmAppState *app, size_t vis_idx, DmRect r)
 }
 
 static void draw_gallery_pane(HDC hdc, DmAppState *app) {
+    const DmThemePalette *pal = &app->theme_pal;
     DmRect gr = app->layout.gallery_rect;
-    fill_solid(hdc, gr, RGB(17, 19, 24));
+    fill_solid(hdc, gr, dm_rgb_to_colorref(pal->window_bg));
 
     HRGN clip = CreateRectRgn(gr.left, gr.top, gr.right, gr.bottom);
     SelectClipRgn(hdc, clip);
@@ -2006,17 +2511,17 @@ static void draw_gallery_pane(HDC hdc, DmAppState *app) {
 
     if (app->view_mode == DM_VIEW_HOME) {
         SelectObject(hdc, app->font_title);
-        SetTextColor(hdc, RGB(226, 232, 240));
+        SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
         RECT hrc = { gr.left + app->layout.pad, gr.top + app->layout.pad, gr.right - app->layout.pad, gr.top + app->layout.pad + 28 };
         DrawTextW(hdc, L"Bookmarks Homepage \u2014 Pinned Project Folders", -1, &hrc, DT_LEFT | DT_SINGLELINE);
 
         if (app->bookmark_count == 0) {
             SelectObject(hdc, app->font_ui);
-            SetTextColor(hdc, RGB(148, 163, 184));
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
             RECT erc = { gr.left + app->layout.pad, gr.top + app->layout.pad + 42, gr.right - app->layout.pad, gr.top + app->layout.pad + 120 };
             DrawTextW(
                 hdc,
-                L"No bookmarked folders yet. Click 'Bookmark' on the toolbar, pick a drive on the left, or press Ctrl+L to open any folder.",
+                L"No bookmarked folders yet. Drag folders here from File Explorer, click 'Bookmark' on the toolbar, or press Ctrl+L.",
                 -1,
                 &erc,
                 DT_LEFT | DT_WORDBREAK
@@ -2027,31 +2532,34 @@ static void draw_gallery_pane(HDC hdc, DmAppState *app) {
                 if (!dm_ui_card_rect(&app->layout, i, &cr)) continue;
                 if (cr.bottom <= gr.top || cr.top >= gr.bottom) continue;
 
-                fill_solid(hdc, cr, RGB(25, 28, 36));
-                draw_frame_rect(hdc, cr, RGB(42, 48, 60), 1);
+                fill_solid(hdc, cr, (COLORREF)dm_rgb_to_colorref(pal->surface_2));
+                draw_frame_rect(hdc, cr, (COLORREF)dm_rgb_to_colorref(pal->border), 1);
 
                 wchar_t wname[DM_MAX_NAME], wpath[DM_MAX_PATH];
                 utf8_to_wide(app->bookmarks[i].display_name, wname, DM_MAX_NAME);
                 utf8_to_wide(app->bookmarks[i].folder_path, wpath, DM_MAX_PATH);
 
+                RECT bmk_ico = { cr.left + 12, cr.top + 12, cr.left + 30, cr.top + 30 };
+                dm_icon_draw(hdc, DM_ICON_BOOKMARK_FILLED, bmk_ico, dm_rgb_to_colorref(pal->accent), true);
+
                 SelectObject(hdc, app->font_title);
-                SetTextColor(hdc, RGB(248, 250, 252));
-                RECT nr = { cr.left + 12, cr.top + 10, cr.right - 66, cr.top + 34 };
+                SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
+                RECT nr = { cr.left + 36, cr.top + 10, cr.right - 66, cr.top + 34 };
                 DrawTextW(hdc, wname, -1, &nr, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
 
                 SelectObject(hdc, app->font_mono);
-                SetTextColor(hdc, RGB(148, 163, 184));
-                RECT pr = { cr.left + 12, cr.top + 36, cr.right - 12, cr.top + 56 };
+                SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
+                RECT pr = { cr.left + 12, cr.top + 38, cr.right - 12, cr.top + 58 };
                 DrawTextW(hdc, wpath, -1, &pr, DT_LEFT | DT_SINGLELINE | DT_PATH_ELLIPSIS);
 
                 wchar_t meta[64];
                 _snwprintf(meta, 64, L"%d media items  (click to open)", app->bookmarks[i].media_count);
-                SetTextColor(hdc, RGB(96, 165, 250));
-                RECT mr = { cr.left + 12, cr.top + 62, cr.right - 72, cr.top + 82 };
+                SetTextColor(hdc, dm_rgb_to_colorref(pal->accent));
+                RECT mr = { cr.left + 12, cr.top + 64, cr.right - 72, cr.top + 84 };
                 DrawTextW(hdc, meta, -1, &mr, DT_LEFT | DT_SINGLELINE);
 
                 SelectObject(hdc, app->font_ui);
-                SetTextColor(hdc, RGB(248, 113, 113));
+                SetTextColor(hdc, dm_rgb_to_colorref(pal->error));
                 RECT ur = { cr.right - 64, cr.top + 10, cr.right - 10, cr.top + 30 };
                 DrawTextW(hdc, L"Unpin", -1, &ur, DT_RIGHT | DT_SINGLELINE);
             }
@@ -2060,7 +2568,7 @@ static void draw_gallery_pane(HDC hdc, DmAppState *app) {
         EnterCriticalSection(&app->media_lock);
         if (app->visible_count == 0) {
             SelectObject(hdc, app->font_ui);
-            SetTextColor(hdc, RGB(148, 163, 184));
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
             RECT erc = { gr.left + 20, gr.top + 42, gr.right - 20, gr.top + 120 };
             DrawTextW(hdc, L"No matching folders or supported media files in this directory.", -1, &erc, DT_LEFT | DT_WORDBREAK);
         } else {
@@ -2075,17 +2583,17 @@ static void draw_gallery_pane(HDC hdc, DmAppState *app) {
 
         if (app->prep_total > 0 && app->prep_done < app->prep_total) {
             DmRect bar = { gr.left + app->layout.pad, gr.top + 6, gr.right - app->layout.pad, gr.top + 32 };
-            fill_solid(hdc, bar, RGB(22, 28, 42));
-            draw_frame_rect(hdc, bar, accent_colorref(&app->settings), 1);
+            fill_solid(hdc, bar, (COLORREF)dm_rgb_to_colorref(pal->surface_1));
+            draw_frame_rect(hdc, bar, (COLORREF)dm_rgb_to_colorref(pal->accent), 1);
 
             int cancel_w = dm_ui_scale_px(72, (int32_t)app->dpi, app->settings.ui_scale_pct);
             DmRect cbtn = { bar.right - cancel_w - 4, bar.top + 3, bar.right - 4, bar.bottom - 3 };
             app->prep_cancel_rect = cbtn;
-            fill_solid(hdc, cbtn, RGB(45, 55, 72));
-            draw_frame_rect(hdc, cbtn, RGB(248, 113, 113), 1);
+            fill_solid(hdc, cbtn, (COLORREF)dm_rgb_to_colorref(pal->surface_2));
+            draw_frame_rect(hdc, cbtn, (COLORREF)dm_rgb_to_colorref(pal->error), 1);
 
             SelectObject(hdc, app->font_small);
-            SetTextColor(hdc, RGB(248, 113, 113));
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->error));
             RECT cw_rc = to_win_rect(cbtn);
             DrawTextW(hdc, L"Cancel", -1, &cw_rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
@@ -2099,7 +2607,7 @@ static void draw_gallery_pane(HDC hdc, DmAppState *app) {
                 app->prep_total
             );
             SelectObject(hdc, app->font_mono);
-            SetTextColor(hdc, RGB(226, 232, 240));
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
             RECT pm_rc = { bar.left + 8, bar.top, cbtn.left - 8, bar.bottom };
             DrawTextW(hdc, pmsg, -1, &pm_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         } else {
@@ -2113,17 +2621,19 @@ static void draw_gallery_pane(HDC hdc, DmAppState *app) {
 
 static void draw_inspector_pane(HDC hdc, DmAppState *app) {
     if (!app->layout.inspector_visible) {
+        app->insp_btn_quicklook = (DmRect){ 0, 0, 0, 0 };
         app->insp_btn_browse = (DmRect){ 0, 0, 0, 0 };
         app->insp_btn_djv = (DmRect){ 0, 0, 0, 0 };
         app->insp_btn_everything = (DmRect){ 0, 0, 0, 0 };
         return;
     }
-    fill_solid(hdc, app->layout.inspector_splitter_rect, RGB(32, 37, 48));
-    fill_solid(hdc, app->layout.inspector_rect, RGB(22, 25, 33));
+    const DmThemePalette *pal = &app->theme_pal;
+    fill_solid(hdc, app->layout.inspector_splitter_rect, (COLORREF)dm_rgb_to_colorref(pal->border));
+    fill_chrome_surface(hdc, app, app->layout.inspector_rect, app->theme_gdi.br_surface_1, pal->surface_1);
 
     DmRect st_rc = app->layout.inspector_stage_rect;
-    fill_solid(hdc, st_rc, RGB(15, 17, 22));
-    draw_frame_rect(hdc, st_rc, RGB(42, 48, 60), 1);
+    fill_solid(hdc, st_rc, (COLORREF)dm_rgb_to_colorref(pal->window_bg));
+    draw_frame_rect(hdc, st_rc, (COLORREF)dm_rgb_to_colorref(pal->border), 1);
 
     SetBkMode(hdc, TRANSPARENT);
     RECT stage_win = to_win_rect(st_rc);
@@ -2137,39 +2647,50 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
     if (app->selected_vis_index >= 0 && (size_t)app->selected_vis_index < app->visible_count) {
         size_t idx = app->visible_indices[app->selected_vis_index];
         const DmMediaEntry *ent = &app->entries[idx];
+        int32_t target_still_dim = dm_still_preview_target_dim(
+            st_rc.right - st_rc.left,
+            st_rc.bottom - st_rc.top,
+            app->settings.selected_still_max_dim);
+        const DmStillCacheSlot *still = NULL;
+        if (!dm_is_animatable_kind(ent->kind) && ent->kind != DM_MEDIA_FOLDER && ent->kind != DM_MEDIA_AUDIO) {
+            still = dm_still_cache_find(&app->still_cache, ent->file_path, ent->mtime, ent->file_size, target_still_dim);
+        }
 
         if (ent->kind == DM_MEDIA_FOLDER) {
             SelectObject(hdc, app->font_title);
-            SetTextColor(hdc, RGB(96, 165, 250));
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->accent));
             DrawTextW(hdc, L"Folder Entry\nPress Enter or Double-Click to Open", -1, &stage_win, DT_CENTER | DT_VCENTER | DT_WORDBREAK);
         } else if (ent->kind == DM_MEDIA_AUDIO) {
-            draw_audio_waveform_stage(hdc, stage_win, ent, app->window_active, app);
+            bool playing_this = (app->audio_status == DM_SPEAKER_PLAYING &&
+                                 dm_strcasecmp_ascii(app->playing_audio_path, ent->file_path) == 0);
+            draw_audio_waveform_stage(hdc, stage_win, ent, app->window_active,
+                                      playing_this, app->audio_l_rms, app->audio_r_rms, app);
         } else if (ent->preview.ready && ent->preview.media.frame_count > 0 &&
                    ent->preview.current_frame_idx < ent->preview.media.frame_count) {
             const DmFrame *f = &ent->preview.media.frames[ent->preview.current_frame_idx];
             blit_bgra_fit(hdc, f->bgra, f->width, f->height, stage_win);
+        } else if (still && still->bgra) {
+            blit_bgra_fit(hdc, still->bgra, still->width, still->height, stage_win);
         } else if (ent->thumb_ready && ent->thumb_bgra) {
             blit_bgra_fit(hdc, ent->thumb_bgra, ent->thumb_width, ent->thumb_height, stage_win);
         } else {
             SelectObject(hdc, app->font_ui);
-            SetTextColor(hdc, RGB(148, 163, 184));
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
             DrawTextW(hdc, ent->thumb_failed ? L"Cannot decode media preview" : L"Preparing poster...", -1, &stage_win, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
 
-        /* Metadata block below stage */
         int y = st_rc.bottom + 12;
-
         wchar_t wname[DM_MAX_NAME], wpath[DM_MAX_PATH], wcodec[64];
         utf8_to_wide(ent->file_name, wname, DM_MAX_NAME);
         utf8_to_wide(ent->file_path, wpath, DM_MAX_PATH);
         if (ent->kind == DM_MEDIA_AUDIO) {
             utf8_to_wide(ent->audio_wave.valid ? ent->audio_wave.codec_label : "audio", wcodec, 64);
         } else {
-            utf8_to_wide(ent->preview.ready ? ent->preview.media.codec_label : "poster", wcodec, 64);
+            utf8_to_wide(ent->preview.ready ? ent->preview.media.codec_label : (still ? "high-res still" : "poster"), wcodec, 64);
         }
 
         SelectObject(hdc, app->font_title);
-        SetTextColor(hdc, RGB(248, 250, 252));
+        SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
         RECT nrc = { lx, y, rx, y + 24 };
         DrawTextW(hdc, wname, -1, &nrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
         y += 28;
@@ -2180,7 +2701,8 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
             _snwprintf(
                 det,
                 512,
-                L"Type: AUDIO (Muted Preview)\nSample Rate: %d Hz  |  Channels: %d\nDuration: %lld ms\nSize: %.1f KB  |  Codec: %ls\nCache: In-memory waveform (Not baked)\nPath: %ls",
+                L"Type: AUDIO (Hover Audition %d%%)\nSample Rate: %d Hz  |  Channels: %d\nDuration: %lld ms\nSize: %.1f KB  |  Codec: %ls\nCache: In-memory waveform (Not baked)\nPath: %ls",
+                app->settings.audio_preview_volume_pct,
                 ent->audio_wave.sample_rate,
                 ent->audio_wave.channels,
                 (long long)ent->audio_wave.duration_ms,
@@ -2189,8 +2711,8 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
                 wpath
             );
         } else {
-            int32_t sw = ent->preview.ready ? ent->preview.media.source_width : ent->thumb_width;
-            int32_t sh = ent->preview.ready ? ent->preview.media.source_height : ent->thumb_height;
+            int32_t sw = ent->preview.ready ? ent->preview.media.source_width : (still ? still->width : ent->thumb_width);
+            int32_t sh = ent->preview.ready ? ent->preview.media.source_height : (still ? still->height : ent->thumb_height);
             _snwprintf(
                 det,
                 512,
@@ -2205,49 +2727,71 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
             );
         }
         SelectObject(hdc, app->font_mono);
-        SetTextColor(hdc, RGB(148, 163, 184));
+        SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
         RECT drc = { lx, y, rx, btn_top - 8 };
         DrawTextW(hdc, det, -1, &drc, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
 
-        /* External integration footer action buttons */
-        int gap = 6;
+        int gap = 5;
         int total_w = rx - lx;
-        int bw = (total_w - 2 * gap) / 3;
-        if (bw >= 54 && btn_top > y + 20) {
-            app->insp_btn_browse = (DmRect){ lx, btn_top, lx + bw, btn_top + btn_h };
-            app->insp_btn_djv = (DmRect){ lx + bw + gap, btn_top, lx + 2 * bw + gap, btn_top + btn_h };
-            app->insp_btn_everything = (DmRect){ lx + 2 * (bw + gap), btn_top, rx, btn_top + btn_h };
+        int bw = (total_w - 3 * gap) / 4;
+        if (bw >= 44 && btn_top > y + 20) {
+            app->insp_btn_quicklook  = (DmRect){ lx, btn_top, lx + bw, btn_top + btn_h };
+            app->insp_btn_browse     = (DmRect){ lx + bw + gap, btn_top, lx + 2 * bw + gap, btn_top + btn_h };
+            app->insp_btn_djv        = (DmRect){ lx + 2 * (bw + gap), btn_top, lx + 3 * bw + 2 * gap, btn_top + btn_h };
+            app->insp_btn_everything = (DmRect){ lx + 3 * (bw + gap), btn_top, rx, btn_top + btn_h };
 
-            DmRect btns[3] = { app->insp_btn_browse, app->insp_btn_djv, app->insp_btn_everything };
-            const wchar_t *blbls[3] = { L"Reveal", L"Open DJV", L"Everything" };
+            DmRect btns[4] = { app->insp_btn_quicklook, app->insp_btn_browse, app->insp_btn_djv, app->insp_btn_everything };
+            const wchar_t *blbls[4] = { L"Look", L"Reveal", L"DJV", L"Find" };
             SelectObject(hdc, app->font_small);
-            SetTextColor(hdc, RGB(226, 232, 240));
-            for (int bi = 0; bi < 3; ++bi) {
-                fill_solid(hdc, btns[bi], RGB(30, 36, 48));
-                draw_frame_rect(hdc, btns[bi], RGB(51, 65, 85), 1);
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
+            for (int bi = 0; bi < 4; ++bi) {
+                fill_solid(hdc, btns[bi], (COLORREF)dm_rgb_to_colorref(pal->surface_2));
+                draw_frame_rect(hdc, btns[bi], (COLORREF)dm_rgb_to_colorref(pal->border), 1);
                 RECT wr = to_win_rect(btns[bi]);
                 DrawTextW(hdc, blbls[bi], -1, &wr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
         } else {
+            app->insp_btn_quicklook = (DmRect){ 0, 0, 0, 0 };
             app->insp_btn_browse = (DmRect){ 0, 0, 0, 0 };
             app->insp_btn_djv = (DmRect){ 0, 0, 0, 0 };
             app->insp_btn_everything = (DmRect){ 0, 0, 0, 0 };
         }
     } else {
+        app->insp_btn_quicklook = (DmRect){ 0, 0, 0, 0 };
         app->insp_btn_browse = (DmRect){ 0, 0, 0, 0 };
         app->insp_btn_djv = (DmRect){ 0, 0, 0, 0 };
         app->insp_btn_everything = (DmRect){ 0, 0, 0, 0 };
         SelectObject(hdc, app->font_ui);
-        SetTextColor(hdc, RGB(148, 163, 184));
+        SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
         DrawTextW(hdc, L"Select a file or folder", -1, &stage_win, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     LeaveCriticalSection(&app->media_lock);
 }
 
+static void draw_drop_zone_highlight(HDC hdc, const DmAppState *app) {
+    if (app->active_drop_zone == DM_DROP_ZONE_NONE) return;
+    DmRect zr = { 0, 0, 0, 0 };
+    if (app->active_drop_zone == DM_DROP_ZONE_TREE || app->active_drop_zone == DM_DROP_ZONE_BOOKMARKS) {
+        zr = (app->view_mode == DM_VIEW_HOME && app->active_drop_zone == DM_DROP_ZONE_BOOKMARKS)
+            ? app->layout.gallery_rect
+            : app->layout.nav_rect;
+    } else if (app->active_drop_zone == DM_DROP_ZONE_INSPECTOR) {
+        zr = app->layout.inspector_rect;
+    } else {
+        zr = app->layout.gallery_rect;
+    }
+    if (zr.right > zr.left && zr.bottom > zr.top) {
+        COLORREF c = app->active_drop_valid ? dm_rgb_to_colorref(app->theme_pal.accent)
+                                            : dm_rgb_to_colorref(app->theme_pal.error);
+        draw_frame_rect(hdc, zr, c, 3);
+    }
+}
+
 static void draw_status_bar(HDC hdc, DmAppState *app) {
     if (!app->layout.status_visible) return;
-    fill_solid(hdc, app->layout.status_bar_rect, RGB(22, 25, 33));
-    HPEN p = CreatePen(PS_SOLID, 1, RGB(42, 48, 60));
+    const DmThemePalette *pal = &app->theme_pal;
+    fill_chrome_surface(hdc, app, app->layout.status_bar_rect, app->theme_gdi.br_surface_1, pal->surface_1);
+    HPEN p = CreatePen(PS_SOLID, 1, (COLORREF)dm_rgb_to_colorref(pal->border));
     HPEN old = (HPEN)SelectObject(hdc, p);
     MoveToEx(hdc, 0, app->layout.status_bar_rect.top, NULL);
     LineTo(hdc, app->layout.client_w, app->layout.status_bar_rect.top);
@@ -2256,7 +2800,8 @@ static void draw_status_bar(HDC hdc, DmAppState *app) {
 
     SetBkMode(hdc, TRANSPARENT);
     SelectObject(hdc, app->font_mono);
-    SetTextColor(hdc, app->quicklook_prompt_banner ? RGB(251, 191, 36) : RGB(148, 163, 184));
+    SetTextColor(hdc, app->quicklook_prompt_banner ? dm_rgb_to_colorref(pal->warning)
+                                                   : dm_rgb_to_colorref(pal->text_muted));
 
     wchar_t ws[512];
     utf8_to_wide(app->status_text, ws, 512);
@@ -2264,7 +2809,7 @@ static void draw_status_bar(HDC hdc, DmAppState *app) {
     DrawTextW(hdc, ws, -1, &sr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
     if (app->quicklook_prompt_banner) {
-        SetTextColor(hdc, RGB(96, 165, 250));
+        SetTextColor(hdc, dm_rgb_to_colorref(pal->accent));
         RECT cr = { app->layout.client_w - 156, app->layout.status_bar_rect.top, app->layout.client_w - 10, app->layout.status_bar_rect.bottom };
         DrawTextW(hdc, L"[QuickLook Settings]", -1, &cr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     }
@@ -2341,7 +2886,15 @@ static void select_visible_index(DmAppState *app, int new_vi) {
     if (new_vi < 0) new_vi = 0;
     if (new_vi >= (int)app->visible_count) new_vi = (int)app->visible_count - 1;
     int old_vi = app->selected_vis_index;
+
+    EnterCriticalSection(&app->media_lock);
+    for (size_t i = 0; i < app->entry_count; ++i) {
+        app->entries[i].selected = false;
+    }
+    app->entries[app->visible_indices[new_vi]].selected = true;
     app->selected_vis_index = new_vi;
+    app->selection_anchor_vis = new_vi;
+    LeaveCriticalSection(&app->media_lock);
 
     DmRect cr;
     if (dm_ui_card_rect(&app->layout, (size_t)new_vi, &cr)) {
@@ -2357,19 +2910,69 @@ static void select_visible_index(DmAppState *app, int new_vi) {
     if (old_vi != new_vi) {
         DmRect old_r, new_r;
         if (old_vi >= 0 && dm_ui_card_rect(&app->layout, (size_t)old_vi, &old_r)) {
-            RECT wr = to_win_rect(old_r);
-            InvalidateRect(app->hwnd, &wr, FALSE);
+            invalidate_dm_rect(app->hwnd, old_r);
         }
         if (dm_ui_card_rect(&app->layout, (size_t)new_vi, &new_r)) {
-            RECT wr = to_win_rect(new_r);
-            InvalidateRect(app->hwnd, &wr, FALSE);
+            invalidate_dm_rect(app->hwnd, new_r);
         }
         if (app->layout.inspector_visible) {
-            RECT ir = to_win_rect(app->layout.inspector_rect);
-            InvalidateRect(app->hwnd, &ir, FALSE);
+            invalidate_dm_rect(app->hwnd, app->layout.inspector_rect);
         }
     }
     pump_visible_previews(app);
+    request_selected_still_decode(app);
+}
+
+static void start_outbound_file_drag(DmAppState *app, int pressed_vis) {
+    if (!app || pressed_vis < 0 || (size_t)pressed_vis >= app->visible_count) return;
+    stop_hover_audio(app, false);
+
+    size_t idx_buf[DM_MAX_DROP_ITEMS];
+    size_t drag_n = 0;
+    wchar_t *wpaths[DM_MAX_DROP_ITEMS];
+    memset(wpaths, 0, sizeof(wpaths));
+    size_t wcount = 0;
+
+    EnterCriticalSection(&app->media_lock);
+    DmMediaEntry *vis_ordered = (DmMediaEntry *)calloc(app->visible_count, sizeof(DmMediaEntry));
+    if (vis_ordered) {
+        for (size_t vi = 0; vi < app->visible_count; ++vi) {
+            vis_ordered[vi] = app->entries[app->visible_indices[vi]];
+        }
+        drag_n = dm_gallery_input_collect_drag_indices(
+            vis_ordered, app->visible_count, (size_t)pressed_vis, idx_buf, DM_MAX_DROP_ITEMS);
+        for (size_t i = 0; i < drag_n; ++i) {
+            size_t ent_idx = app->visible_indices[idx_buf[i]];
+            const char *fp = app->entries[ent_idx].file_path;
+            if (!dm_shell_is_cache_internal_path(fp)) {
+                wchar_t *wp = (wchar_t *)calloc(DM_MAX_PATH, sizeof(wchar_t));
+                if (wp) {
+                    utf8_to_wide(fp, wp, DM_MAX_PATH);
+                    wpaths[wcount++] = wp;
+                }
+            }
+        }
+        free(vis_ordered);
+    }
+    LeaveCriticalSection(&app->media_lock);
+
+    if (wcount > 0) {
+        DmDragResult res = dm_drag_source_begin_files(
+            app->hwnd,
+            (const wchar_t *const *)wpaths,
+            wcount,
+            NULL);
+        if (res == DM_DRAG_RES_COPIED) {
+            snprintf(app->status_text, sizeof(app->status_text), "Dropped %zu file(s) into target application.", wcount);
+        } else if (res == DM_DRAG_RES_CANCELLED) {
+            snprintf(app->status_text, sizeof(app->status_text), "Drag cancelled.");
+        }
+        invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+    }
+
+    for (size_t i = 0; i < wcount; ++i) {
+        free(wpaths[i]);
+    }
 }
 
 static void handle_keydown(DmAppState *app, WPARAM vk) {
@@ -2400,7 +3003,6 @@ static void handle_keydown(DmAppState *app, WPARAM vk) {
     if (alt && vk == VK_UP) { execute_command(app, DM_CMD_UP, 0, 0); return; }
     if (alt && vk == VK_HOME) { execute_command(app, DM_CMD_HOME, 0, 0); return; }
 
-    /* Spacebar acts ONLY when main window/gallery has focus and not editing text */
     if (vk == VK_SPACE && !ctrl && !alt && GetFocus() == app->hwnd) {
         if (app->view_mode == DM_VIEW_FOLDER) {
             trigger_quicklook_selected(app);
@@ -2458,18 +3060,28 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             app->orig_search_proc = (WNDPROC)SetWindowLongPtrW(app->search_edit, GWLP_WNDPROC, (LONG_PTR)search_edit_proc);
             SendMessageW(app->search_edit, EM_SETCUEBANNER, FALSE, (LPARAM)L"Search folder (Ctrl+F)...");
 
-            create_fonts_for_dpi(app, app->dpi);
+            refresh_theme_and_fonts(app, true);
             recompute_layout(app);
+            app->drop_target = dm_dragdrop_register(hwnd, app, drop_hit_test_cb, drop_feedback_cb, drop_commit_cb);
             return 0;
         }
 
         case WM_ERASEBKGND:
-            return 1; /* Double-buffered WM_PAINT owns every pixel */
+            return 1;
+
+        case WM_THEMECHANGED:
+        case WM_SYSCOLORCHANGE:
+            if (app) {
+                refresh_theme_and_fonts(app, false);
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
 
         case WM_SIZE:
             if (app) {
                 recompute_layout(app);
                 pump_visible_previews(app);
+                request_selected_still_decode(app);
                 InvalidateRect(hwnd, NULL, FALSE);
             }
             return 0;
@@ -2477,11 +3089,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case WM_DPICHANGED:
             if (app) {
                 app->dpi = HIWORD(wParam);
+                dm_theme_gdi_rebuild(&app->theme_gdi, &app->theme_pal, (int32_t)app->dpi);
                 create_fonts_for_dpi(app, app->dpi);
                 RECT *sug = (RECT *)lParam;
                 SetWindowPos(hwnd, NULL, sug->left, sug->top, sug->right - sug->left, sug->bottom - sug->top,
                              SWP_NOZORDER | SWP_NOACTIVATE);
                 recompute_layout(app);
+                request_selected_still_decode(app);
                 InvalidateRect(hwnd, NULL, FALSE);
             }
             return 0;
@@ -2490,7 +3104,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             if (app) {
                 app->window_active = (LOWORD(wParam) != WA_INACTIVE);
                 dm_scheduler_set_paused_inactive(&app->scheduler, app->settings.pause_inactive && !app->window_active);
-                if (app->window_active && app->view_mode == DM_VIEW_FOLDER) {
+                if (!app->window_active) {
+                    stop_hover_audio(app, true);
+                } else if (app->view_mode == DM_VIEW_FOLDER) {
                     app->last_anim_tick_ms = GetTickCount64();
                     pump_visible_previews(app);
                 }
@@ -2500,11 +3116,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case WM_CTLCOLOREDIT:
             if (app) {
                 HDC hdc = (HDC)wParam;
-                SetTextColor(hdc, RGB(241, 245, 249));
-                SetBkColor(hdc, RGB(25, 28, 36));
-                static HBRUSH edit_br = NULL;
-                if (!edit_br) edit_br = CreateSolidBrush(RGB(25, 28, 36));
-                return (LRESULT)edit_br;
+                SetTextColor(hdc, (COLORREF)dm_rgb_to_colorref(app->theme_pal.text_primary));
+                SetBkColor(hdc, (COLORREF)dm_rgb_to_colorref(app->theme_pal.surface_2));
+                return (LRESULT)(app->edit_brush ? app->edit_brush : GetStockObject(BLACK_BRUSH));
             }
             break;
 
@@ -2557,7 +3171,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 execute_command(app, DM_CMD_QUICKLOOK, 0, 0);
                 return 0;
             }
-            if (id == IDM_CTX_BROWSE_LOC) {
+            if (id == IDM_CTX_REVEAL_EXP) {
                 execute_command(app, DM_CMD_BROWSE_LOCATION, 0, 0);
                 return 0;
             }
@@ -2567,6 +3181,30 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             if (id == IDM_CTX_EVERYTHING) {
                 execute_command(app, DM_CMD_EVERYTHING, 0, 0);
+                return 0;
+            }
+            if (id == IDM_CTX_TOGGLE_PAUSE && app->selected_vis_index >= 0) {
+                EnterCriticalSection(&app->media_lock);
+                if ((size_t)app->selected_vis_index < app->visible_count) {
+                    DmMediaEntry *ent = &app->entries[app->visible_indices[app->selected_vis_index]];
+                    ent->preview.paused = !ent->preview.paused;
+                }
+                LeaveCriticalSection(&app->media_lock);
+                invalidate_dm_rect(hwnd, app->layout.gallery_rect);
+                return 0;
+            }
+            if (id == IDM_CTX_CYCLE_LOOP && app->selected_vis_index >= 0) {
+                EnterCriticalSection(&app->media_lock);
+                if ((size_t)app->selected_vis_index < app->visible_count) {
+                    DmMediaEntry *ent = &app->entries[app->visible_indices[app->selected_vis_index]];
+                    DmPreviewLoopMode cur = ent->preview.has_loop_override ? ent->preview.loop_override : app->settings.loop_mode;
+                    DmPreviewLoopMode next = (cur == DM_LOOP_SOURCE) ? DM_LOOP_INFINITE : (cur == DM_LOOP_INFINITE ? DM_LOOP_OFF : DM_LOOP_SOURCE);
+                    ent->preview.has_loop_override = true;
+                    ent->preview.loop_override = next;
+                    ent->preview.finished_segment = false;
+                }
+                LeaveCriticalSection(&app->media_lock);
+                invalidate_dm_rect(hwnd, app->layout.gallery_rect);
                 return 0;
             }
             if (id == IDM_CTX_BOOKMARK_DIR) {
@@ -2621,6 +3259,25 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             return FALSE;
         }
 
+        case WM_DM_STILL_READY: {
+            DmStillResultMsg *msg_res = (DmStillResultMsg *)lParam;
+            if (app && msg_res) {
+                if (msg_res->success && msg_res->bgra &&
+                    msg_res->generation == InterlockedCompareExchange(&app->folder_generation, 0, 0)) {
+                    dm_still_cache_insert(&app->still_cache, msg_res->file_path, msg_res->mtime,
+                                          msg_res->file_size, msg_res->target_dim, msg_res->source_w,
+                                          msg_res->source_h, msg_res->width, msg_res->height, msg_res->bgra);
+                    if (app->layout.inspector_visible) {
+                        invalidate_dm_rect(hwnd, app->layout.inspector_stage_rect);
+                    }
+                } else {
+                    free(msg_res->bgra);
+                }
+                free(msg_res);
+            }
+            return 0;
+        }
+
         case WM_DM_THUMB_READY: {
             if (!app) return 0;
             LONG gen = (LONG)wParam;
@@ -2638,17 +3295,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     recompute_layout(app);
                     invalidate_dm_rect(hwnd, app->layout.gallery_rect);
                 } else {
-                    /* Invalidate only the matching card rectangle, preparation banner strip, and title telemetry */
                     for (size_t vi = 0; vi < app->visible_count; ++vi) {
                         if (app->visible_indices[vi] == idx) {
                             DmRect cr;
                             if (dm_ui_card_rect(&app->layout, vi, &cr)) {
-                                RECT wr = to_win_rect(cr);
-                                InvalidateRect(hwnd, &wr, FALSE);
+                                invalidate_dm_rect(hwnd, cr);
                             }
                             if ((int)vi == app->selected_vis_index && app->layout.inspector_visible) {
-                                RECT ir = to_win_rect(app->layout.inspector_rect);
-                                InvalidateRect(hwnd, &ir, FALSE);
+                                invalidate_dm_rect(hwnd, app->layout.inspector_rect);
                             }
                             break;
                         }
@@ -2663,8 +3317,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         invalidate_dm_rect(hwnd, prep_strip);
                     }
                 }
-                RECT tr = to_win_rect(app->layout.title_bar);
-                InvalidateRect(hwnd, &tr, FALSE);
+                invalidate_dm_rect(hwnd, app->layout.title_bar);
                 pump_visible_previews(app);
             }
             return 0;
@@ -2672,8 +3325,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
         case WM_DM_PREVIEW_READY: {
             DmPreviewResultMsg *msg_res = (DmPreviewResultMsg *)lParam;
-            dm_scheduler_job_finished(&app->scheduler);
             if (app && msg_res) {
+                dm_scheduler_release_reservation(&app->scheduler, msg_res->reserved_bytes);
+                dm_scheduler_job_finished(&app->scheduler);
                 bool accepted = false;
                 size_t accepted_vi = (size_t)-1;
 
@@ -2696,8 +3350,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                             ent->preview.failed = false;
                             ent->preview.current_frame_idx = 0;
                             ent->preview.elapsed_ms = 0;
+                            ent->preview.loops_completed = 0;
                             ent->preview.finished_segment = false;
-                            dm_scheduler_account_alloc(&app->scheduler, dm_scheduler_estimate_media_bytes(&ent->preview.media));
+                            size_t real_bytes = dm_scheduler_estimate_media_bytes(&ent->preview.media);
+                            ent->preview.accounted_bytes = real_bytes;
+                            dm_scheduler_account_alloc(&app->scheduler, real_bytes);
                             accepted = true;
                         } else {
                             ent->preview.failed = true;
@@ -2717,12 +3374,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 if (accepted && accepted_vi != (size_t)-1) {
                     DmRect cr;
                     if (dm_ui_card_rect(&app->layout, accepted_vi, &cr)) {
-                        RECT wr = to_win_rect(cr);
-                        InvalidateRect(hwnd, &wr, FALSE);
+                        invalidate_dm_rect(hwnd, cr);
                     }
                     if ((int)accepted_vi == app->selected_vis_index && app->layout.inspector_visible) {
-                        RECT ir = to_win_rect(app->layout.inspector_rect);
-                        InvalidateRect(hwnd, &ir, FALSE);
+                        invalidate_dm_rect(hwnd, app->layout.inspector_rect);
                     }
                 }
                 dm_decoded_media_free(&msg_res->media);
@@ -2755,6 +3410,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     if (existed) {
                         start_thumb_worker(app);
                         pump_visible_previews(app);
+                        request_selected_still_decode(app);
                     } else {
                         open_folder(app, app->active_folder, false);
                     }
@@ -2767,7 +3423,21 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         }
 
         case WM_TIMER: {
-            if (!app || wParam != ID_TIMER_GALLERY) break;
+            if (!app) break;
+            if (wParam == ID_TIMER_AUDIO_DWELL) {
+                KillTimer(hwnd, ID_TIMER_AUDIO_DWELL);
+                if (app->pending_audio_path[0] && app->settings.audio_hover_preview_enabled &&
+                    app->window_active && !IsIconic(hwnd) && app->audio_svc) {
+                    dm_audio_preview_start(
+                        app->audio_svc,
+                        app->pending_audio_path,
+                        app->settings.audio_preview_volume_pct,
+                        app->settings.audio_stop_fade_ms,
+                        DM_GALLERY_PREVIEW_MAX_MS);
+                }
+                return 0;
+            }
+            if (wParam != ID_TIMER_GALLERY) break;
             if (app->view_mode != DM_VIEW_FOLDER) return 0;
             if (app->settings.pause_inactive && (!app->window_active || IsIconic(hwnd))) return 0;
 
@@ -2778,33 +3448,48 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             if (delta > 120) delta = 120;
             app->last_anim_tick_ms = now;
 
+            if (app->audio_svc) {
+                uint64_t tok = 0;
+                int64_t ael = 0;
+                app->audio_status = dm_audio_preview_get_status(
+                    app->audio_svc,
+                    app->playing_audio_path,
+                    sizeof(app->playing_audio_path),
+                    &tok,
+                    &app->audio_l_rms,
+                    &app->audio_r_rms,
+                    &ael);
+            }
+
             static uint32_t vu_tick_div = 0;
-            bool step_vu = ((++vu_tick_div % 4u) == 0u);
+            bool step_vu = ((++vu_tick_div % 3u) == 0u);
             bool insp_dirty = false;
             EnterCriticalSection(&app->media_lock);
             for (size_t vi = 0; vi < app->visible_count; ++vi) {
                 if (!dm_ui_card_is_visible(&app->layout, vi)) continue;
                 size_t idx = app->visible_indices[vi];
                 DmMediaEntry *ent = &app->entries[idx];
-                if (ent->kind == DM_MEDIA_AUDIO && step_vu &&
-                    ((int)vi == app->selected_vis_index || (int)vi == app->hover_card)) {
-                    ++ent->vu_phase;
+                bool is_audio_playing = (ent->kind == DM_MEDIA_AUDIO &&
+                                         app->audio_status == DM_SPEAKER_PLAYING &&
+                                         dm_strcasecmp_ascii(app->playing_audio_path, ent->file_path) == 0);
+                if (ent->kind == DM_MEDIA_AUDIO && (is_audio_playing ||
+                    (step_vu && ((int)vi == app->selected_vis_index || (int)vi == app->hover_card)))) {
+                    if (step_vu) ++ent->vu_phase;
                     DmRect cr;
                     if (dm_ui_card_rect(&app->layout, vi, &cr)) {
-                        RECT wr = to_win_rect(cr);
-                        InvalidateRect(hwnd, &wr, FALSE);
+                        invalidate_dm_rect(hwnd, cr);
                     }
                     if ((int)vi == app->selected_vis_index && app->layout.inspector_visible) {
                         insp_dirty = true;
                     }
                     continue;
                 }
-                if (!ent->preview.ready || ent->preview.finished_segment) continue;
-                if (dm_scheduler_step_card_playback(&ent->preview, delta, app->settings.loop_animated_images)) {
+                if (!ent->preview.ready) continue;
+                DmPreviewLoopMode mode = ent->preview.has_loop_override ? ent->preview.loop_override : app->settings.loop_mode;
+                if (dm_scheduler_step_card_playback(&ent->preview, delta, mode)) {
                     DmRect cr;
                     if (dm_ui_card_rect(&app->layout, vi, &cr)) {
-                        RECT wr = to_win_rect(cr);
-                        InvalidateRect(hwnd, &wr, FALSE);
+                        invalidate_dm_rect(hwnd, cr);
                     }
                     if ((int)vi == app->selected_vis_index && app->layout.inspector_visible) {
                         insp_dirty = true;
@@ -2814,8 +3499,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             LeaveCriticalSection(&app->media_lock);
 
             if (insp_dirty) {
-                RECT sr = to_win_rect(app->layout.inspector_stage_rect);
-                InvalidateRect(hwnd, &sr, FALSE);
+                invalidate_dm_rect(hwnd, app->layout.inspector_stage_rect);
             }
             return 0;
         }
@@ -2828,15 +3512,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             if (app->layout.nav_visible && dm_ui_rect_contains(app->layout.nav_rect, pt.x, pt.y)) {
                 app->tree_scroll_y -= (delta / 3);
                 if (app->tree_scroll_y < 0) app->tree_scroll_y = 0;
-                RECT nr = to_win_rect(app->layout.nav_rect);
-                InvalidateRect(hwnd, &nr, FALSE);
+                invalidate_dm_rect(hwnd, app->layout.nav_rect);
             } else {
                 app->scroll_y -= (delta / 2);
                 if (app->scroll_y < 0) app->scroll_y = 0;
                 recompute_layout(app);
                 pump_visible_previews(app);
-                RECT gr = to_win_rect(app->layout.gallery_rect);
-                InvalidateRect(hwnd, &gr, FALSE);
+                invalidate_dm_rect(hwnd, app->layout.gallery_rect);
             }
             return 0;
         }
@@ -2845,6 +3527,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             if (!app) break;
             int mx = GET_X_LPARAM(lParam);
             int my = GET_Y_LPARAM(lParam);
+
+            if (app->card_mouse_down && app->view_mode == DM_VIEW_FOLDER) {
+                int tx = GetSystemMetrics(SM_CXDRAG);
+                int ty = GetSystemMetrics(SM_CYDRAG);
+                if (dm_gallery_input_exceeds_drag_threshold(app->card_down_x, app->card_down_y, mx, my, tx, ty)) {
+                    int drag_vis = app->card_down_vis;
+                    app->card_mouse_down = false;
+                    ReleaseCapture();
+                    start_outbound_file_drag(app, drag_vis);
+                    return 0;
+                }
+            }
 
             if (app->dragging_nav_split) {
                 int new_dip = MulDiv(mx, 96, app->layout.effective_dpi > 0 ? app->layout.effective_dpi : 96);
@@ -2874,8 +3568,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             DmCommandId hov_cmd = dm_ui_hit_test_toolbar(&app->layout, mx, my, &is_ov);
             if (hov_cmd != app->hover_cmd) {
                 app->hover_cmd = hov_cmd;
-                RECT cr = to_win_rect(app->layout.command_bar);
-                InvalidateRect(hwnd, &cr, FALSE);
+                invalidate_dm_rect(hwnd, app->layout.command_bar);
             }
             if (app->view_mode == DM_VIEW_FOLDER) {
                 int hc = dm_ui_hit_test_card(&app->layout, app->visible_count, mx, my);
@@ -2884,31 +3577,113 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     app->hover_card = hc;
                     DmRect r;
                     if (prev >= 0 && dm_ui_card_rect(&app->layout, (size_t)prev, &r)) {
-                        RECT wr = to_win_rect(r);
-                        InvalidateRect(hwnd, &wr, FALSE);
+                        invalidate_dm_rect(hwnd, r);
                     }
                     if (hc >= 0 && dm_ui_card_rect(&app->layout, (size_t)hc, &r)) {
-                        RECT wr = to_win_rect(r);
-                        InvalidateRect(hwnd, &wr, FALSE);
+                        invalidate_dm_rect(hwnd, r);
+                    }
+
+                    /* Hover audio dwell management (Audio files only) */
+                    KillTimer(hwnd, ID_TIMER_AUDIO_DWELL);
+                    app->pending_audio_path[0] = '\0';
+                    bool next_is_audio = false;
+                    char next_apath[DM_MAX_PATH] = "";
+                    if (hc >= 0 && (size_t)hc < app->visible_count) {
+                        EnterCriticalSection(&app->media_lock);
+                        const DmMediaEntry *ent = &app->entries[app->visible_indices[hc]];
+                        if (ent->kind == DM_MEDIA_AUDIO) {
+                            next_is_audio = true;
+                            dm_copy_str(next_apath, sizeof(next_apath), ent->file_path);
+                        }
+                        LeaveCriticalSection(&app->media_lock);
+                    }
+                    if (!next_is_audio || dm_strcasecmp_ascii(next_apath, app->playing_audio_path) != 0) {
+                        if (app->audio_svc) {
+                            dm_audio_preview_stop(app->audio_svc, true);
+                        }
+                    }
+                    if (next_is_audio && app->settings.audio_hover_preview_enabled) {
+                        dm_copy_str(app->pending_audio_path, sizeof(app->pending_audio_path), next_apath);
+                        SetTimer(hwnd, ID_TIMER_AUDIO_DWELL, (UINT)app->settings.audio_hover_delay_ms, NULL);
                     }
                 }
             }
             return 0;
         }
 
-        case WM_LBUTTONUP:
-            if (app && (app->dragging_nav_split || app->dragging_insp_split)) {
+        case WM_LBUTTONUP: {
+            if (!app) break;
+            if (app->dragging_nav_split || app->dragging_insp_split) {
                 app->dragging_nav_split = false;
                 app->dragging_insp_split = false;
                 ReleaseCapture();
                 dm_settings_save_store(&app->settings, db_set_cb, app->db);
                 pump_visible_previews(app);
+                request_selected_still_decode(app);
             }
-            if (app && app->pressed_cmd != DM_CMD_NONE) {
+            if (app->card_mouse_down) {
+                int ci = app->card_down_vis;
+                bool ctrl = app->card_down_ctrl;
+                bool shift = app->card_down_shift;
+                app->card_mouse_down = false;
+                ReleaseCapture();
+
+                DmGalleryClickAction act = dm_gallery_input_click_action(
+                    false, ctrl, shift, app->settings.ctrl_click_reveals_explorer);
+
+                if (act == DM_CLICK_REVEAL_EXPLORER && ci >= 0 && (size_t)ci < app->visible_count) {
+                    char rev_path[DM_MAX_PATH] = "";
+                    EnterCriticalSection(&app->media_lock);
+                    size_t ent_idx = app->visible_indices[ci];
+                    dm_copy_str(rev_path, sizeof(rev_path), app->entries[ent_idx].file_path);
+                    for (size_t i = 0; i < app->entry_count; ++i) app->entries[i].selected = false;
+                    app->entries[ent_idx].selected = true;
+                    app->selected_vis_index = ci;
+                    app->selection_anchor_vis = ci;
+                    LeaveCriticalSection(&app->media_lock);
+                    char msg[256] = "";
+                    dm_shell_reveal_path_in_explorer(rev_path, msg, sizeof(msg));
+                    dm_copy_str(app->status_text, sizeof(app->status_text), msg);
+                    invalidate_dm_rect(hwnd, app->layout.status_bar_rect);
+                    invalidate_dm_rect(hwnd, app->layout.gallery_rect);
+                    invalidate_dm_rect(hwnd, app->layout.inspector_rect);
+                    request_selected_still_decode(app);
+                } else if (ci >= 0 && (size_t)ci < app->visible_count) {
+                    EnterCriticalSection(&app->media_lock);
+                    DmMediaEntry *vis_arr = (DmMediaEntry *)calloc(app->visible_count, sizeof(DmMediaEntry));
+                    if (vis_arr) {
+                        for (size_t vi = 0; vi < app->visible_count; ++vi) {
+                            vis_arr[vi] = app->entries[app->visible_indices[vi]];
+                        }
+                        dm_gallery_input_apply_selection(vis_arr, app->visible_count, (size_t)ci, act, &app->selection_anchor_vis);
+                        for (size_t vi = 0; vi < app->visible_count; ++vi) {
+                            app->entries[app->visible_indices[vi]].selected = vis_arr[vi].selected;
+                        }
+                        free(vis_arr);
+                    }
+                    app->selected_vis_index = ci;
+                    LeaveCriticalSection(&app->media_lock);
+
+                    invalidate_dm_rect(hwnd, app->layout.gallery_rect);
+                    invalidate_dm_rect(hwnd, app->layout.inspector_rect);
+                    pump_visible_previews(app);
+                    request_selected_still_decode(app);
+
+                    if (act == DM_CLICK_SELECT_SINGLE && app->settings.single_click_folder) {
+                        char sel[DM_MAX_PATH] = "";
+                        DmMediaKind k = DM_MEDIA_UNKNOWN;
+                        if (get_selected_file_path(app, sel, sizeof(sel), &k) && k == DM_MEDIA_FOLDER) {
+                            open_folder(app, sel, true);
+                        }
+                    }
+                }
+            }
+            if (app->pressed_cmd != DM_CMD_NONE) {
                 app->pressed_cmd = DM_CMD_NONE;
                 invalidate_dm_rect(hwnd, app->layout.command_bar);
             }
             return 0;
+        }
 
         case WM_RBUTTONUP: {
             if (!app) break;
@@ -2934,6 +3709,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 HMENU m = CreatePopupMenu();
                 if (has_sel && k != DM_MEDIA_FOLDER) {
                     AppendMenuW(m, MF_STRING, IDM_CTX_QUICKLOOK, L"QuickLook (Space)");
+                    if (dm_is_animatable_kind(k)) {
+                        AppendMenuW(m, MF_STRING, IDM_CTX_TOGGLE_PAUSE, L"Play / Pause Preview");
+                        AppendMenuW(m, MF_STRING, IDM_CTX_CYCLE_LOOP, L"Cycle Loop Mode");
+                    }
                     AppendMenuW(m, MF_STRING, IDM_CTX_DJV, L"Open in DJV...");
                     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
                 } else if (has_sel && k == DM_MEDIA_FOLDER) {
@@ -2941,7 +3720,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                                 is_folder_bookmarked(app, sel_path) ? L"Unpin Folder Bookmark" : L"Pin Folder to Bookmarks");
                     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
                 }
-                AppendMenuW(m, MF_STRING, IDM_CTX_BROWSE_LOC, L"Browse Location in Explorer");
+                AppendMenuW(m, MF_STRING, IDM_CTX_REVEAL_EXP, L"Show in File Explorer");
                 AppendMenuW(m, MF_STRING, IDM_CTX_EVERYTHING, L"Search Folder in Everything...");
                 POINT pt = { mx, my };
                 ClientToScreen(hwnd, &pt);
@@ -2974,6 +3753,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
 
             if (app->layout.inspector_visible) {
+                if (dm_ui_rect_contains(app->insp_btn_quicklook, mx, my)) {
+                    execute_command(app, DM_CMD_QUICKLOOK, mx, my);
+                    return 0;
+                }
                 if (dm_ui_rect_contains(app->insp_btn_browse, mx, my)) {
                     execute_command(app, DM_CMD_BROWSE_LOCATION, mx, my);
                     return 0;
@@ -2999,7 +3782,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 return 0;
             }
 
-            /* Toolbar click */
             bool is_ov = false;
             DmCommandId cmd = dm_ui_hit_test_toolbar(&app->layout, mx, my, &is_ov);
             if (is_ov) {
@@ -3030,7 +3812,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 return 0;
             }
 
-            /* Location breadcrumbs click -> navigate or edit address */
             if (dm_ui_rect_contains(app->layout.breadcrumb_rect, mx, my)) {
                 if (app->view_mode == DM_VIEW_FOLDER) {
                     for (size_t i = 0; i < app->breadcrumb_count; ++i) {
@@ -3044,7 +3825,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 return 0;
             }
 
-            /* Nav Tree click */
             if (app->layout.nav_visible && dm_ui_rect_contains(app->layout.nav_rect, mx, my)) {
                 int row_h = dm_ui_scale_px(26, (int32_t)app->dpi, app->settings.ui_scale_pct);
                 int idx = (my - (app->layout.nav_rect.top + 6) + app->tree_scroll_y) / row_h;
@@ -3052,7 +3832,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     DmTreeRow r = app->tree_rows[idx];
                     if (!r.is_section && r.full_path[0]) {
                         int indent = r.depth * dm_ui_scale_px(14, (int32_t)app->dpi, app->settings.ui_scale_pct);
-                        int arrow_right = app->layout.nav_rect.left + 8 + indent + dm_ui_scale_px(24, (int32_t)app->dpi, app->settings.ui_scale_pct);
+                        int arrow_right = app->layout.nav_rect.left + 8 + indent + dm_ui_scale_px(20, (int32_t)app->dpi, app->settings.ui_scale_pct);
                         if (r.is_expandable && mx <= arrow_right) {
                             toggle_path_expanded(app, r.full_path);
                             rebuild_tree(app);
@@ -3067,7 +3847,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 return 0;
             }
 
-            /* Central Gallery click */
             if (dm_ui_rect_contains(app->layout.gallery_rect, mx, my)) {
                 if (app->view_mode == DM_VIEW_HOME) {
                     int ci = dm_ui_hit_test_card(&app->layout, app->bookmark_count, mx, my);
@@ -3089,15 +3868,75 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     }
                 } else {
                     int ci = dm_ui_hit_test_card(&app->layout, app->visible_count, mx, my);
-                    if (ci >= 0) {
-                        select_visible_index(app, ci);
-                        if (app->settings.single_click_folder) {
-                            char sel[DM_MAX_PATH] = "";
-                            DmMediaKind k = DM_MEDIA_UNKNOWN;
-                            if (get_selected_file_path(app, sel, sizeof(sel), &k) && k == DM_MEDIA_FOLDER) {
-                                open_folder(app, sel, true);
-                            }
+                    if (ci >= 0 && (size_t)ci < app->visible_count) {
+                        /* Check card overlay interactive hits first (no drag initiated) */
+                        DmRect cr;
+                        dm_ui_card_rect(&app->layout, (size_t)ci, &cr);
+                        bool is_sel = ((int)ci == app->selected_vis_index);
+                        bool is_hov = ((int)ci == app->hover_card);
+                        DmCardOverlayHit ov_hit = DM_OVERLAY_NONE;
+
+                        EnterCriticalSection(&app->media_lock);
+                        DmMediaEntry *ent = &app->entries[app->visible_indices[ci]];
+                        is_sel = is_sel || ent->selected;
+                        bool animatable = dm_is_animatable_kind(ent->kind);
+                        DmCardOverlayRects ov;
+                        dm_ui_compute_card_overlay_rects(
+                            cr, (int32_t)app->dpi, app->settings.ui_scale_pct,
+                            animatable && (is_hov || is_sel),
+                            (ent->kind == DM_MEDIA_VIDEO) && app->settings.show_muted_badge,
+                            (ent->kind == DM_MEDIA_AUDIO),
+                            &ov);
+                        if ((is_hov || is_sel) || ent->kind == DM_MEDIA_AUDIO) {
+                            ov_hit = dm_ui_hit_test_card_overlay(&ov, mx, my);
                         }
+                        if (ov_hit == DM_OVERLAY_PLAY_PAUSE && animatable) {
+                            ent->preview.paused = !ent->preview.paused;
+                        } else if (ov_hit == DM_OVERLAY_LOOP_MODE && animatable) {
+                            DmPreviewLoopMode cur = ent->preview.has_loop_override ? ent->preview.loop_override : app->settings.loop_mode;
+                            DmPreviewLoopMode next = (cur == DM_LOOP_SOURCE) ? DM_LOOP_INFINITE : (cur == DM_LOOP_INFINITE ? DM_LOOP_OFF : DM_LOOP_SOURCE);
+                            ent->preview.has_loop_override = true;
+                            ent->preview.loop_override = next;
+                            ent->preview.finished_segment = false;
+                        }
+                        char audio_click_path[DM_MAX_PATH] = "";
+                        bool is_audio_card = (ent->kind == DM_MEDIA_AUDIO);
+                        if (is_audio_card) dm_copy_str(audio_click_path, sizeof(audio_click_path), ent->file_path);
+                        LeaveCriticalSection(&app->media_lock);
+
+                        if (ov_hit == DM_OVERLAY_PLAY_PAUSE || ov_hit == DM_OVERLAY_LOOP_MODE) {
+                            invalidate_dm_rect(hwnd, cr);
+                            return 0;
+                        }
+                        if (ov_hit == DM_OVERLAY_QUICKLOOK) {
+                            select_visible_index(app, ci);
+                            trigger_quicklook_selected(app);
+                            return 0;
+                        }
+                        if (ov_hit == DM_OVERLAY_SPEAKER && is_audio_card && app->audio_svc) {
+                            if (app->audio_status == DM_SPEAKER_PLAYING &&
+                                dm_strcasecmp_ascii(app->playing_audio_path, audio_click_path) == 0) {
+                                stop_hover_audio(app, true);
+                            } else {
+                                dm_audio_preview_start(
+                                    app->audio_svc,
+                                    audio_click_path,
+                                    app->settings.audio_preview_volume_pct,
+                                    app->settings.audio_stop_fade_ms,
+                                    DM_GALLERY_PREVIEW_MAX_MS);
+                            }
+                            invalidate_dm_rect(hwnd, cr);
+                            return 0;
+                        }
+
+                        /* Deferred click-or-drag tracking preserves multi-selection for drag */
+                        app->card_mouse_down = true;
+                        app->card_down_vis = ci;
+                        app->card_down_x = mx;
+                        app->card_down_y = my;
+                        app->card_down_ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                        app->card_down_shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                        SetCapture(hwnd);
                     }
                 }
                 return 0;
@@ -3154,6 +3993,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             draw_gallery_pane(bdc, app);
             draw_inspector_pane(bdc, app);
             draw_status_bar(bdc, app);
+            draw_drop_zone_highlight(bdc, app);
 
             if (app->back_dc) {
                 BitBlt(
@@ -3193,9 +4033,16 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case WM_DESTROY:
             if (app) {
                 KillTimer(hwnd, ID_TIMER_GALLERY);
+                KillTimer(hwnd, ID_TIMER_AUDIO_DWELL);
+                stop_hover_audio(app, false);
+                if (app->drop_target) {
+                    dm_dragdrop_revoke(app->drop_target);
+                    app->drop_target = NULL;
+                }
                 dm_watcher_stop(app->watcher);
                 app->watcher = NULL;
                 InterlockedIncrement(&app->folder_generation);
+                InterlockedIncrement(&app->still_request_seq);
             }
             PostQuitMessage(0);
             return 0;
@@ -3232,22 +4079,28 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         return run_self_check();
     }
 
-    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    HRESULT ole_hr = OleInitialize(NULL);
     InitCommonControls();
+
+    DmSplashState splash;
+    dm_splash_init(&splash, NULL, DM_APP_VERSION);
 
     char xcache_root[DM_MAX_PATH];
     if (!dm_resolve_xcache_root(xcache_root, sizeof(xcache_root))) {
+        if (SUCCEEDED(ole_hr)) OleUninitialize();
         return 1;
     }
 
     DmDatabase *db = NULL;
     if (!dm_db_open(xcache_root, &db)) {
+        if (SUCCEEDED(ole_hr)) OleUninitialize();
         return 1;
     }
 
     if (clear_cache) {
         dm_db_clear_all_thumbnails(db, NULL);
         dm_db_close(db);
+        if (SUCCEEDED(ole_hr)) OleUninitialize();
         return 0;
     }
 
@@ -3261,29 +4114,46 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             cds.lpData = (PVOID)bookmark_arg;
             SendMessageW(existing, WM_COPYDATA, 0, (LPARAM)&cds);
             dm_db_close(db);
+            if (SUCCEEDED(ole_hr)) OleUninitialize();
             return 0;
         }
     }
 
-    DmAppState app;
-    memset(&app, 0, sizeof(app));
-    app.hinstance = hInstance;
-    app.db = db;
-    app.selected_vis_index = -1;
-    app.hover_card = -1;
-    app.view_mode = DM_VIEW_HOME;
-    app.shell_installed = dm_shell_is_context_menu_installed();
-    InitializeCriticalSection(&app.media_lock);
+    DmAppState *app = (DmAppState *)calloc(1, sizeof(DmAppState));
+    if (!app) {
+        dm_db_close(db);
+        if (SUCCEEDED(ole_hr)) OleUninitialize();
+        return 1;
+    }
+    app->hinstance = hInstance;
+    app->db = db;
+    app->selected_vis_index = -1;
+    app->selection_anchor_vis = -1;
+    app->hover_card = -1;
+    app->view_mode = DM_VIEW_HOME;
+    app->shell_installed = dm_shell_is_context_menu_installed();
+    InitializeCriticalSection(&app->media_lock);
+    dm_theme_gdi_init(&app->theme_gdi);
 
     char ini_path[DM_MAX_PATH] = "";
     dm_resolve_defaults_ini_path(ini_path, sizeof(ini_path));
-    dm_settings_load_all(&app.settings, ini_path, db_get_cb, db);
-    app.saved_settings = app.settings;
+    dm_settings_load_all(&app->settings, ini_path, db_get_cb, db);
+    app->saved_settings = app->settings;
 
-    dm_nav_history_init(&app.nav_history, (size_t)app.settings.history_limit);
-    dm_scheduler_init(&app.scheduler, app.settings.concurrent_jobs, DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES);
-    reload_bookmarks(&app);
-    rebuild_tree(&app);
+    DmThemePalette init_pal;
+    dm_theme_resolve_palette(&app->settings, &init_pal);
+    dm_splash_init(&splash, &init_pal, DM_APP_VERSION);
+    dm_splash_open(&splash, hInstance, GetTickCount64());
+    dm_splash_set_stage(&splash, "Initializing media workspace...", 25, false);
+
+    dm_still_cache_init(&app->still_cache);
+    app->audio_svc = dm_audio_preview_create();
+    dm_nav_history_init(&app->nav_history, (size_t)app->settings.history_limit);
+    dm_scheduler_init(&app->scheduler, app->settings.concurrent_jobs, active_mem_budget_bytes(app));
+
+    dm_splash_set_stage(&splash, "Loading bookmarks and navigation...", 60, false);
+    reload_bookmarks(app);
+    rebuild_tree(app);
 
     WNDCLASSEXW wc;
     memset(&wc, 0, sizeof(wc));
@@ -3291,15 +4161,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = main_wnd_proc;
     wc.hInstance = hInstance;
+    wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
+    wc.hIconSm = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground = NULL;
     wc.lpszClassName = DM_WND_CLASS;
     RegisterClassExW(&wc);
 
-    int wx = (app.settings.restore_window_geometry && app.settings.window_x >= 0) ? app.settings.window_x : CW_USEDEFAULT;
-    int wy = (app.settings.restore_window_geometry && app.settings.window_y >= 0) ? app.settings.window_y : CW_USEDEFAULT;
-    int ww = app.settings.restore_window_geometry ? app.settings.window_w : 1320;
-    int wh = app.settings.restore_window_geometry ? app.settings.window_h : 840;
+    int wx = (app->settings.restore_window_geometry && app->settings.window_x >= 0) ? app->settings.window_x : CW_USEDEFAULT;
+    int wy = (app->settings.restore_window_geometry && app->settings.window_y >= 0) ? app->settings.window_y : CW_USEDEFAULT;
+    int ww = app->settings.restore_window_geometry ? app->settings.window_w : 1320;
+    int wh = app->settings.restore_window_geometry ? app->settings.window_h : 840;
 
     HWND hwnd = CreateWindowExW(
         0,
@@ -3307,30 +4179,38 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         L"Dynamic Media",
         WS_OVERLAPPEDWINDOW,
         wx, wy, ww, wh,
-        NULL, NULL, hInstance, &app
+        NULL, NULL, hInstance, app
     );
 
     if (!hwnd) {
+        dm_splash_close(&splash, GetTickCount64());
+        dm_audio_preview_destroy(app->audio_svc);
         dm_db_close(db);
+        DeleteCriticalSection(&app->media_lock);
+        free(app);
+        if (SUCCEEDED(ole_hr)) OleUninitialize();
         return 1;
     }
 
-    int show_cmd = (app.settings.start_maximized || (app.settings.restore_window_geometry && app.settings.window_maximized))
+    dm_splash_set_stage(&splash, "Opening initial media view...", 90, false);
+    if (bookmark_arg && *bookmark_arg) {
+        open_folder(app, bookmark_arg, true);
+    } else if (app->settings.startup_page == DM_STARTUP_LAST_FOLDER &&
+               app->settings.remember_last_folder &&
+               app->settings.last_folder[0] &&
+               dir_exists_utf8(app->settings.last_folder)) {
+        open_folder(app, app->settings.last_folder, true);
+    } else {
+        go_home(app);
+    }
+
+    int show_cmd = (app->settings.start_maximized || (app->settings.restore_window_geometry && app->settings.window_maximized))
         ? SW_SHOWMAXIMIZED
         : nCmdShow;
     ShowWindow(hwnd, show_cmd);
     UpdateWindow(hwnd);
-
-    if (bookmark_arg && *bookmark_arg) {
-        open_folder(&app, bookmark_arg, true);
-    } else if (app.settings.startup_page == DM_STARTUP_LAST_FOLDER &&
-               app.settings.remember_last_folder &&
-               app.settings.last_folder[0] &&
-               dir_exists_utf8(app.settings.last_folder)) {
-        open_folder(&app, app.settings.last_folder, true);
-    } else {
-        go_home(&app);
-    }
+    dm_splash_set_stage(&splash, "Ready", 100, false);
+    dm_splash_close(&splash, GetTickCount64());
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
@@ -3338,24 +4218,35 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         DispatchMessageW(&msg);
     }
 
-    InterlockedIncrement(&app.folder_generation);
+    InterlockedIncrement(&app->folder_generation);
+    InterlockedIncrement(&app->still_request_seq);
+    dm_audio_preview_destroy(app->audio_svc);
+    app->audio_svc = NULL;
+
     for (int wait_step = 0; wait_step < 300; ++wait_step) {
-        if (InterlockedCompareExchange(&app.active_workers, 0, 0) <= 0) {
+        if (InterlockedCompareExchange(&app->active_workers, 0, 0) <= 0) {
             break;
         }
         Sleep(10);
     }
 
-    free_entries(&app);
-    close_folder_db(&app);
-    free(app.tree_rows);
-    dm_db_free_bookmarks(app.bookmarks);
+    dm_still_cache_clear(&app->still_cache);
+    free_entries(app);
+    close_folder_db(app);
+    free(app->tree_rows);
+    dm_db_free_bookmarks(app->bookmarks);
     dm_db_close(db);
-    if (app.back_bmp) DeleteObject(app.back_bmp);
-    if (app.back_dc) DeleteDC(app.back_dc);
-    destroy_fonts(&app);
-    DeleteCriticalSection(&app.media_lock);
-    CoUninitialize();
+    dm_theme_gdi_destroy(&app->theme_gdi);
+    if (app->edit_brush) DeleteObject(app->edit_brush);
+    if (app->back_bmp) DeleteObject(app->back_bmp);
+    if (app->back_dc) DeleteDC(app->back_dc);
+    destroy_fonts(app);
+    DeleteCriticalSection(&app->media_lock);
+    free(app);
+
+    if (SUCCEEDED(ole_hr)) {
+        OleUninitialize();
+    }
     return (int)msg.wParam;
 }
 
@@ -3366,7 +4257,8 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "--self-check") == 0) {
             DmSettings s;
             dm_settings_load_all(&s, "resources/defaults.ini", NULL, NULL);
-            if (s.gallery_preview_seconds != 5 || !s.gallery_preview_muted) {
+            if (!dm_icon_registry_is_complete() ||
+                s.gallery_preview_seconds != 5 || !s.gallery_preview_muted) {
                 return 1;
             }
             return 0;

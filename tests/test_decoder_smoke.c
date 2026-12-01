@@ -442,6 +442,10 @@ int main(void) {
     DM_CHECK(dm_decode_thumbnail(tmp_png, 64, &thumb, &tw, &th));
     DM_CHECK(thumb != NULL && tw == 4 && th == 4);
     free(thumb);
+
+    DM_CHECK(dm_decode_still_preview(tmp_png, DM_SELECTED_STILL_DEFAULT_DIM, &media));
+    DM_CHECK(media.kind == DM_MEDIA_PNG && media.frame_count == 1 && !media.is_animated);
+    dm_decoded_media_free(&media);
     remove(tmp_png);
 
     /* 2. Multi-frame APNG decode + FFmpeg diagnostic check + gallery preview + 1-frame poster */

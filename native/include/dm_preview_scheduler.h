@@ -14,6 +14,7 @@ typedef struct DmPreviewJob {
     int32_t max_dim;
     int32_t target_fps;
     int32_t max_duration_ms;
+    size_t reserved_bytes;
 } DmPreviewJob;
 
 typedef struct DmPreviewScheduler {
@@ -24,6 +25,7 @@ typedef struct DmPreviewScheduler {
     bool paused_inactive;
     size_t memory_budget_bytes;
     size_t current_memory_bytes;
+    size_t reserved_memory_bytes;
     DmPreviewJob queue[DM_SCHEDULER_MAX_QUEUE];
     size_t queue_count;
 } DmPreviewScheduler;
@@ -57,6 +59,9 @@ void dm_scheduler_cancel_entry(DmPreviewScheduler *sched, size_t entry_index);
 bool dm_scheduler_pop_next(DmPreviewScheduler *sched, DmPreviewJob *out_job);
 void dm_scheduler_job_finished(DmPreviewScheduler *sched);
 
+size_t dm_scheduler_estimate_job_bytes(int32_t max_dim, int32_t target_fps, int32_t max_duration_ms);
+void dm_scheduler_release_reservation(DmPreviewScheduler *sched, size_t reserved_bytes);
+
 bool dm_scheduler_should_accept_result(
     const DmPreviewScheduler *sched,
     uint64_t result_folder_gen,
@@ -77,7 +82,7 @@ void dm_scheduler_release_card_preview(DmPreviewScheduler *sched, DmCardPreviewS
 bool dm_scheduler_step_card_playback(
     DmCardPreviewState *state,
     int64_t delta_ms,
-    bool loop_animated_images
+    DmPreviewLoopMode loop_mode
 );
 
 void dm_scheduler_restart_card_segment(DmCardPreviewState *state);

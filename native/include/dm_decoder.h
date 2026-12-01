@@ -46,6 +46,7 @@ bool dm_decode_gallery_preview(
     DmDecodedMedia *out_media
 );
 bool dm_decode_thumbnail(const char *file_path, int32_t thumb_max_dim, uint8_t **out_bgra, int32_t *out_w, int32_t *out_h);
+bool dm_decode_still_preview(const char *file_path, int32_t max_dim, DmDecodedMedia *out_media);
 bool dm_decode_audio_waveform(const char *file_path, DmAudioWaveform *out_wave);
 
 bool dm_save_thumb_cache_file(const char *cache_file_path, const uint8_t *bgra, int32_t width, int32_t height, int64_t *out_bytes_written);
