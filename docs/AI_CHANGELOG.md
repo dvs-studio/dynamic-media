@@ -1,3 +1,7 @@
+## 2026-12-01 — Compile-only dependency cache
+
+- Added the same vcpkg binary-archive cache used by the full Windows build to the compile-only job. The job still skips CTest, install, packaging and runtime checks; it only configures and compiles/links `DynamicMedia`.
+
 ## 2026-12-01 — Compile-only finding: preserve audio elapsed telemetry
 
 - The first compile-only run exposed one remaining reference to `elapsed` used only for the speaker-status elapsed-time display. The playback-duration break had been removed correctly, but its telemetry calculation was removed too.
