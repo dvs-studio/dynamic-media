@@ -134,3 +134,8 @@ For further visual retouching of the native Win32 C17 UI (`native/src/dm_theme.c
   - Dragging beyond `SM_CXDRAG`/`SM_CYDRAG` triggers `dm_drag_source_begin_files()` (`DoDragDrop`, copy-only Unicode `CF_HDROP` over original filesystem paths).
   - Configurable `Ctrl+click` (`navigation.ctrl_click_reveals_explorer`) and right-click `Show in File Explorer` invoke `dm_shell_reveal_path_in_explorer()`.
 
+
+
+## 2026-12-01 — Settings and panel control retuning
+
+The Settings content pane now has a palette-aware custom scrollbar; push buttons in Settings/Customize Toolbar and main workspace panels use rounded inset fills. Appearance changes must refresh all child controls, including text/edit/list/combo controls. See [AUDIO_HOVER_AND_UI_RETUNING.md](AUDIO_HOVER_AND_UI_RETUNING.md).

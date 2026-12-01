@@ -245,3 +245,8 @@ Extend existing settings with the full detail in `VISUAL_REDESIGN_AND_LOOPING_PR
 **Audio Preview:** `audio.hover_preview_enabled` defaults on; playback only for `DM_MEDIA_AUDIO` after approximately 300 ms hover, 5-second sample cap, 30% app gain, one stream, fade/stop on leave. Add mute and volume controls. Preserve current focus waveform/VU animation. Video remains muted and all non-audio media stays silent.
 
 **Drag/drop:** no preference is needed for basic Explorer drop; all default operations are navigation/select/bookmark, never implicit file transfer. Settings may expose “Enable drag and drop” only if it genuinely disables the OLE target.
+
+
+## Audio hover playback update — 2026-12-01
+
+This update supersedes any earlier five-second audio sample or 300 ms dwell wording in this specification. `audio.hover_preview_enabled` remains on by default. The configurable `audio.hover_delay_ms` now defaults to **1500 ms** (range 100–10000 ms). Once started, audio plays to EOF or until hover leaves / the user stops it. Audio is streamed directly from the original file and does not use a playback cache. The existing volume and stop-fade controls remain. Video preview timing and mute rules are unchanged.

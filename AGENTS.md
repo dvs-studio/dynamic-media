@@ -259,3 +259,8 @@ Also add Ctrl+click on a media card to reveal its original location in Windows E
 
 Sections 1–17 of `docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` (looping policy, 5 presets + Custom palette, WCAG auto contrast, font profiles, DWM Solid/Mica/Acrylic/Tinted materials, generated icons/branding/splash, true area/bilinear still resampler + 32 MiB selected-still LRU, WASAPI audio hover audition, inbound/outbound OLE drag-and-drop, and shared Explorer reveal) are now implemented across `native/`, `resources/`, and `tests/`. Static header/call/field audit passed across all 194 `dm_*` prototypes with zero mismatches, and pure-C17 tests (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) pass on Linux under `gcc -std=c17 -Wall -Wextra -Werror` (`-O2 -DNDEBUG` and `-fsanitize=address,undefined`). Windows MSVC x64 CI (`test_db_and_xcache`, `test_decoder_smoke`, `--self-check`, packaging) and manual Win32 verification await the next GitHub push.
 
+
+
+## 2026-12-01 audio and UI implementation update
+
+For current audio-to-EOF hover playback, settings-panel theme propagation, rounded button and custom scrollbar behaviour, read [docs/AUDIO_HOVER_AND_UI_RETUNING.md](docs/AUDIO_HOVER_AND_UI_RETUNING.md). Audio playback has no duration cap or playback cache; the editable hover delay defaults to 1500 ms.

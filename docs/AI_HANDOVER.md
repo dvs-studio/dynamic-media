@@ -147,3 +147,8 @@ Sections 1–17 of `docs/VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md` are now **
 - **Bidirectional OLE Drag & Drop + Shared Explorer Reveal (`dm_dragdrop.c/.h`, `dm_drag_source.c/.h`, `dm_shell_actions.c/.h`, `dm_gallery_input.c/.h`)**: Inbound drop zones + outbound `DoDragDrop` copy-only `CF_HDROP` + shared `explorer.exe /select` (`Ctrl+click` toggle & right-click `Show in File Explorer`).
 - **Header Alignment & Linux Verification**: Fixed Win32 call/field alignment in `dm_types.h`, `dm_splash.c`, `dm_dialogs.c`, and `dm_main.c` (194 `dm_*` prototypes & all struct fields verified cleanly). Pure-C17 tests (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) pass on Linux under `gcc -std=c17 -Wall -Wextra -Werror` (`-O2 -DNDEBUG` and `-fsanitize=address,undefined`). Windows MSVC x64 CI (`test_db_and_xcache`, `test_decoder_smoke`, `--self-check`, packaging) and manual Win32 testing remain **pending** next GitHub push.
 
+
+
+## 2026-12-01 — Audio audition and native UI retuning
+
+The audio preview contract is now EOF-based rather than a five-second sample. `audio.hover_delay_ms` defaults to 1500 ms and is editable from Settings → Gallery & Playback. The Settings dialog and Customize Toolbar controls have palette-aware foreground/surface painting, rounded owner-drawn push buttons, and a custom Settings content scrollbar. See [AUDIO_HOVER_AND_UI_RETUNING.md](AUDIO_HOVER_AND_UI_RETUNING.md) for exact behaviour and validation boundaries.
