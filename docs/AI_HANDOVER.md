@@ -168,3 +168,20 @@ This means the current program does not persist a compressed loop-preview clip f
 - Preserve the existing five-second muted gallery preview contract by default; the cache stores that segment for every video, not a transcode of each full source file.
 
 **Status:** documentation/specification only. No Dynamic Media C source, Settings UI, FFmpeg encoder pipeline, cache schema or tests were changed in this commit. Do not mark the feature implemented until source and acceptance tests are complete.
+
+
+## 2026-12-01 — Superseding handover: focus playback, audio hover, cache bake controls and theme refresh
+
+Read [FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md](FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md) before touching these systems. This addendum supersedes conflicting earlier statements in this file and older sections of the visual/preview documents.
+
+Source-audited current state:
+- pump_visible_previews currently considers only cards for which dm_ui_card_is_visible is true. There is no next-row warm-focus region.
+- dm_scheduler_set_limits clamps worker concurrency to 1–4; dm_scheduler_pop_next also checks reserved/current decoded-frame memory. These are worker/memory constraints, not a legitimate four-card animation limit. The current full-frame reservation approach must be redesigned for many active cards.
+- Audio hover uses ID_TIMER_AUDIO_DWELL and FFmpeg/WASAPI, one stream. Current default delay is 1500 ms, while the current service plays to EOF. The requested responsiveness target is 300 ms default; retain configurability and stop/fade on leave. Never unmute video.
+- Existing gallery.target_fps and gallery.max_preview_dim are live preview controls; cache.thumb_max_dim is poster size. New video.cache_fps and video.cache_max_dim_px must be independent persisted settings.
+- The current folder preparation path does not yet create a compressed video preview for every source video.
+- WM_THEMECHANGED / WM_SYSCOLORCHANGE currently refresh the palette and invalidate the main HWND, but do not explicitly guarantee immediate redraw of every child HWND. Trace the settings-apply path and use a central theme-generation transaction with all-child invalidation/redraw.
+
+Implementation order: (1) settings and theme refresh; (2) HOT viewport + one-row WARM scheduler with no active-card count ceiling; (3) compressed folder-wide video cache baker and independent FPS/pixel controls; (4) audio dwell polish; (5) automated + full Windows CI + manual desktop validation. Keep background bake work lower priority than interactive HOT/WARM playback. See the consolidated spec for detailed data model, lifecycle, failure handling and acceptance tests.
+
+**Verification boundary:** this addendum and the linked spec are documentation only. No claim is made that the new scheduler, cache baker, bake controls or immediate theme propagation have been implemented by this commit.

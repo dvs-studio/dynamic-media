@@ -224,3 +224,14 @@ This means the current program does not persist a compressed loop-preview clip f
 - Preserve the existing five-second muted gallery preview contract by default; the cache stores that segment for every video, not a transcode of each full source file.
 
 **Status:** documentation/specification only. No Dynamic Media C source, Settings UI, FFmpeg encoder pipeline, cache schema or tests were changed in this commit. Do not mark the feature implemented until source and acceptance tests are complete.
+
+
+## 2026-12-01 — Consolidated focus playback, audio hover, video bake controls and theme refresh requirements
+
+- Re-audited dm_main.c, dm_preview_scheduler.c, dm_audio_preview.c, dm_settings.c/.h and current UI/settings documentation.
+- Confirmed viewport-only preview membership, a 1–4 decode-worker clamp, memory-budgeted full-frame reservations, and no one-row-ahead WARM region. The worker clamp is not itself an active-card limit; the memory-retention model is an additional blocker for many simultaneously active cards.
+- Specified HOT = every visible eligible animated card and WARM = one complete row below the viewport. No fixed four-card active-preview ceiling; bounded shared workers, compressed preview cache, small frame rings, fair scheduling and adaptive quality are required.
+- Specified independent video.cache_fps (1–30; Balanced default 8) and video.cache_max_dim_px (128–1920; Balanced default 240 px max long edge), with named presets plus always-editable numeric controls. Existing live preview FPS/dimension and poster pixels remain independent.
+- Corrected the current audio source facts: one FFmpeg/WASAPI stream, EOF-based playback, current 1500 ms default hover dwell. The requested responsive target is 300 ms default, configurable 100–2000 ms, 30% gain and 100 ms fade; video remains muted.
+- Identified main-HWND-only invalidation in WM_THEMECHANGED / WM_SYSCOLORCHANGE as a strong lead for the theme repaint delay. Specified palette generation, child-dialog notification and immediate all-child redraw without relying on pointer movement.
+- Documentation-only change. No native implementation, cache encoder, settings UI or regression tests are claimed as completed. See FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md.

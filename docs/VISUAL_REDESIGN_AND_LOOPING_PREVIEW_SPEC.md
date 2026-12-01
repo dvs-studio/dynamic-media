@@ -599,3 +599,16 @@ The current five-second muted preview contract remains the default, but folder p
 - Prefer AV1 if actually available in the linked FFmpeg build, then benchmarked fallbacks. Cache has no audio stream. Preserve aspect ratio and use atomic file publication.
 - Keep progress/cancel, stale-cache detection, per-file error continuation, LRU cleanup and .Xcache ownership.
 - Detailed source audit and acceptance tests are in docs/VIDEO_PREVIEW_CACHE_AND_FOCUS_PLAYBACK_SPEC.md.
+
+
+## 2026-12-01 — Current-source addendum: focus heat zone, compressed bake controls and theme propagation
+
+This addendum supersedes older statements in this document that describe audio as visual-only or say that audio playback does not exist. Current source now contains FFmpeg/WASAPI hover audition for DM_MEDIA_AUDIO and a central theme palette/GDI cache. The separate follow-up contract is [FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md](FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md).
+
+The new gallery focus model is HOT (all visible animated-media cards) plus WARM (one complete row immediately below the viewport). Every HOT and WARM card participates in animation; no four-card active-preview ceiling is permitted. Worker concurrency remains bounded and is not an active-card count. Use compressed preview clips and small streaming frame rings rather than full five-second decoded frame arrays for every card.
+
+The user must be able to set video cache bake FPS and maximum long-edge pixel dimension numerically alongside Economy/Balanced/High presets. These are independent of live gallery FPS/dimensions and poster-thumbnail pixels. Folder baking covers every eligible video regardless of scroll position.
+
+The existing audio source is EOF-based with a current 1500 ms hover delay. The requested target is 300 ms default, configurable, one stream, 30% gain and 100 ms fade; video remains muted. The theme source currently refreshes the main HWND but needs an explicit all-child immediate redraw transaction to eliminate the mouse-movement delay.
+
+**Status:** requirements and source audit only; do not treat this addendum as implementation.

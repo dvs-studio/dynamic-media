@@ -276,3 +276,18 @@ For current audio-to-EOF hover playback, settings-panel theme propagation, round
 - Keep the existing five-second muted preview segment by default. Add distinct editable video_cache_fps (recommended default 8, range 1–30) and codec-aware compression quality settings; do not overload target_fps.
 - Prefer the most compact encoder actually available in the linked FFmpeg build (AV1 first where supported, then tested fallbacks). Do not assume optional encoders exist or download runtime codecs.
 - This is a required product change, not yet source-implemented. Update tests and status docs before claiming completion.
+
+
+## 2026-12-01 — Focus playback, audio hover, video baking and immediate theme refresh
+
+Before modifying preview scheduling, audio audition, video caching or theme propagation, read [docs/FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md](docs/FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md). It is the current consolidated source-audited contract and supersedes older conflicting descriptions of audio duration, visible-card limits and preview baking.
+
+Non-negotiable implementation rules:
+- Animate every eligible card intersecting the gallery viewport plus one complete warm row immediately below it. Do not impose a four-card active-preview ceiling.
+- Keep decode/bake worker concurrency bounded; never create one thread per card. Use streaming frame buffers and adaptive scheduling rather than retaining full five-second raw frame sets for every card.
+- Bake every eligible video in the active folder independently of scroll position into a validated compressed, muted five-second preview cache.
+- Add independent persisted video-cache FPS and maximum long-edge pixel controls alongside named presets. Do not reuse gallery.target_fps, gallery.max_preview_dim or cache.thumb_max_dim.
+- Audio hover audition is DM_MEDIA_AUDIO-only, one stream, responsive dwell, EOF-based; video remains muted.
+- Theme changes must refresh all child HWNDs/dialogs immediately. Never rely on WM_MOUSEMOVE, hover, resize or a later timer to reveal the selected palette.
+- Keep all native implementation in strict ISO C17/Win32. Update tests, defaults.ini, settings migration, diagnostics, AI_HANDOVER.md, IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md and AI_CHANGELOG.md with the source change.
+- Documentation/specification commits must not be described as feature implementation. Compile-only CI is not full test/package verification; manual UI behavior requires Windows validation.

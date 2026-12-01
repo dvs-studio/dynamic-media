@@ -28,3 +28,12 @@
 ## Verification boundary
 
 The requested verification is compile-only. A successful compile does not establish Windows visual correctness, playback-device compatibility, settings persistence on an existing profile, or interaction quality at every DPI. Those require manual Windows desktop validation and are not claimed by a compile-only check.
+
+
+## 2026-12-01 — Audio autoplay responsiveness and immediate theme refresh follow-up
+
+The current source already has a single FFmpeg/WASAPI audio service, audio-card hover dwell timer and EOF-based playback. The current saved/default dwell is 1500 ms; the requested upgrade target is 300 ms by default, configurable from 100–2000 ms. Preserve any existing explicit user value during migration. Keep one stream, 30% default gain, 100 ms fade, stop/fade on pointer exit or window deactivation, and playback to EOF. This is only for DM_MEDIA_AUDIO. Video remains muted and retains its separate five-second visual preview.
+
+The theme refresh follow-up is specified in [FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md](FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md), Section 6. In particular, the main HWND invalidation in WM_THEMECHANGED / WM_SYSCOLORCHANGE is not enough to guarantee immediate child-control repaint. Implement a central palette-generation transaction, notify open dialogs, rebuild GDI resources safely, and invalidate/redraw all child HWNDs immediately without waiting for mouse movement.
+
+The responsive 300 ms dwell and guaranteed all-child theme repaint are target changes, not claims about the currently deployed source. Validate both on Windows.

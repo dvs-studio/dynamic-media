@@ -266,3 +266,22 @@ Add a distinct Video Preview Cache group. The current target_fps remains the liv
 - Show folder bake progress, cache hits, completed/failed count, current file, cache bytes and Cancel.
 
 Changing source timestamp/size or cache FPS/dimension/codec/quality/duration invalidates only the affected cache record. Scrolling must not cancel baking. See docs/VIDEO_PREVIEW_CACHE_AND_FOCUS_PLAYBACK_SPEC.md.
+
+
+## Addendum — Independent video cache bake settings and responsive audio audition
+
+See [FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md](FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md), Sections 4, 5 and 7. Add these controls to the native Gallery & Playback / Cache settings UI:
+
+| Setting | Control | Recommended default | Validation / behavior |
+|---|---|---:|---|
+| Video cache preset | Dropdown: Economy / Balanced / High / Custom | Balanced | Preset fills FPS and max-pixel values; manual edits switch effective label to Custom |
+| Video cache FPS | Integer input, FPS | 8 FPS | 1–30; independent of gallery live target FPS |
+| Baked preview max dimension | Integer input, px | 240 px | 128–1920; maximum long edge, preserve aspect ratio, never upscale |
+| Audio autoplay on hover | Checkbox | On | DM_MEDIA_AUDIO only; videos remain muted |
+| Audio hover delay | Integer input, ms | 300 ms target | 100–2000; existing stored 1500 ms values must migrate without silently overwriting user choices |
+| Audio preview volume | Integer/slider, % | 30% | 0–100; one stream only |
+| Audio stop fade | Integer input, ms | 100 ms | 0–300 |
+
+Suggested cache presets: Economy 160 px / 6 FPS; Balanced 240 px / 8 FPS; High 480 px / 15 FPS. Keep the FPS and pixel numeric fields visible and editable; do not hide them behind Custom-only UI. Selecting a named preset repopulates both. Editing either field selects Custom while preserving the entered value.
+
+Do not repurpose gallery.target_fps, gallery.max_preview_dim or cache.thumb_max_dim. New persistent keys are video.cache_preset, video.cache_fps and video.cache_max_dim_px. Add defaults.ini, SQLite/INI load-save, validation, migration, category reset and settings round-trip tests. Theme/audio/toolbar changes must not invalidate video cache.

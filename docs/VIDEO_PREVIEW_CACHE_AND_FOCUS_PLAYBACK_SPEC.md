@@ -137,3 +137,17 @@ Validate file existence, nonzero size, container/codec probe, expected duration 
 ## Implementation boundary
 
 This document is a specification. The current source has not yet implemented persistent compressed video preview clips, a full-folder video bake queue, or custom video_cache_fps. Update source, tests, Settings UI, bookmarks, changelog and handover before marking any of these features implemented.
+
+
+## 2026-12-01 — Expanded focus heat zone, no active-card ceiling and manual bake controls
+
+The consolidated requirements now live in [FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md](FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md). This addendum is authoritative where earlier wording is less specific.
+
+- HOT: every eligible animated-media card intersecting the visible gallery viewport.
+- WARM: one complete additional gallery row immediately below the viewport. WARM cards are part of the animation experience and must animate/pre-decode at lower priority; they are not static thumbnails.
+- COLD: all cards beyond the WARM row pause and release transient decoded buffers while retaining valid persistent cache.
+- There is no four-card or other fixed active-card ceiling. The current 1–4 setting is bounded decode-worker concurrency only. Remove full-five-second raw-frame reservations as the mechanism that silently prevents later visible cards from becoming active. Use compressed cached clips, small per-card frame rings, fair shared workers and adaptive cadence/resolution.
+- Add independent video.cache_fps (1–30; recommended Balanced default 8) and video.cache_max_dim_px (128–1920; recommended default 240 px maximum long edge). Provide presets plus always-discoverable numeric FPS and pixel inputs. Preserve aspect ratio and do not upscale.
+- Continue folder-wide baking for every eligible video, including off-screen entries, regardless of scroll. Baking is not the same as live viewport playback. Use compressed five-second muted clips, atomic cache writes and source/settings fingerprint invalidation.
+
+Do not mark these upgrades implemented until the automated multi-card, one-row warm-zone, cache, settings persistence and Windows desktop tests in the consolidated spec pass.

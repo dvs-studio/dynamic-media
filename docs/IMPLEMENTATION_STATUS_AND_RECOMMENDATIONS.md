@@ -280,3 +280,25 @@ This means the current program does not persist a compressed loop-preview clip f
 - Preserve the existing five-second muted gallery preview contract by default; the cache stores that segment for every video, not a transcode of each full source file.
 
 **Status:** documentation/specification only. No Dynamic Media C source, Settings UI, FFmpeg encoder pipeline, cache schema or tests were changed in this commit. Do not mark the feature implemented until source and acceptance tests are complete.
+
+
+## 2026-12-01 — New source-audited product backlog: focus playback, baking controls and theme latency
+
+The current native source was re-inspected. This section supersedes older preview/audio descriptions where they conflict.
+
+### Existing, source-confirmed
+- Audio-card hover detection and ID_TIMER_AUDIO_DWELL are present in dm_main.c; dm_audio_preview.c provides one FFmpeg/WASAPI stream and plays to EOF. Current default hover dwell is 1500 ms.
+- Theme palette resolution and GDI cache rebuild exist. WM_THEMECHANGED / WM_SYSCOLORCHANGE refresh the main window palette and invalidate the main HWND.
+- Live gallery FPS/dimension and poster-thumbnail dimension are separate settings.
+- Gallery preview scheduling uses a 1–4 worker concurrency clamp and a decoded-memory budget. pump_visible_previews currently tests visible card geometry only.
+
+### Outstanding implementation work
+1. Implement HOT viewport + one complete WARM row below it. All HOT/WARM eligible animated-media cards must animate; no fixed four-card active-preview ceiling. Keep worker threads bounded and replace full-segment decoded frame reservations with compressed-cache streaming and small frame rings.
+2. Implement persistent compressed five-second muted preview baking for every eligible video in the folder, including off-screen files. Keep bake work independent of scrolling and below interactive playback priority.
+3. Add separate video.cache_fps (recommended default 8; 1–30) and video.cache_max_dim_px (recommended default 240; 128–1920 max long edge), with Economy/Balanced/High/Custom presets and always-editable numeric inputs. Do not reuse gallery.target_fps, gallery.max_preview_dim or cache.thumb_max_dim.
+4. Change audio hover dwell target from current 1500 ms default to 300 ms default, configurable 100–2000 ms, while preserving EOF playback, one stream, 30% default gain and 100 ms fade. Video must remain muted.
+5. Implement a central theme-generation refresh transaction that notifies open dialogs and immediately redraws all child HWNDs. The current main-window-only invalidation is a likely reason child controls can appear stale until mouse movement; trace all control subclasses/owner-draw handlers to confirm the exact cause.
+
+Detailed design, source touch points, failure handling and regression tests: [FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md](FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME_REFRESH_SPEC.md).
+
+**Status:** documentation/specification only in this update. No native C source, settings UI, encoder pipeline or tests were changed. Do not mark these five backlog items complete until source implementation, Windows CI and manual UI validation are recorded.
