@@ -468,6 +468,131 @@ int main(void) {
     DM_CHECK(!dm_gallery_input_exceeds_drag_threshold(10, 10, 12, 12, 4, 4));
     DM_CHECK(dm_gallery_input_exceeds_drag_threshold(10, 10, 15, 10, 4, 4));
 
+    /* 9. Focus Tiers (HOT/WARM/COLD), Multi-Row Unlimited Playback Queue, Warm 0.6x Pacing & Compositor */
+    DmUiLayoutParams flp = lp;
+    flp.client_w = 1320;
+    flp.client_h = 720;
+    flp.is_home_view = false;
+    flp.tile_size = DM_TILE_MEDIUM;
+    flp.item_count = 40;
+    flp.scroll_y = 0;
+    DmUiLayout flay;
+    dm_ui_compute_layout(&flp, &flay);
+    DM_CHECK(flay.cols >= 2);
+    DM_CHECK(dm_ui_card_focus_tier(&flay, 0) == DM_FOCUS_HOT);
+
+    size_t first_warm = 0;
+    size_t first_cold = 0;
+    for (size_t i = 0; i < 40; ++i) {
+        DmFocusTier t = dm_ui_card_focus_tier(&flay, i);
+        if (t == DM_FOCUS_WARM && first_warm == 0) first_warm = i;
+        if (first_warm > 0 && t == DM_FOCUS_COLD && first_cold == 0) first_cold = i;
+    }
+    DM_CHECK(first_warm >= (size_t)flay.cols);
+    DM_CHECK(first_cold > first_warm);
+    DM_CHECK(dm_ui_card_focus_tier(&flay, first_warm + (size_t)flay.cols) == DM_FOCUS_COLD);
+
+    /* Scrolling past the top rows transitions scrolled-off rows to COLD */
+    flp.scroll_y = (flay.card_h + flay.card_gap) * 2;
+    dm_ui_compute_layout(&flp, &flay);
+    DM_CHECK(dm_ui_card_focus_tier(&flay, 0) == DM_FOCUS_COLD);
+
+    /* Enqueue 12 HOT + WARM items cleanly (no 4-card cap) & COLD ignored */
+    dm_scheduler_init(&sched, 2, DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES);
+    uint64_t cold_id = 999;
+    DM_CHECK(!dm_scheduler_enqueue_tiered(&sched, 99, "C:\\dir\\cold.mp4", false, DM_FOCUS_COLD, 320, 15, &cold_id));
+    for (size_t i = 0; i < 12; ++i) {
+        char fbuf[64];
+        snprintf(fbuf, sizeof(fbuf), "C:\\dir\\clip_%02zu.mp4", i);
+        uint64_t rid = 0;
+        DmFocusTier tier = (i < 8) ? DM_FOCUS_HOT : DM_FOCUS_WARM;
+        bool is_sel = (i == 6);
+        DM_CHECK(dm_scheduler_enqueue_tiered(&sched, i, fbuf, is_sel, tier, 320, 15, &rid));
+        DM_CHECK(rid > 0);
+    }
+    DM_CHECK(sched.queue_count == 12);
+
+    /* Pop order: selected HOT (6), remaining HOT before WARM */
+    DmPreviewJob tjob;
+    DM_CHECK(dm_scheduler_pop_next(&sched, &tjob));
+    DM_CHECK(tjob.entry_index == 6);
+    dm_scheduler_release_reservation(&sched, tjob.reserved_bytes);
+    dm_scheduler_job_finished(&sched);
+
+    size_t popped_warm_at = 0;
+    for (size_t k = 1; k < 12; ++k) {
+        DM_CHECK(dm_scheduler_pop_next(&sched, &tjob));
+        if (tjob.focus_tier == DM_FOCUS_WARM && popped_warm_at == 0) {
+            popped_warm_at = k;
+        }
+        dm_scheduler_release_reservation(&sched, tjob.reserved_bytes);
+        dm_scheduler_job_finished(&sched);
+    }
+    DM_CHECK(popped_warm_at == 8);
+
+    /* Tiered playback pacing: WARM runs at ~0.6x HOT */
+    DmCardPreviewState hot_st, warm_st;
+    memset(&hot_st, 0, sizeof(hot_st));
+    memset(&warm_st, 0, sizeof(warm_st));
+    hot_st.ready = true;
+    warm_st.ready = true;
+    hot_st.media.kind = warm_st.media.kind = DM_MEDIA_GIF;
+    hot_st.media.is_animated = warm_st.media.is_animated = true;
+    hot_st.media.loop_count = warm_st.media.loop_count = 0;
+    hot_st.media.frame_count = warm_st.media.frame_count = 10;
+    hot_st.media.frames = (DmFrame *)calloc(10, sizeof(DmFrame));
+    warm_st.media.frames = (DmFrame *)calloc(10, sizeof(DmFrame));
+    for (size_t i = 0; i < 10; ++i) {
+        hot_st.media.frames[i].delay_ms = 100;
+        warm_st.media.frames[i].delay_ms = 100;
+    }
+    for (int tick = 0; tick < 5; ++tick) {
+        dm_scheduler_step_card_playback_tiered(&hot_st, 100, DM_LOOP_INFINITE, DM_FOCUS_HOT);
+        dm_scheduler_step_card_playback_tiered(&warm_st, 100, DM_LOOP_INFINITE, DM_FOCUS_WARM);
+    }
+    DM_CHECK(hot_st.current_frame_idx == 5);
+    DM_CHECK(warm_st.current_frame_idx == 3);
+    DM_CHECK(!dm_scheduler_step_card_playback_tiered(&warm_st, 100, DM_LOOP_INFINITE, DM_FOCUS_COLD));
+    free(hot_st.media.frames);
+    free(warm_st.media.frames);
+
+    /* Transparent BGRA composite onto backdrop must prevent cyan/transparent halo bleed */
+    uint8_t dirty_transparent[2 * 4] = {
+        255, 255, 0, 0,    /* Pure transparent cyan RGB=(0,255,255), alpha=0 */
+        0, 0, 255, 255     /* Opaque red RGB=(255,0,0), alpha=255 */
+    };
+    uint8_t *comp_bg = dm_composite_bgra_over_rgb(dirty_transparent, 2, 1, 0x203040u);
+    DM_CHECK(comp_bg != NULL);
+    DM_CHECK(comp_bg[2] == 0x20 && comp_bg[1] == 0x30 && comp_bg[0] == 0x40 && comp_bg[3] == 255);
+    DM_CHECK(comp_bg[6] == 255 && comp_bg[5] == 0 && comp_bg[4] == 0 && comp_bg[7] == 255);
+    free(comp_bg);
+
+    /* 10. Audio delay v2 migration, video cache presets, & new v1.x setting keys */
+    MockStore adv_store;
+    memset(&adv_store, 0, sizeof(adv_store));
+    adv_store.pairs[adv_store.count++] = (MockKvPair){ "audio.hover_delay_ms", "1500" };
+    adv_store.pairs[adv_store.count++] = (MockKvPair){ "video.cache_preset", "economy" };
+    adv_store.pairs[adv_store.count++] = (MockKvPair){ "navigation.show_other_files", "1" };
+    adv_store.pairs[adv_store.count++] = (MockKvPair){ "models.thumb_size_px", "768" };
+    adv_store.pairs[adv_store.count++] = (MockKvPair){ "integrations.djv_sequence_fps", "60" };
+    DM_CHECK(dm_settings_load_all(&s, NULL, mock_get_fn, &adv_store));
+    DM_CHECK(s.audio_hover_delay_ms == 300); /* legacy 1500ms migrated cleanly to 300ms */
+    DM_CHECK(s.video_cache_preset == DM_VCACHE_ECONOMY);
+    DM_CHECK(s.show_other_files == true);
+    DM_CHECK(s.models_thumb_size_px == 768);
+    DM_CHECK(s.djv_sequence_fps == 60);
+
+    adv_store.pairs[adv_store.count++] = (MockKvPair){ "settings.audio_delay_v2", "1" };
+    DM_CHECK(dm_settings_load_all(&s, NULL, mock_get_fn, &adv_store));
+    DM_CHECK(s.audio_hover_delay_ms == 1500); /* explicit v2 override honored */
+
+    dm_settings_apply_video_cache_preset(&s, DM_VCACHE_ECONOMY);
+    DM_CHECK(s.video_cache_fps == 6 && s.video_cache_max_dim_px == 160);
+    dm_settings_apply_video_cache_preset(&s, DM_VCACHE_BALANCED);
+    DM_CHECK(s.video_cache_fps == 8 && s.video_cache_max_dim_px == 240);
+    dm_settings_apply_video_cache_preset(&s, DM_VCACHE_HIGH);
+    DM_CHECK(s.video_cache_fps == 15 && s.video_cache_max_dim_px == 480);
+
     printf("test_settings_and_layout: PASSED\n");
     return 0;
 }

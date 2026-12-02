@@ -8,6 +8,7 @@
 #include "dm_shell_actions.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define DM_CHECK(cond)                                                          \
@@ -245,11 +246,13 @@ int main(void) {
     DM_CHECK(strstr(cmdline, "-search ") != NULL);
     DM_CHECK(strstr(cmdline, "hero") != NULL);
 
-    /* 6. Inbound Drag-and-Drop Zone Routing & Outbound Drag / Shell Safety */
+    /* 6. Inbound Drag-and-Drop Zone Routing, Context Copy/Move & Outbound Drag / Shell Safety */
     DmDroppedPathItem drop_folder = { "C:\\Projects\\Renders", true };
     DmDropPlan plan;
+    memset(&plan, 0, sizeof(plan));
     DM_CHECK(dm_dragdrop_classify_paths(DM_DROP_ZONE_GALLERY, &drop_folder, 1, &plan));
     DM_CHECK(plan.action == DM_DROP_ACTION_NAV_FOLDER);
+    dm_drop_plan_free(&plan);
 
     DmDroppedPathItem drop_bookmarks[2] = {
         { "C:\\Projects\\Renders", true },
@@ -257,10 +260,12 @@ int main(void) {
     };
     DM_CHECK(dm_dragdrop_classify_paths(DM_DROP_ZONE_BOOKMARKS, drop_bookmarks, 2, &plan));
     DM_CHECK(plan.action == DM_DROP_ACTION_ADD_BOOKMARKS && plan.select_count == 2);
+    dm_drop_plan_free(&plan);
 
     DmDroppedPathItem drop_bm_file = { "C:\\Projects\\clip.mp4", false };
     DM_CHECK(!dm_dragdrop_classify_paths(DM_DROP_ZONE_BOOKMARKS, &drop_bm_file, 1, &plan));
     DM_CHECK(plan.action == DM_DROP_ACTION_REJECTED);
+    dm_drop_plan_free(&plan);
 
     DmDroppedPathItem drop_same_parent[2] = {
         { "C:\\Projects\\a.mp4", false },
@@ -268,6 +273,7 @@ int main(void) {
     };
     DM_CHECK(dm_dragdrop_classify_paths(DM_DROP_ZONE_GALLERY, drop_same_parent, 2, &plan));
     DM_CHECK(plan.action == DM_DROP_ACTION_OPEN_FILE_AND_SELECT && plan.select_count == 2);
+    dm_drop_plan_free(&plan);
 
     DmDroppedPathItem drop_mixed_parent[2] = {
         { "C:\\Projects\\A\\a.mp4", false },
@@ -275,10 +281,79 @@ int main(void) {
     };
     DM_CHECK(!dm_dragdrop_classify_paths(DM_DROP_ZONE_GALLERY, drop_mixed_parent, 2, &plan));
     DM_CHECK(plan.action == DM_DROP_ACTION_REJECTED);
+    dm_drop_plan_free(&plan);
 
-    /* Exceeding DM_MAX_DROP_ITEMS (256) rejected safely */
-    DM_CHECK(!dm_dragdrop_classify_paths(DM_DROP_ZONE_GALLERY, drop_same_parent, DM_MAX_DROP_ITEMS + 1, &plan));
+    /* Large multi-file batch (>300 items) handled dynamically without artificial 256 cap */
+    DmDroppedPathItem *large_batch = (DmDroppedPathItem *)calloc(320, sizeof(DmDroppedPathItem));
+    DM_CHECK(large_batch != NULL);
+    for (size_t i = 0; i < 320; ++i) {
+        snprintf(large_batch[i].path, sizeof(large_batch[i].path), "C:\\Projects\\shot_%04zu.png", i);
+        large_batch[i].is_dir = false;
+    }
+    DM_CHECK(dm_dragdrop_classify_paths(DM_DROP_ZONE_GALLERY, large_batch, 320, &plan));
+    DM_CHECK(plan.action == DM_DROP_ACTION_OPEN_FILE_AND_SELECT && plan.select_count == 320);
+    dm_drop_plan_free(&plan);
+
+    /* Transfer context: Copy vs Move, mixed parents, self-drop safety, .Xcache skip */
+    DmDropContext xfer_ctx;
+    memset(&xfer_ctx, 0, sizeof(xfer_ctx));
+    xfer_ctx.zone = DM_DROP_ZONE_GALLERY;
+    dm_copy_str(xfer_ctx.dest_folder, sizeof(xfer_ctx.dest_folder), "C:\\Target");
+    xfer_ctx.dest_is_folder = true;
+    xfer_ctx.source_allows_copy = true;
+    xfer_ctx.source_allows_move = true;
+
+    DM_CHECK(dm_dragdrop_classify_with_context(&xfer_ctx, drop_mixed_parent, 2, &plan));
+    DM_CHECK(plan.action == DM_DROP_ACTION_COPY_FILES);
+    DM_CHECK(plan.ole_effect == DM_OLE_EFFECT_COPY);
+    DM_CHECK(plan.select_count == 2);
+    dm_drop_plan_free(&plan);
+
+    xfer_ctx.shift_move_requested = true;
+    DM_CHECK(dm_dragdrop_classify_with_context(&xfer_ctx, large_batch, 320, &plan));
+    DM_CHECK(plan.action == DM_DROP_ACTION_MOVE_FILES);
+    DM_CHECK(plan.ole_effect == DM_OLE_EFFECT_MOVE);
+    DM_CHECK(plan.select_count == 320);
+    dm_drop_plan_free(&plan);
+    free(large_batch);
+
+    /* Dropping a folder into itself or a subfolder must be rejected */
+    DM_CHECK(dm_path_is_same_or_descendant("C:\\Projects\\Src", "C:\\Projects\\Src\\Nested"));
+    dm_copy_str(xfer_ctx.dest_folder, sizeof(xfer_ctx.dest_folder), "C:\\Projects\\Src\\Nested");
+    DmDroppedPathItem self_folder = { "C:\\Projects\\Src", true };
+    DM_CHECK(!dm_dragdrop_classify_with_context(&xfer_ctx, &self_folder, 1, &plan));
     DM_CHECK(plan.action == DM_DROP_ACTION_REJECTED);
+    dm_drop_plan_free(&plan);
+
+    /* Same-folder move into current folder must be rejected */
+    dm_copy_str(xfer_ctx.dest_folder, sizeof(xfer_ctx.dest_folder), "C:\\Projects");
+    xfer_ctx.shift_move_requested = true;
+    DM_CHECK(!dm_dragdrop_classify_with_context(&xfer_ctx, drop_same_parent, 2, &plan));
+    DM_CHECK(plan.action == DM_DROP_ACTION_REJECTED);
+    dm_drop_plan_free(&plan);
+
+    /* .Xcache entries skipped cleanly while keeping valid files */
+    dm_copy_str(xfer_ctx.dest_folder, sizeof(xfer_ctx.dest_folder), "C:\\Target");
+    xfer_ctx.shift_move_requested = false;
+    DmDroppedPathItem with_cache[2] = {
+        { "C:\\Projects\\a.mp4", false },
+        { "C:\\Projects\\.Xcache\\thumbs\\abc.dmthumb", false }
+    };
+    DM_CHECK(dm_dragdrop_classify_with_context(&xfer_ctx, with_cache, 2, &plan));
+    DM_CHECK(plan.select_count == 1 && plan.skipped_cache_count == 1);
+    dm_drop_plan_free(&plan);
+
+    /* Exceeding DM_SAFE_MAX_DROP_ITEMS (65535) rejected safely */
+    DM_CHECK(!dm_dragdrop_classify_paths(DM_DROP_ZONE_GALLERY, drop_same_parent, DM_SAFE_MAX_DROP_ITEMS + 1u, &plan));
+    DM_CHECK(plan.action == DM_DROP_ACTION_REJECTED);
+    dm_drop_plan_free(&plan);
+
+    /* Conflict auto-rename helper */
+    char uniq[DM_MAX_PATH];
+    DM_CHECK(dm_transfer_make_unique_name("shot.mp4", false, 1, uniq, sizeof(uniq)));
+    DM_CHECK(strcmp(uniq, "shot (1).mp4") == 0);
+    DM_CHECK(dm_transfer_make_unique_name("Renders", true, 2, uniq, sizeof(uniq)));
+    DM_CHECK(strcmp(uniq, "Renders (2)") == 0);
 
     /* Cache-internal paths blocked from outbound drag & Explorer reveal */
     DM_CHECK(dm_shell_is_cache_internal_path("C:\\Media\\.Xcache\\thumbs\\abc.dmthumb"));

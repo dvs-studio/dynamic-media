@@ -75,4 +75,16 @@ The `ffmpeg` vcpkg feature list includes `zlib` alongside `avcodec`, `avformat`,
 
 ## Image sequence video export
 
-FFmpeg is already a native dependency for decode/probe; this does not prove that desired encoders/muxers are enabled. Read [IMAGE_SEQUENCE_TO_VIDEO_SPEC.md](IMAGE_SEQUENCE_TO_VIDEO_SPEC.md) before adding a right-click sequence-to-video command. Audit the actual vcpkg FFmpeg feature set and runtime encoder/muxer availability. Keep encoding off the UI thread, with progress, cancellation, temporary output, validation and safe finalization.
+FFmpeg is already a native dependency for decode/probe; in-process sequence encoding uses linked `libavformat`, `libavcodec`, `libswscale`, and `libswresample` with runtime capability probing (`dm_seq_probe_capabilities`) so only actually available muxers/encoders are offered. Encoding runs off the UI thread with `.Xcache/jobs` atomic staging and post-encode decode verification (`dm_seq_verify_output`).
+
+## 3D Model Thumbnails, Shell Provider & Additional System Libraries (2026-12-02)
+
+- **Vendored pure-C parsers (`third_party/`)**:
+  - `third_party/cgltf/cgltf.h` (v1.15, MIT license): parses `.glb` and `.gltf` 2.0 scenes with strict asset URI path-containment (`dm_model_is_uri_safe`) and bounded geometry caps (`DM_MODEL_MAX_VERTICES`, `DM_MODEL_MAX_TRIANGLES`, `DM_MODEL_MAX_FILE_BYTES`).
+  - `third_party/ufbx/ufbx.c/.h` (MIT / Unlicense): compiled as strict ISO C17 inside `dm_core` (with target-local warning suppression `-w` / `/w` on `ufbx.c` only) to parse `.fbx` and `.obj` meshes for CPU studio rasterization into cached `.xpng` thumbnails (`dm_model_thumb.c`).
+- **Additional Win32 system libraries**:
+  - `dwmapi`, `uxtheme` — documented DWM Solid/Mica/Acrylic/Tinted window attributes and Win32 visual styles.
+  - `avrt` — MMCSS audio preview thread scheduling (`dm_audio_preview.c`).
+  - `uuid` — COM GUID definitions for `IDropTarget`, `IDataObject`, `IThumbnailProvider`, and `IInitializeWithStream`.
+  - `DynamicMediaThumbProvider.dll` (`native/src/dm_thumb_provider.c` + `.def`) additionally links `PNG::PNG`, `shlwapi`, `ole32`, `propsys`, and `uuid` and is installed beside `DynamicMedia.exe` in the portable package for optional HKCU-scoped Explorer `.xpng` thumbnail previews.
+- **Install docs list (`CMakeLists.txt`)**: keeps the 8 runtime-packaged docs (`DESKTOP_REDESIGN_IMPLEMENTATION.md`, `SETTINGS_MENU_SPEC.md`, `WORKFLOW_UPDATE_REQUEST.md`, `GUI_RETOUCHING.md`, `AI_HANDOVER.md`, `BUILD_AND_RELEASE.md`, `DEPENDENCIES.md`, `VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md`) synchronized alongside `resources/` and `DynamicMediaThumbProvider.dll`.

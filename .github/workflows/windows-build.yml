@@ -168,6 +168,11 @@ jobs:
             throw "DynamicMedia.exe was not found in the release package."
           }
 
+          $thumbDll = Join-Path "${{ github.workspace }}\package" "DynamicMediaThumbProvider.dll"
+          if (-not (Test-Path $thumbDll)) {
+            throw "DynamicMediaThumbProvider.dll was not found in the release package."
+          }
+
           $defaultsIni = Join-Path "${{ github.workspace }}\package" "resources\defaults.ini"
           if (-not (Test-Path $defaultsIni)) {
             throw "resources\defaults.ini was not installed in the release package."

@@ -1,4 +1,5 @@
 #include "dm_paths.h"
+#include "dm_shell_thumbs.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -236,6 +237,36 @@ int main(void) {
     DM_CHECK(dm_make_thumb_filename("C:/Assets/Hero.png", thumb_b, sizeof(thumb_b)));
     DM_CHECK(strcmp(thumb_a, thumb_b) == 0);
     DM_CHECK(strstr(thumb_a, ".dmthumb") != NULL);
+
+    /* 3D model extensions & dm_classify_file_kind (Other Files mode vs Media-only) */
+    static const char *const kModelFiles[] = { "prop.glb", "scene.glTF", "rig.FBX", "mesh.obj" };
+    for (size_t i = 0; i < sizeof(kModelFiles) / sizeof(kModelFiles[0]); ++i) {
+        DM_CHECK(dm_is_model_ext(kModelFiles[i]));
+        DM_CHECK(dm_detect_media_kind(kModelFiles[i]) == DM_MEDIA_MODEL);
+        DM_CHECK(dm_classify_file_kind(kModelFiles[i], false) == DM_MEDIA_MODEL);
+        DM_CHECK(dm_classify_file_kind(kModelFiles[i], true) == DM_MEDIA_MODEL);
+    }
+    DM_CHECK(dm_is_model_kind(DM_MEDIA_MODEL));
+    DM_CHECK(!dm_is_animatable_kind(DM_MEDIA_MODEL));
+    DM_CHECK(!dm_is_still_image_kind(DM_MEDIA_MODEL));
+    DM_CHECK(strcmp(dm_media_kind_label(DM_MEDIA_MODEL), "3D") == 0);
+
+    DM_CHECK(dm_classify_file_kind("notes.txt", false) == DM_MEDIA_UNKNOWN);
+    DM_CHECK(dm_classify_file_kind("notes.txt", true) == DM_MEDIA_OTHER);
+    DM_CHECK(dm_classify_file_kind("archive.zip", true) == DM_MEDIA_OTHER);
+    DM_CHECK(dm_classify_file_kind("Thumbs.db", true) == DM_MEDIA_UNKNOWN);
+    DM_CHECK(dm_classify_file_kind("desktop.ini", true) == DM_MEDIA_UNKNOWN);
+    DM_CHECK(dm_classify_file_kind(".Xcache", true) == DM_MEDIA_UNKNOWN);
+    DM_CHECK(dm_is_other_kind(DM_MEDIA_OTHER));
+    DM_CHECK(strcmp(dm_media_kind_label(DM_MEDIA_OTHER), "OTHER") == 0);
+
+    char ext_lbl[16];
+    dm_shell_extract_extension_label("C:\\Assets\\hero.glb", ext_lbl, sizeof(ext_lbl));
+    DM_CHECK(strcmp(ext_lbl, "GLB") == 0);
+    dm_shell_extract_extension_label("C:\\Assets\\README", ext_lbl, sizeof(ext_lbl));
+    DM_CHECK(strcmp(ext_lbl, "FILE") == 0);
+    dm_shell_extract_extension_label("C:\\Assets\\spec.tar.gz", ext_lbl, sizeof(ext_lbl));
+    DM_CHECK(strcmp(ext_lbl, "GZ") == 0);
 
     printf("test_paths_and_formats: PASSED\n");
     return 0;

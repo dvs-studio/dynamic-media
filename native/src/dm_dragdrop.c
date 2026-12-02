@@ -254,7 +254,7 @@ bool dm_dragdrop_classify_with_context(
         out_plan->action = want_move ? DM_DROP_ACTION_MOVE_FILES : DM_DROP_ACTION_COPY_FILES;
         out_plan->ole_effect = want_move ? DM_OLE_EFFECT_MOVE : DM_OLE_EFFECT_COPY;
         snprintf(out_plan->status_note, sizeof(out_plan->status_note),
-                 "%s %zu item(s) to %s",
+                 "%s %zu item(s) to %.110s",
                  want_move ? "Move" : "Copy",
                  valid_n,
                  norm_dest);

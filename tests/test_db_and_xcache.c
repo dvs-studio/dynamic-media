@@ -180,6 +180,83 @@ int main(void) {
     DM_CHECK(dm_db_get_setting(db, "last_view", setting_val, sizeof(setting_val)));
     DM_CHECK(strcmp(setting_val, "home") == 0);
 
+    /* Video preview cache DB CRUD, freshness & LRU eviction */
+    DmVideoPreviewRecord vp1;
+    memset(&vp1, 0, sizeof(vp1));
+    dm_copy_str(vp1.source_path, sizeof(vp1.source_path), "C:\\Projects\\clip1.mp4");
+    vp1.source_mtime = 2000;
+    vp1.source_size = 50000;
+    dm_copy_str(vp1.cache_file, sizeof(vp1.cache_file), "clip1.mkv");
+    vp1.cache_version = DM_VIDEO_CACHE_VERSION;
+    vp1.duration_ms = 5000;
+    vp1.cache_fps = 8;
+    vp1.max_dim_px = 240;
+    vp1.out_width = 240;
+    vp1.out_height = 136;
+    dm_copy_str(vp1.codec, sizeof(vp1.codec), "h264");
+    dm_copy_str(vp1.encoder, sizeof(vp1.encoder), "libx264");
+    vp1.cache_bytes = 120000;
+    vp1.last_accessed_at = 100;
+    DM_CHECK(dm_db_upsert_video_preview(db, &vp1));
+
+    DmVideoPreviewRecord vp2 = vp1;
+    dm_copy_str(vp2.source_path, sizeof(vp2.source_path), "C:\\Projects\\clip2.mp4");
+    dm_copy_str(vp2.cache_file, sizeof(vp2.cache_file), "clip2.mkv");
+    vp2.last_accessed_at = 500;
+    DM_CHECK(dm_db_upsert_video_preview(db, &vp2));
+
+    DmVideoPreviewRecord vp_loaded;
+    bool vp_found = false;
+    DM_CHECK(dm_db_get_video_preview(db, "C:\\Projects\\clip1.mp4", &vp_loaded, &vp_found));
+    DM_CHECK(vp_found);
+    DM_CHECK(dm_db_is_video_preview_fresh(&vp_loaded, 2000, 50000, 8, 240, "h264"));
+    DM_CHECK(!dm_db_is_video_preview_fresh(&vp_loaded, 2001, 50000, 8, 240, "h264"));
+    DM_CHECK(!dm_db_is_video_preview_fresh(&vp_loaded, 2000, 50000, 12, 240, "h264"));
+
+    int64_t vp_cnt = 0, vp_bytes = 0;
+    DM_CHECK(dm_db_get_video_cache_stats(db, &vp_cnt, &vp_bytes));
+    DM_CHECK(vp_cnt == 2 && vp_bytes == 240000);
+    DM_CHECK(dm_db_prune_video_previews_lru(db, 150000, NULL));
+    DM_CHECK(dm_db_get_video_cache_stats(db, &vp_cnt, &vp_bytes));
+    DM_CHECK(vp_cnt == 1);
+    DM_CHECK(dm_db_get_video_preview(db, "C:\\Projects\\clip1.mp4", &vp_loaded, &vp_found) && !vp_found);
+    DM_CHECK(dm_db_get_video_preview(db, "C:\\Projects\\clip2.mp4", &vp_loaded, &vp_found) && vp_found);
+    DM_CHECK(dm_db_clear_all_video_previews(db, NULL));
+
+    /* 3D model_thumbs CRUD & custom override preservation across non-override clear */
+    DmModelThumbRecord mt_auto;
+    memset(&mt_auto, 0, sizeof(mt_auto));
+    dm_copy_str(mt_auto.source_path, sizeof(mt_auto.source_path), "C:\\Projects\\prop.glb");
+    mt_auto.source_mtime = 1000;
+    mt_auto.source_size = 4096;
+    dm_copy_str(mt_auto.cache_file, sizeof(mt_auto.cache_file), "prop_auto.xpng");
+    mt_auto.parser_ver = DM_MODEL_THUMB_VERSION;
+    mt_auto.renderer_ver = DM_MODEL_THUMB_VERSION;
+    mt_auto.width = 512;
+    mt_auto.height = 512;
+    mt_auto.user_override = false;
+    mt_auto.bg_style = 0;
+    mt_auto.cache_bytes = 8192;
+    DM_CHECK(dm_db_upsert_model_thumb(db, &mt_auto));
+
+    DmModelThumbRecord mt_ovr = mt_auto;
+    dm_copy_str(mt_ovr.source_path, sizeof(mt_ovr.source_path), "C:\\Projects\\hero.fbx");
+    dm_copy_str(mt_ovr.cache_file, sizeof(mt_ovr.cache_file), "hero_ovr.xpng");
+    mt_ovr.user_override = true;
+    DM_CHECK(dm_db_upsert_model_thumb(db, &mt_ovr));
+
+    DmModelThumbRecord mt_loaded;
+    bool mt_found = false;
+    DM_CHECK(dm_db_get_model_thumb(db, "C:\\Projects\\prop.glb", &mt_loaded, &mt_found) && mt_found);
+    DM_CHECK(dm_db_is_model_thumb_fresh(&mt_loaded, 1000, 4096, 512, 0));
+    DM_CHECK(!dm_db_is_model_thumb_fresh(&mt_loaded, 1001, 4096, 512, 0));
+
+    DM_CHECK(dm_db_clear_model_thumbs_non_override(db, NULL));
+    DM_CHECK(dm_db_get_model_thumb(db, "C:\\Projects\\prop.glb", &mt_loaded, &mt_found) && !mt_found);
+    DM_CHECK(dm_db_get_model_thumb(db, "C:\\Projects\\hero.fbx", &mt_loaded, &mt_found) && mt_found && mt_loaded.user_override);
+    DM_CHECK(dm_db_reset_model_override(db, "C:\\Projects\\hero.fbx"));
+    DM_CHECK(dm_db_get_model_thumb(db, "C:\\Projects\\hero.fbx", &mt_loaded, &mt_found) && !mt_found);
+
     dm_db_close(db);
     printf("test_db_and_xcache: PASSED\n");
     return 0;

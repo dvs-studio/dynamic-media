@@ -39,4 +39,22 @@ uint8_t *dm_resample_bgra_auto(
     int32_t dh
 );
 
+/* Composites straight-alpha BGRA pixels onto an opaque 0xRRGGBB canvas backdrop. */
+uint8_t *dm_composite_bgra_over_rgb(
+    const uint8_t *src_bgra,
+    int32_t w,
+    int32_t h,
+    uint32_t rgb_backdrop
+);
+
+/* Composites straight-alpha BGRA pixels onto a deterministic checkerboard backdrop. */
+uint8_t *dm_composite_bgra_over_checkerboard(
+    const uint8_t *src_bgra,
+    int32_t w,
+    int32_t h,
+    int32_t cell_px,
+    uint32_t rgb_a,
+    uint32_t rgb_b
+);
+
 #endif /* DM_RESAMPLER_H */

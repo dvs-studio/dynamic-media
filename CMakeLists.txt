@@ -34,18 +34,25 @@ add_library(dm_core STATIC
     native/src/dm_dragdrop.c
     native/src/dm_drag_source.c
     native/src/dm_shell_actions.c
+    native/src/dm_shell_thumbs.c
+    native/src/dm_video_cache.c
+    native/src/dm_model_thumb.c
+    native/src/dm_seq_export.c
     native/src/dm_gallery_input.c
     native/src/dm_db.c
     native/src/dm_decoder.c
     native/src/dm_watcher.c
     native/src/dm_shell.c
     native/src/dm_dialogs.c
+    third_party/ufbx/ufbx.c
 )
 
 target_compile_features(dm_core PUBLIC c_std_17)
 target_include_directories(dm_core
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/native/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cgltf"
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ufbx"
         ${FFMPEG_INCLUDE_DIRS}
 )
 
@@ -82,10 +89,16 @@ if(WIN32)
     )
 endif()
 
+if(NOT WIN32)
+    target_link_libraries(dm_core PUBLIC m)
+endif()
+
 if(MSVC)
     target_compile_options(dm_core PRIVATE $<$<COMPILE_LANGUAGE:C>:/W4 /utf-8 /std:c17>)
+    set_source_files_properties(third_party/ufbx/ufbx.c PROPERTIES COMPILE_OPTIONS "/w;/std:c17")
 else()
     target_compile_options(dm_core PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
+    set_source_files_properties(third_party/ufbx/ufbx.c PROPERTIES COMPILE_OPTIONS "-w")
 endif()
 
 # Main Windows GUI executable target
@@ -114,6 +127,38 @@ if(MSVC)
     target_compile_options(DynamicMedia PRIVATE $<$<COMPILE_LANGUAGE:C>:/W4 /utf-8 /std:c17>)
 else()
     target_compile_options(DynamicMedia PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
+endif()
+
+# Optional Windows Explorer 3D .xpng COM Thumbnail Provider DLL (strict ISO C17)
+if(WIN32)
+    add_library(DynamicMediaThumbProvider SHARED
+        native/src/dm_thumb_provider.c
+        native/src/dm_thumb_provider.def
+    )
+    set_target_properties(DynamicMediaThumbProvider PROPERTIES
+        OUTPUT_NAME "DynamicMediaThumbProvider"
+        PREFIX ""
+        C_STANDARD 17
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_link_libraries(DynamicMediaThumbProvider PRIVATE
+        PNG::PNG
+        shlwapi
+        ole32
+        propsys
+        uuid
+    )
+    target_compile_definitions(DynamicMediaThumbProvider PRIVATE
+        UNICODE
+        _UNICODE
+        _CRT_SECURE_NO_WARNINGS
+    )
+    if(MSVC)
+        target_compile_options(DynamicMediaThumbProvider PRIVATE $<$<COMPILE_LANGUAGE:C>:/W4 /utf-8 /std:c17>)
+    else()
+        target_compile_options(DynamicMediaThumbProvider PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
+    endif()
 endif()
 
 # Automated CTest suite
@@ -187,6 +232,11 @@ endif()
 install(TARGETS DynamicMedia
     RUNTIME DESTINATION .
 )
+if(WIN32)
+    install(TARGETS DynamicMediaThumbProvider
+        RUNTIME DESTINATION .
+    )
+endif()
 
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/defaults.ini"

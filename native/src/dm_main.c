@@ -11,11 +11,13 @@
 #include "dm_gallery_input.h"
 #include "dm_icons.h"
 #include "dm_integrations.h"
+#include "dm_model_thumb.h"
 #include "dm_navigation.h"
 #include "dm_paths.h"
 #include "dm_preview_scheduler.h"
 #include "dm_quicklook.h"
 #include "dm_resampler.h"
+#include "dm_seq_export.h"
 #include "dm_settings.h"
 #include "dm_shell.h"
 #include "dm_shell_actions.h"
@@ -25,6 +27,7 @@
 #include "dm_theme.h"
 #include "dm_types.h"
 #include "dm_ui_layout.h"
+#include "dm_video_cache.h"
 #include "dm_watcher.h"
 
 #include <gif_lib.h>
@@ -52,10 +55,12 @@
 #define WM_DM_THUMB_READY       (WM_APP + 1)
 #define WM_DM_FILE_CHANGED      (WM_APP + 2)
 #define WM_DM_PREVIEW_READY     (WM_APP + 3)
-#define WM_DM_STILL_READY       (WM_APP + 4)
-#define WM_DM_TRANSFER_PROGRESS (WM_APP + 11)
-#define WM_DM_TRANSFER_CONFLICT (WM_APP + 12)
-#define WM_DM_TRANSFER_DONE     (WM_APP + 13)
+#define WM_DM_STILL_READY          (WM_APP + 4)
+#define WM_DM_TRANSFER_PROGRESS    (WM_APP + 11)
+#define WM_DM_TRANSFER_CONFLICT    (WM_APP + 12)
+#define WM_DM_TRANSFER_DONE        (WM_APP + 13)
+#define WM_DM_VIDEO_BAKE_PROGRESS  (WM_APP + 14)
+#define WM_DM_VIDEO_BAKE_DONE      (WM_APP + 15)
 
 #define ID_TIMER_GALLERY     2002
 #define ID_TIMER_AUDIO_DWELL 2003
@@ -99,9 +104,12 @@ enum {
     IDM_CTX_DJV          = 5502,
     IDM_CTX_EVERYTHING   = 5503,
     IDM_CTX_BOOKMARK_DIR = 5504,
-    IDM_CTX_TOGGLE_PAUSE = 5505,
-    IDM_CTX_CYCLE_LOOP   = 5506,
-    IDM_CTX_DJV_SEQUENCE = 5507
+    IDM_CTX_TOGGLE_PAUSE    = 5505,
+    IDM_CTX_CYCLE_LOOP      = 5506,
+    IDM_CTX_DJV_SEQUENCE    = 5507,
+    IDM_CTX_MODEL_CUSTOM    = 5508,
+    IDM_CTX_MODEL_RESET     = 5509,
+    IDM_CTX_RENDER_SEQUENCE = 5510
 };
 
 #define DM_WND_CLASS L"DynamicMediaMainWindowClass"
@@ -240,6 +248,18 @@ typedef struct DmAppState {
     size_t prep_total;
     size_t prep_done;
 
+    /* Folder-wide Compressed Video Preview Cache Baker (independent of viewport scroll) */
+    volatile LONG vp_generation;
+    volatile LONG vp_cancel_flag;
+    size_t vp_total;
+    size_t vp_done;
+    size_t vp_hits;
+    size_t vp_failed;
+    char vp_current_file[DM_MAX_NAME];
+    char vp_active_encoder[64];
+    DmRect vp_cancel_rect;
+    bool vp_running;
+
     DmCacheStats cache_stats;
     char status_text[512];
     bool quicklook_prompt_banner;
@@ -252,13 +272,49 @@ typedef struct DmThumbTaskArgs {
     bool retain_posters;
     bool use_folder_xcache;
     bool use_shell_other_thumbs;
+    DmSettings settings;
     char xcache_root[DM_MAX_PATH];
 } DmThumbTaskArgs;
 
 typedef struct DmPreviewTaskArgs {
     DmAppState *app;
     DmPreviewJob job;
+    char decode_source_path[DM_MAX_PATH];
+    bool using_baked_clip;
 } DmPreviewTaskArgs;
+
+typedef struct DmVideoBakeItem {
+    size_t entry_index;
+    char file_path[DM_MAX_PATH];
+    char file_name[DM_MAX_NAME];
+    int64_t mtime;
+    int64_t file_size;
+    bool is_selected;
+} DmVideoBakeItem;
+
+typedef struct DmVideoBakeTaskArgs {
+    DmAppState *app;
+    LONG vp_gen;
+    DmSettings settings;
+    char xcache_root[DM_MAX_PATH];
+    DmVideoBakeItem *items;
+    size_t item_count;
+} DmVideoBakeTaskArgs;
+
+typedef struct DmVideoBakeMsg {
+    LONG vp_gen;
+    size_t entry_index;
+    size_t total;
+    size_t done;
+    size_t hits;
+    size_t failed;
+    bool encoded_ok;
+    bool cancelled;
+    char source_path[DM_MAX_PATH];
+    char cache_full_path[DM_MAX_PATH];
+    char current_file[DM_MAX_NAME];
+    char active_encoder[64];
+} DmVideoBakeMsg;
 
 typedef struct DmPreviewResultMsg {
     uint64_t folder_generation;
@@ -813,6 +869,10 @@ static DWORD WINAPI preview_worker_proc(LPVOID param) {
     DmPreviewTaskArgs *args = (DmPreviewTaskArgs *)param;
     DmAppState *app = args->app;
     DmPreviewJob job = args->job;
+    char decode_path[DM_MAX_PATH];
+    dm_copy_str(decode_path, sizeof(decode_path),
+                args->decode_source_path[0] ? args->decode_source_path : job.file_path);
+    bool used_baked = args->using_baked_clip;
     free(args);
 
     DmPreviewResultMsg *res = (DmPreviewResultMsg *)calloc(1, sizeof(DmPreviewResultMsg));
@@ -824,13 +884,32 @@ static DWORD WINAPI preview_worker_proc(LPVOID param) {
         dm_copy_str(res->file_path, sizeof(res->file_path), job.file_path);
 
         if ((uint64_t)InterlockedCompareExchange(&app->folder_generation, 0, 0) == job.folder_generation) {
-            res->success = dm_decode_gallery_preview(
-                job.file_path,
-                job.max_dim,
-                job.target_fps,
-                DM_GALLERY_PREVIEW_MAX_MS,
-                &res->media
-            );
+            if (used_baked) {
+                res->success = dm_decode_gallery_preview(
+                    decode_path,
+                    job.max_dim,
+                    job.target_fps,
+                    DM_GALLERY_PREVIEW_MAX_MS,
+                    &res->media
+                );
+                if (!res->success) {
+                    res->success = dm_decode_gallery_preview(
+                        job.file_path,
+                        job.max_dim,
+                        job.target_fps,
+                        DM_GALLERY_PREVIEW_MAX_MS,
+                        &res->media
+                    );
+                }
+            } else {
+                res->success = dm_decode_gallery_preview(
+                    decode_path,
+                    job.max_dim,
+                    job.target_fps,
+                    DM_GALLERY_PREVIEW_MAX_MS,
+                    &res->media
+                );
+            }
         }
 
         if (!PostMessageW(app->hwnd, WM_DM_PREVIEW_READY, 0, (LPARAM)res)) {
@@ -841,6 +920,189 @@ static DWORD WINAPI preview_worker_proc(LPVOID param) {
 
     InterlockedDecrement(&app->active_workers);
     return 0;
+}
+
+typedef struct DmBakedSpawnItem {
+    DmPreviewJob job;
+    char decode_path[DM_MAX_PATH];
+    bool using_baked;
+} DmBakedSpawnItem;
+
+typedef struct DmBakeCancelCtx {
+    DmAppState *app;
+    LONG vp_gen;
+} DmBakeCancelCtx;
+
+static bool video_bake_should_cancel(void *user) {
+    DmBakeCancelCtx *ctx = (DmBakeCancelCtx *)user;
+    if (!ctx || !ctx->app) return true;
+    if (InterlockedCompareExchange(&ctx->app->vp_cancel_flag, 0, 0) != 0) return true;
+    if (InterlockedCompareExchange(&ctx->app->vp_generation, 0, 0) != ctx->vp_gen) return true;
+    return false;
+}
+
+static DWORD WINAPI video_bake_worker_proc(LPVOID param) {
+    DmVideoBakeTaskArgs *args = (DmVideoBakeTaskArgs *)param;
+    DmAppState *app = args->app;
+    LONG gen = args->vp_gen;
+
+    DmDatabase *vdb = NULL;
+    bool opened = dm_db_open(args->xcache_root, &vdb);
+
+    DmBakeCancelCtx cctx = { app, gen };
+    size_t done = 0, hits = 0, failed = 0;
+
+    for (size_t i = 0; i < args->item_count; ++i) {
+        if (!opened || video_bake_should_cancel(&cctx)) {
+            break;
+        }
+        const DmVideoBakeItem *it = &args->items[i];
+        char cached_path[DM_MAX_PATH] = "";
+        DmVideoPreviewRecord rec;
+        memset(&rec, 0, sizeof(rec));
+        bool encoded_ok = false;
+
+        if (dm_video_cache_lookup_fresh(vdb, it->file_path, it->mtime, it->file_size,
+                                        &args->settings, cached_path, sizeof(cached_path), &rec)) {
+            ++hits;
+            encoded_ok = true;
+        } else {
+            char err_buf[128] = "";
+            if (dm_video_cache_bake_single(
+                    vdb,
+                    it->file_path,
+                    it->mtime,
+                    it->file_size,
+                    &args->settings,
+                    video_bake_should_cancel,
+                    &cctx,
+                    &rec,
+                    err_buf,
+                    sizeof(err_buf))) {
+                dm_path_join(dm_db_video_previews_dir(vdb), rec.cache_file, cached_path, sizeof(cached_path));
+                encoded_ok = true;
+            } else {
+                ++failed;
+            }
+        }
+        ++done;
+
+        DmVideoBakeMsg *msg = (DmVideoBakeMsg *)calloc(1, sizeof(DmVideoBakeMsg));
+        if (msg) {
+            msg->vp_gen = gen;
+            msg->entry_index = it->entry_index;
+            msg->total = args->item_count;
+            msg->done = done;
+            msg->hits = hits;
+            msg->failed = failed;
+            msg->encoded_ok = encoded_ok;
+            msg->cancelled = video_bake_should_cancel(&cctx);
+            dm_copy_str(msg->source_path, sizeof(msg->source_path), it->file_path);
+            dm_copy_str(msg->cache_full_path, sizeof(msg->cache_full_path), cached_path);
+            dm_copy_str(msg->current_file, sizeof(msg->current_file), it->file_name);
+            dm_copy_str(msg->active_encoder, sizeof(msg->active_encoder), rec.encoder);
+            if (!PostMessageW(app->hwnd, WM_DM_VIDEO_BAKE_PROGRESS, 0, (LPARAM)msg)) {
+                free(msg);
+            }
+        }
+    }
+
+    if (vdb) dm_db_close(vdb);
+
+    DmVideoBakeMsg *done_msg = (DmVideoBakeMsg *)calloc(1, sizeof(DmVideoBakeMsg));
+    if (done_msg) {
+        done_msg->vp_gen = gen;
+        done_msg->total = args->item_count;
+        done_msg->done = done;
+        done_msg->hits = hits;
+        done_msg->failed = failed;
+        done_msg->cancelled = video_bake_should_cancel(&cctx);
+        if (!PostMessageW(app->hwnd, WM_DM_VIDEO_BAKE_DONE, 0, (LPARAM)done_msg)) {
+            free(done_msg);
+        }
+    }
+
+    free(args->items);
+    free(args);
+    InterlockedDecrement(&app->active_workers);
+    return 0;
+}
+
+static void start_video_bake_worker(DmAppState *app) {
+    if (!app || !app->settings.video_cache_enabled || app->entry_count == 0) return;
+
+    LONG next_vp = InterlockedIncrement(&app->vp_generation);
+    InterlockedExchange(&app->vp_cancel_flag, 0);
+
+    size_t vcount = 0;
+    EnterCriticalSection(&app->media_lock);
+    for (size_t i = 0; i < app->entry_count; ++i) {
+        if (app->entries[i].kind == DM_MEDIA_VIDEO) ++vcount;
+    }
+    if (vcount == 0) {
+        LeaveCriticalSection(&app->media_lock);
+        app->vp_total = 0;
+        app->vp_done = 0;
+        app->vp_running = false;
+        return;
+    }
+
+    DmVideoBakeItem *items = (DmVideoBakeItem *)calloc(vcount, sizeof(DmVideoBakeItem));
+    if (!items) {
+        LeaveCriticalSection(&app->media_lock);
+        return;
+    }
+
+    size_t out_i = 0;
+    /* Queue selected video first, then remaining videos in folder order */
+    for (int pass = 0; pass < 2; ++pass) {
+        for (size_t i = 0; i < app->entry_count; ++i) {
+            const DmMediaEntry *ent = &app->entries[i];
+            if (ent->kind != DM_MEDIA_VIDEO) continue;
+            bool sel = ent->selected;
+            if ((pass == 0 && !sel) || (pass == 1 && sel)) continue;
+            items[out_i].entry_index = i;
+            dm_copy_str(items[out_i].file_path, sizeof(items[out_i].file_path), ent->file_path);
+            dm_copy_str(items[out_i].file_name, sizeof(items[out_i].file_name), ent->file_name);
+            items[out_i].mtime = ent->mtime;
+            items[out_i].file_size = ent->file_size;
+            items[out_i].is_selected = sel;
+            ++out_i;
+        }
+    }
+    LeaveCriticalSection(&app->media_lock);
+
+    DmVideoBakeTaskArgs *args = (DmVideoBakeTaskArgs *)calloc(1, sizeof(DmVideoBakeTaskArgs));
+    if (!args) {
+        free(items);
+        return;
+    }
+    args->app = app;
+    args->vp_gen = next_vp;
+    args->settings = app->settings;
+    args->items = items;
+    args->item_count = out_i;
+    DmDatabase *cdb = active_cache_db(app);
+    dm_copy_str(args->xcache_root, sizeof(args->xcache_root),
+                cdb ? dm_db_xcache_root(cdb) : dm_db_xcache_root(app->db));
+
+    app->vp_total = out_i;
+    app->vp_done = 0;
+    app->vp_hits = 0;
+    app->vp_failed = 0;
+    app->vp_current_file[0] = '\0';
+    app->vp_running = true;
+
+    InterlockedIncrement(&app->active_workers);
+    HANDLE th = CreateThread(NULL, 0, video_bake_worker_proc, args, 0, NULL);
+    if (th) {
+        CloseHandle(th);
+    } else {
+        InterlockedDecrement(&app->active_workers);
+        app->vp_running = false;
+        free(args->items);
+        free(args);
+    }
 }
 
 static void pump_visible_previews(DmAppState *app) {
@@ -854,16 +1116,31 @@ static void pump_visible_previews(DmAppState *app) {
         active_mem_budget_bytes(app)
     );
 
+    size_t hot_cnt = 0;
+    size_t warm_cnt = 0;
+    size_t cold_cnt = 0;
+    size_t deferred_cnt = 0;
+    size_t playing_cnt = 0;
+
     EnterCriticalSection(&app->media_lock);
     for (size_t vi = 0; vi < app->visible_count; ++vi) {
         size_t idx = app->visible_indices[vi];
         DmMediaEntry *ent = &app->entries[idx];
-        bool vis = dm_ui_card_is_visible(&app->layout, vi);
+        DmFocusTier tier = dm_ui_card_focus_tier(&app->layout, vi);
+        ent->preview.focus_tier = tier;
 
-        if (!vis) {
+        if (tier == DM_FOCUS_HOT) ++hot_cnt;
+        else if (tier == DM_FOCUS_WARM) ++warm_cnt;
+        else ++cold_cnt;
+
+        if (tier == DM_FOCUS_COLD) {
             dm_scheduler_cancel_entry(&app->scheduler, idx);
+            if (ent->preview.loading) {
+                ent->preview.loading = false;
+            }
             if (app->settings.pause_offscreen && ent->preview.ready) {
-                if (dm_scheduler_over_budget(&app->scheduler)) {
+                if (dm_scheduler_over_budget(&app->scheduler) ||
+                    app->scheduler.current_memory_bytes > (app->scheduler.memory_budget_bytes / 2u)) {
                     dm_scheduler_release_card_preview(&app->scheduler, &ent->preview);
                 } else if (app->settings.restart_on_reenter) {
                     dm_scheduler_restart_card_segment(&ent->preview);
@@ -875,44 +1152,85 @@ static void pump_visible_previews(DmAppState *app) {
         if (!dm_is_animatable_kind(ent->kind)) {
             continue;
         }
-        if (ent->preview.ready || ent->preview.loading || ent->preview.failed) {
+        if (ent->preview.ready) {
+            ++playing_cnt;
             continue;
         }
+        if (ent->preview.loading || ent->preview.failed) {
+            continue;
+        }
+
+        ent->preview.deferred = false;
         uint64_t req_id = 0;
-        if (dm_scheduler_enqueue(
+        if (dm_scheduler_enqueue_tiered(
                 &app->scheduler,
                 idx,
                 ent->file_path,
                 ((int)vi == app->selected_vis_index || ent->selected),
+                tier,
                 app->settings.max_preview_dim,
                 app->settings.target_fps,
                 &req_id)) {
             ent->preview.active_request_id = req_id;
             ent->preview.loading = true;
+        } else {
+            ent->preview.deferred = true;
+            ++deferred_cnt;
         }
+    }
+
+    dm_scheduler_update_focus_stats(
+        &app->scheduler,
+        hot_cnt,
+        warm_cnt,
+        cold_cnt,
+        deferred_cnt,
+        playing_cnt,
+        app->settings.target_fps
+    );
+
+    DmBakedSpawnItem spawn_list[8];
+    size_t spawn_count = 0;
+    while (spawn_count < 8) {
+        DmPreviewJob job;
+        if (!dm_scheduler_pop_next(&app->scheduler, &job)) {
+            break;
+        }
+        spawn_list[spawn_count].job = job;
+        spawn_list[spawn_count].using_baked = false;
+        dm_copy_str(spawn_list[spawn_count].decode_path, sizeof(spawn_list[spawn_count].decode_path), job.file_path);
+        if (job.entry_index < app->entry_count) {
+            const DmMediaEntry *ent = &app->entries[job.entry_index];
+            if (ent->video_cache_ready && ent->video_cache_path[0]) {
+                dm_copy_str(spawn_list[spawn_count].decode_path, sizeof(spawn_list[spawn_count].decode_path), ent->video_cache_path);
+                spawn_list[spawn_count].using_baked = true;
+                ++app->scheduler.cache_hits;
+            }
+        }
+        ++spawn_count;
     }
     LeaveCriticalSection(&app->media_lock);
 
-    DmPreviewJob job;
-    while (dm_scheduler_pop_next(&app->scheduler, &job)) {
+    for (size_t s = 0; s < spawn_count; ++s) {
         DmPreviewTaskArgs *targs = (DmPreviewTaskArgs *)calloc(1, sizeof(DmPreviewTaskArgs));
         if (!targs) {
-            dm_scheduler_release_reservation(&app->scheduler, job.reserved_bytes);
+            dm_scheduler_release_reservation(&app->scheduler, spawn_list[s].job.reserved_bytes);
             dm_scheduler_job_finished(&app->scheduler);
-            break;
+            continue;
         }
         targs->app = app;
-        targs->job = job;
+        targs->job = spawn_list[s].job;
+        dm_copy_str(targs->decode_source_path, sizeof(targs->decode_source_path), spawn_list[s].decode_path);
+        targs->using_baked_clip = spawn_list[s].using_baked;
         InterlockedIncrement(&app->active_workers);
         HANDLE th = CreateThread(NULL, 0, preview_worker_proc, targs, 0, NULL);
         if (th) {
             CloseHandle(th);
         } else {
             InterlockedDecrement(&app->active_workers);
-            dm_scheduler_release_reservation(&app->scheduler, job.reserved_bytes);
+            dm_scheduler_release_reservation(&app->scheduler, spawn_list[s].job.reserved_bytes);
             dm_scheduler_job_finished(&app->scheduler);
             free(targs);
-            break;
         }
     }
 }
@@ -925,6 +1243,7 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
     bool retain_posters = args->retain_posters;
     bool use_folder_xcache = args->use_folder_xcache;
     bool use_shell_other_thumbs = args->use_shell_other_thumbs;
+    DmSettings worker_settings = args->settings;
     char xcache_root[DM_MAX_PATH];
     dm_copy_str(xcache_root, sizeof(xcache_root), args->xcache_root);
     free(args);
@@ -1006,15 +1325,35 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
         if (kind == DM_MEDIA_MODEL) {
             char ext_lbl[16];
             dm_shell_extract_extension_label(file_path, ext_lbl, sizeof(ext_lbl));
+            uint8_t *mbgra = NULL;
+            int32_t mw = 0, mh = 0;
+            bool is_ovr = false;
+            bool mok = false;
+            if (worker_settings.models_generate_thumbnails) {
+                mok = dm_model_thumb_load_or_generate(
+                    cdb, &worker_settings, file_path, fmtime, fsize, &mbgra, &mw, &mh, &is_ovr);
+            }
             EnterCriticalSection(&app->media_lock);
             if (InterlockedCompareExchange(&app->folder_generation, 0, 0) == gen &&
                 i < app->entry_count &&
                 strcmp(app->entries[i].file_path, file_path) == 0) {
                 dm_copy_str(app->entries[i].extension_label, sizeof(app->entries[i].extension_label), ext_lbl);
+                if (mok && mbgra) {
+                    free(app->entries[i].thumb_bgra);
+                    app->entries[i].thumb_bgra = mbgra;
+                    mbgra = NULL;
+                    app->entries[i].thumb_width = mw;
+                    app->entries[i].thumb_height = mh;
+                    app->entries[i].thumb_source = is_ovr ? DM_THUMB_SRC_MODEL_CUSTOM : DM_THUMB_SRC_MODEL_AUTO;
+                    app->entries[i].custom_thumb_override = is_ovr;
+                } else {
+                    app->entries[i].thumb_source = DM_THUMB_NONE;
+                }
                 app->entries[i].thumb_ready = true;
                 app->entries[i].thumb_failed = false;
             }
             LeaveCriticalSection(&app->media_lock);
+            free(mbgra);
             PostMessageW(app->hwnd, WM_DM_THUMB_READY, (WPARAM)gen, (LPARAM)i);
             continue;
         }
@@ -1109,6 +1448,7 @@ static void start_thumb_worker(DmAppState *app) {
     targs->thumb_max_dim = app->settings.thumb_max_dim;
     targs->retain_posters = app->settings.retain_posters;
     targs->use_shell_other_thumbs = app->settings.use_thumbnails_for_other_files;
+    targs->settings = app->settings;
     if (app->view_mode == DM_VIEW_FOLDER && app->using_folder_xcache && app->folder_db) {
         targs->use_folder_xcache = true;
         dm_copy_str(targs->xcache_root, sizeof(targs->xcache_root), dm_db_xcache_root(app->folder_db));
@@ -1233,10 +1573,16 @@ static void go_home(DmAppState *app) {
 
 static void cancel_preparation(DmAppState *app) {
     LONG next_gen = InterlockedIncrement(&app->folder_generation);
+    InterlockedIncrement(&app->vp_generation);
+    InterlockedExchange(&app->vp_cancel_flag, 1);
     dm_scheduler_reset_folder(&app->scheduler, (uint64_t)next_gen);
     app->prep_total = 0;
     app->prep_done = 0;
     app->prep_cancel_rect = (DmRect){ 0, 0, 0, 0 };
+    app->vp_total = 0;
+    app->vp_done = 0;
+    app->vp_running = false;
+    app->vp_cancel_rect = (DmRect){ 0, 0, 0, 0 };
     if (app->cancel_return_folder[0] && dir_exists_utf8(app->cancel_return_folder)) {
         char back_target[DM_MAX_PATH];
         dm_copy_str(back_target, sizeof(back_target), app->cancel_return_folder);
@@ -1281,6 +1627,8 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
     KillTimer(app->hwnd, ID_TIMER_GALLERY);
 
     LONG next_gen = InterlockedIncrement(&app->folder_generation);
+    InterlockedIncrement(&app->vp_generation);
+    InterlockedExchange(&app->vp_cancel_flag, 1);
     InterlockedIncrement(&app->still_request_seq);
     dm_scheduler_reset_folder(&app->scheduler, (uint64_t)next_gen);
     free_entries(app);
@@ -1294,6 +1642,10 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
     app->prep_total = 0;
     app->prep_done = 0;
     app->prep_cancel_rect = (DmRect){ 0, 0, 0, 0 };
+    app->vp_total = 0;
+    app->vp_done = 0;
+    app->vp_running = false;
+    app->vp_cancel_rect = (DmRect){ 0, 0, 0, 0 };
     app->quicklook_prompt_banner = false;
 
     if (app->settings.cache_mode == DM_CACHE_AUTO) {
@@ -1383,8 +1735,35 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
     for (size_t i = 0; i < count; ++i) {
         DmMediaEntry *ent = &list[i];
         if (ent->kind == DM_MEDIA_FOLDER) continue;
-        if (ent->kind == DM_MEDIA_AUDIO || ent->kind == DM_MEDIA_OTHER || ent->kind == DM_MEDIA_MODEL) {
+        if (ent->kind == DM_MEDIA_AUDIO || ent->kind == DM_MEDIA_OTHER) {
             ++pending_work;
+            continue;
+        }
+        if (ent->kind == DM_MEDIA_MODEL) {
+            bool mhit = false;
+            if (app->settings.models_generate_thumbnails && cdb) {
+                DmModelThumbRecord mrec;
+                bool mfound = false;
+                if (dm_db_get_model_thumb(cdb, ent->file_path, &mrec, &mfound) && mfound &&
+                    dm_db_is_model_thumb_fresh(&mrec, ent->mtime, ent->file_size,
+                                               app->settings.models_thumb_size_px,
+                                               (int32_t)app->settings.models_bg_style)) {
+                    char full_xpng[DM_MAX_PATH];
+                    uint8_t *mbgra = NULL;
+                    int32_t mw = 0, mh = 0;
+                    if (dm_path_join(dm_db_model_thumbs_dir(cdb), mrec.xpng_file, full_xpng, sizeof(full_xpng)) &&
+                        dm_model_read_png_bgra(full_xpng, 0, &mbgra, &mw, &mh)) {
+                        ent->thumb_bgra = mbgra;
+                        ent->thumb_width = mw;
+                        ent->thumb_height = mh;
+                        ent->thumb_source = mrec.user_override ? DM_THUMB_SRC_MODEL_CUSTOM : DM_THUMB_SRC_MODEL_AUTO;
+                        ent->custom_thumb_override = mrec.user_override;
+                        ent->thumb_ready = true;
+                        mhit = true;
+                    }
+                }
+            }
+            if (!mhit) ++pending_work;
             continue;
         }
         bool hit = false;
@@ -1436,6 +1815,9 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
     if (app->prep_total > 0) {
         start_thumb_worker(app);
     }
+    if (app->settings.video_cache_enabled) {
+        start_video_bake_worker(app);
+    }
 
     app->last_anim_tick_ms = GetTickCount64();
     SetTimer(app->hwnd, ID_TIMER_GALLERY, 16, NULL);
@@ -1474,6 +1856,12 @@ static void host_apply_settings(const DmSettings *new_s, bool persist, void *use
                          app->settings.font_size_pct != new_s->font_size_pct ||
                          app->settings.font_bold_ui != new_s->font_bold_ui);
 
+    bool old_vcache_enabled = app->settings.video_cache_enabled;
+    int32_t old_vcache_fps = app->settings.video_cache_fps;
+    int32_t old_vcache_dim = app->settings.video_cache_max_dim_px;
+    char old_vcache_codec[32];
+    dm_copy_str(old_vcache_codec, sizeof(old_vcache_codec), app->settings.video_cache_codec);
+
     app->settings = *new_s;
     dm_settings_validate(&app->settings);
     if (persist) {
@@ -1491,10 +1879,26 @@ static void host_apply_settings(const DmSettings *new_s, bool persist, void *use
         bool reload_needed = (old_show_hidden != app->settings.show_hidden ||
                               old_show_other != app->settings.show_other_files ||
                               old_models_gen != app->settings.models_generate_thumbnails);
+        bool vbake_changed = (old_vcache_enabled != app->settings.video_cache_enabled ||
+                              old_vcache_fps != app->settings.video_cache_fps ||
+                              old_vcache_dim != app->settings.video_cache_max_dim_px ||
+                              dm_strcasecmp_ascii(old_vcache_codec, app->settings.video_cache_codec) != 0);
         if (reload_needed) {
             open_folder(app, app->active_folder, false);
-        } else if (sort_changed) {
-            apply_filter_and_sort(app, NULL);
+        } else {
+            if (sort_changed) {
+                apply_filter_and_sort(app, NULL);
+            }
+            if (vbake_changed && app->settings.video_cache_enabled) {
+                EnterCriticalSection(&app->media_lock);
+                for (size_t i = 0; i < app->entry_count; ++i) {
+                    app->entries[i].video_cache_ready = false;
+                    app->entries[i].video_cache_failed = false;
+                    app->entries[i].video_cache_path[0] = '\0';
+                }
+                LeaveCriticalSection(&app->media_lock);
+                start_video_bake_worker(app);
+            }
         }
         pump_visible_previews(app);
         request_selected_still_decode(app);
@@ -1520,21 +1924,32 @@ static void host_clear_cache(void *user) {
         if (ans != IDYES) return;
     }
     int64_t removed = 0;
+    int64_t vp_removed = 0;
+    int64_t mdl_removed = 0;
     dm_db_clear_all_thumbnails(cdb, &removed);
+    dm_db_clear_all_video_previews(cdb, &vp_removed);
+    dm_db_clear_model_thumbs_non_override(cdb, &mdl_removed);
     dm_still_cache_clear(&app->still_cache);
     EnterCriticalSection(&app->media_lock);
     for (size_t i = 0; i < app->entry_count; ++i) {
         if (app->entries[i].kind != DM_MEDIA_FOLDER && app->entries[i].kind != DM_MEDIA_AUDIO) {
+            if (app->entries[i].kind == DM_MEDIA_MODEL && app->entries[i].custom_thumb_override) {
+                continue;
+            }
             free(app->entries[i].thumb_bgra);
             app->entries[i].thumb_bgra = NULL;
             app->entries[i].thumb_ready = false;
             app->entries[i].thumb_failed = false;
+            app->entries[i].video_cache_ready = false;
+            app->entries[i].video_cache_failed = false;
+            app->entries[i].video_cache_path[0] = '\0';
         }
     }
     LeaveCriticalSection(&app->media_lock);
     reload_bookmarks(app);
-    snprintf(app->status_text, sizeof(app->status_text), "Cleared %s (%lld thumbnail files removed)",
-             app->using_folder_xcache ? "folder .Xcache" : "app .xcache", (long long)removed);
+    snprintf(app->status_text, sizeof(app->status_text), "Cleared %s (%lld thumbs, %lld video previews, %lld model thumbs removed; custom overrides kept)",
+             app->using_folder_xcache ? "folder .Xcache" : "app .xcache",
+             (long long)removed, (long long)vp_removed, (long long)mdl_removed);
     InvalidateRect(app->hwnd, NULL, FALSE);
 }
 
@@ -1579,14 +1994,19 @@ static void host_build_diag(char *out_buf, size_t out_cap, void *user) {
         if (app->still_cache.slots[i].valid) ++still_slots;
     }
 
+    int64_t vp_cnt = 0, vp_bytes = 0;
+    if (cdb) dm_db_get_video_cache_stats(cdb, &vp_cnt, &vp_bytes);
+
     snprintf(
         out_buf,
         out_cap,
         "Dynamic Media %s (ISO C17 / Win32 x64)\r\n"
         "Decoders: %s\r\n"
         "Resampler Engine: v%d | Icons Registry: %s (%d icons)\r\n"
-        "Theme Preset: %s | DWM Material: %s (%s)\r\n"
-        "Preview Scheduler: queue=%zu, active=%ld/%d, active_mem=%zu KB, reserved=%zu KB, budget=%zu MB\r\n"
+        "Theme Preset: %s (gen=%u) | DWM Material: %s (%s)\r\n"
+        "Focus Zones: HOT=%zu, WARM=%zu, COLD=%zu, playing=%zu, deferred=%zu, eff_fps=%d%s\r\n"
+        "Preview Scheduler: queue=%zu, active=%ld/%d, active_mem=%zu KB, reserved=%zu KB, budget=%zu MB, cache_hits=%llu\r\n"
+        "Video Bake Cache: %lld clips (%.2f MB) | Config: %dx @ %d fps (%s)\r\n"
         "Still Preview LRU: %zu/%d slots (%zu KB)\r\n"
         "Audio Hover Service: status=%d, L=%.2f R=%.2f\r\n"
         "Active Cache Scope: %s (%s)\r\n"
@@ -1599,14 +2019,28 @@ static void host_build_diag(char *out_buf, size_t out_cap, void *user) {
         dm_icon_registry_is_complete() ? "Complete" : "Incomplete",
         (int)DM_ICON_COUNT,
         dm_theme_preset_label(app->settings.theme_preset),
+        app->theme_generation,
         dm_theme_probe_dwm_backdrop_support() ? "Supported (Win11+)" : "Solid Fallback",
         app->material_applied ? "Applied" : "Standard Chrome",
+        app->scheduler.hot_count,
+        app->scheduler.warm_count,
+        app->scheduler.cold_count,
+        app->scheduler.active_playing_count,
+        app->scheduler.deferred_count,
+        app->scheduler.effective_fps,
+        app->scheduler.degraded_under_load ? " [Preview quality reduced under load]" : "",
         app->scheduler.queue_count,
         (long)app->scheduler.active_jobs,
         app->scheduler.max_concurrent_jobs,
         app->scheduler.current_memory_bytes / 1024u,
         app->scheduler.reserved_memory_bytes / 1024u,
         (size_t)(app->scheduler.memory_budget_bytes / (1024ULL * 1024ULL)),
+        (unsigned long long)app->scheduler.cache_hits,
+        (long long)vp_cnt,
+        (double)vp_bytes / (1024.0 * 1024.0),
+        app->settings.video_cache_max_dim_px,
+        app->settings.video_cache_fps,
+        app->vp_active_encoder[0] ? app->vp_active_encoder : app->settings.video_cache_codec,
         still_slots,
         DM_STILL_LRU_CAP,
         app->still_cache.total_bytes / 1024u,
@@ -1792,6 +2226,144 @@ static void trigger_everything_search(DmAppState *app) {
     dm_everything_launch(&app->settings, app->active_folder, app->search_query, msg, sizeof(msg));
     dm_copy_str(app->status_text, sizeof(app->status_text), msg);
     invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+}
+
+static void trigger_model_custom_thumb(DmAppState *app) {
+    if (!app || app->view_mode != DM_VIEW_FOLDER || app->selected_vis_index < 0) return;
+    char sel_path[DM_MAX_PATH] = "";
+    int64_t mtime = 0, fsize = 0;
+    size_t ent_idx = 0;
+    DmMediaKind k = DM_MEDIA_UNKNOWN;
+    EnterCriticalSection(&app->media_lock);
+    if ((size_t)app->selected_vis_index < app->visible_count) {
+        ent_idx = app->visible_indices[app->selected_vis_index];
+        k = app->entries[ent_idx].kind;
+        dm_copy_str(sel_path, sizeof(sel_path), app->entries[ent_idx].file_path);
+        mtime = app->entries[ent_idx].mtime;
+        fsize = app->entries[ent_idx].file_size;
+    }
+    LeaveCriticalSection(&app->media_lock);
+    if (k != DM_MEDIA_MODEL || !sel_path[0]) return;
+
+    wchar_t wpng[DM_MAX_PATH] = L"";
+    OPENFILENAMEW ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = app->hwnd;
+    ofn.lpstrFilter = L"PNG Images (*.png)\0*.png\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = wpng;
+    ofn.nMaxFile = DM_MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return;
+
+    char custom_png[DM_MAX_PATH] = "";
+    wide_to_utf8(wpng, custom_png, sizeof(custom_png));
+    DmDatabase *cdb = active_cache_db(app);
+    char err[256] = "";
+    if (!cdb || !dm_model_thumb_set_custom_png(cdb, sel_path, mtime, fsize, custom_png,
+                                              app->settings.models_thumb_size_px, err, sizeof(err))) {
+        snprintf(app->status_text, sizeof(app->status_text), "Custom 3D thumbnail error: %s",
+                 err[0] ? err : "Cannot save .xpng override");
+        invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+        return;
+    }
+
+    uint8_t *bgra = NULL;
+    int32_t mw = 0, mh = 0;
+    bool is_ovr = false;
+    if (dm_model_thumb_load_or_generate(cdb, &app->settings, sel_path, mtime, fsize, &bgra, &mw, &mh, &is_ovr) && bgra) {
+        EnterCriticalSection(&app->media_lock);
+        if (ent_idx < app->entry_count && strcmp(app->entries[ent_idx].file_path, sel_path) == 0) {
+            free(app->entries[ent_idx].thumb_bgra);
+            app->entries[ent_idx].thumb_bgra = bgra;
+            bgra = NULL;
+            app->entries[ent_idx].thumb_width = mw;
+            app->entries[ent_idx].thumb_height = mh;
+            app->entries[ent_idx].thumb_source = DM_THUMB_SRC_MODEL_CUSTOM;
+            app->entries[ent_idx].custom_thumb_override = true;
+            app->entries[ent_idx].thumb_ready = true;
+        }
+        LeaveCriticalSection(&app->media_lock);
+        free(bgra);
+    }
+    snprintf(app->status_text, sizeof(app->status_text), "Saved custom .xpng thumbnail override.");
+    InvalidateRect(app->hwnd, NULL, FALSE);
+}
+
+static void trigger_model_reset_thumb(DmAppState *app) {
+    if (!app || app->view_mode != DM_VIEW_FOLDER || app->selected_vis_index < 0) return;
+    char sel_path[DM_MAX_PATH] = "";
+    int64_t mtime = 0, fsize = 0;
+    size_t ent_idx = 0;
+    DmMediaKind k = DM_MEDIA_UNKNOWN;
+    EnterCriticalSection(&app->media_lock);
+    if ((size_t)app->selected_vis_index < app->visible_count) {
+        ent_idx = app->visible_indices[app->selected_vis_index];
+        k = app->entries[ent_idx].kind;
+        dm_copy_str(sel_path, sizeof(sel_path), app->entries[ent_idx].file_path);
+        mtime = app->entries[ent_idx].mtime;
+        fsize = app->entries[ent_idx].file_size;
+    }
+    LeaveCriticalSection(&app->media_lock);
+    if (k != DM_MEDIA_MODEL || !sel_path[0]) return;
+
+    DmDatabase *cdb = active_cache_db(app);
+    if (cdb) dm_model_thumb_reset_custom(cdb, sel_path);
+
+    EnterCriticalSection(&app->media_lock);
+    if (ent_idx < app->entry_count && strcmp(app->entries[ent_idx].file_path, sel_path) == 0) {
+        free(app->entries[ent_idx].thumb_bgra);
+        app->entries[ent_idx].thumb_bgra = NULL;
+        app->entries[ent_idx].thumb_width = 0;
+        app->entries[ent_idx].thumb_height = 0;
+        app->entries[ent_idx].custom_thumb_override = false;
+        app->entries[ent_idx].thumb_source = DM_THUMB_NONE;
+        app->entries[ent_idx].thumb_ready = false;
+        app->entries[ent_idx].thumb_failed = false;
+    }
+    LeaveCriticalSection(&app->media_lock);
+    (void)mtime;
+    (void)fsize;
+    start_thumb_worker(app);
+    snprintf(app->status_text, sizeof(app->status_text), "Reset 3D thumbnail override; regenerating...");
+    InvalidateRect(app->hwnd, NULL, FALSE);
+}
+
+static bool build_sequence_plan_from_gallery(DmAppState *app, DmSeqPlan *out_plan) {
+    if (!app || !out_plan || app->view_mode != DM_VIEW_FOLDER) return false;
+    bool ok = false;
+    EnterCriticalSection(&app->media_lock);
+    size_t *sel = (size_t *)calloc(app->visible_count > 0 ? app->visible_count : 1, sizeof(size_t));
+    size_t n = 0;
+    if (sel) {
+        for (size_t v = 0; v < app->visible_count; ++v) {
+            size_t eidx = app->visible_indices[v];
+            if (app->entries[eidx].selected && dm_is_still_image_kind(app->entries[eidx].kind)) {
+                sel[n++] = eidx;
+            }
+        }
+        if (n >= 2) {
+            ok = dm_seq_build_plan_from_selection(app->entries, app->entry_count, sel, n, false, out_plan);
+        } else if (app->selected_vis_index >= 0 && (size_t)app->selected_vis_index < app->visible_count) {
+            size_t sidx = app->visible_indices[app->selected_vis_index];
+            ok = dm_seq_build_plan_from_selection(app->entries, app->entry_count, &sidx, 1, false, out_plan);
+        }
+        free(sel);
+    }
+    LeaveCriticalSection(&app->media_lock);
+    return ok;
+}
+
+static void trigger_render_sequence(DmAppState *app) {
+    DmSeqPlan plan;
+    if (!build_sequence_plan_from_gallery(app, &plan)) {
+        snprintf(app->status_text, sizeof(app->status_text), "Select a numbered image sequence or 2+ still images to render a video.");
+        invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+        return;
+    }
+    DmDatabase *cdb = active_cache_db(app);
+    dm_seq_export_open_dialog(app->hwnd, app->hinstance, cdb ? cdb : app->db, &app->settings, &plan);
+    dm_seq_plan_free(&plan);
 }
 
 /* OLE Inbound Drop Target & File Transfer Conflict UI */
@@ -3003,6 +3575,42 @@ static void draw_gallery_pane(HDC hdc, DmAppState *app) {
         } else {
             app->transfer_cancel_rect = (DmRect){ 0, 0, 0, 0 };
         }
+        if (app->vp_running && app->vp_total > 0 && app->vp_done < app->vp_total) {
+            int top_off = 6;
+            if (app->prep_cancel_rect.right > app->prep_cancel_rect.left) top_off += 30;
+            if (app->transfer_cancel_rect.right > app->transfer_cancel_rect.left) top_off += 30;
+            DmRect vbar = { gr.left + app->layout.pad, gr.top + top_off, gr.right - app->layout.pad, gr.top + top_off + 26 };
+            fill_solid(hdc, vbar, (COLORREF)dm_rgb_to_colorref(pal->surface_1));
+            draw_frame_rect(hdc, vbar, (COLORREF)dm_rgb_to_colorref(pal->accent), 1);
+
+            int cancel_w = dm_ui_scale_px(76, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            DmRect vcbtn = { vbar.right - cancel_w - 4, vbar.top + 3, vbar.right - 4, vbar.bottom - 3 };
+            app->vp_cancel_rect = vcbtn;
+            fill_solid(hdc, vcbtn, (COLORREF)dm_rgb_to_colorref(pal->surface_2));
+            draw_frame_rect(hdc, vcbtn, (COLORREF)dm_rgb_to_colorref(pal->error), 1);
+
+            SelectObject(hdc, app->font_small);
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->error));
+            RECT vcw = to_win_rect(vcbtn);
+            DrawTextW(hdc, L"Cancel", -1, &vcw, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+            wchar_t wcur[DM_MAX_NAME] = L"";
+            utf8_to_wide(app->vp_current_file, wcur, DM_MAX_NAME);
+            wchar_t vmsg[240];
+            _snwprintf_s(vmsg, 240, _TRUNCATE,
+                         L"Baking video previews (%dpx @ %dfps): %zu / %zu  (%ls)",
+                         app->settings.video_cache_max_dim_px,
+                         app->settings.video_cache_fps,
+                         app->vp_done,
+                         app->vp_total,
+                         wcur);
+            SelectObject(hdc, app->font_mono);
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
+            RECT vm_rc = { vbar.left + 8, vbar.top, vcbtn.left - 8, vbar.bottom };
+            DrawTextW(hdc, vmsg, -1, &vm_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        } else {
+            app->vp_cancel_rect = (DmRect){ 0, 0, 0, 0 };
+        }
     }
 
     SelectClipRgn(hdc, NULL);
@@ -3081,7 +3689,7 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
         utf8_to_wide(ent->file_path, wpath, DM_MAX_PATH);
         if (ent->kind == DM_MEDIA_AUDIO) {
             utf8_to_wide(ent->audio_wave.valid ? ent->audio_wave.codec_label : "audio", wcodec, 64);
-        } else if (ent->kind == DM_MEDIA_OTHER) {
+        } else if (ent->kind == DM_MEDIA_OTHER || ent->kind == DM_MEDIA_MODEL) {
             utf8_to_wide(dm_thumb_source_label(ent->thumb_source), wcodec, 64);
         } else {
             utf8_to_wide(ent->preview.ready ? ent->preview.media.codec_label : (still ? "high-res still" : "poster"), wcodec, 64);
@@ -3609,6 +4217,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 trigger_djv_sequence_selected(app);
                 return 0;
             }
+            if (id == IDM_CTX_MODEL_CUSTOM) {
+                trigger_model_custom_thumb(app);
+                return 0;
+            }
+            if (id == IDM_CTX_MODEL_RESET) {
+                trigger_model_reset_thumb(app);
+                return 0;
+            }
+            if (id == IDM_CTX_RENDER_SEQUENCE) {
+                trigger_render_sequence(app);
+                return 0;
+            }
             if (id == IDM_CTX_EVERYTHING) {
                 execute_command(app, DM_CMD_EVERYTHING, 0, 0);
                 return 0;
@@ -3911,6 +4531,64 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             return 0;
         }
 
+        case WM_DM_VIDEO_BAKE_PROGRESS: {
+            DmVideoBakeMsg *vm = (DmVideoBakeMsg *)lParam;
+            if (app && vm && vm->vp_gen == InterlockedCompareExchange(&app->vp_generation, 0, 0)) {
+                app->vp_total = vm->total;
+                app->vp_done = vm->done;
+                app->vp_hits = vm->hits;
+                app->vp_failed = vm->failed;
+                dm_copy_str(app->vp_current_file, sizeof(app->vp_current_file), vm->current_file);
+                if (vm->active_encoder[0]) {
+                    dm_copy_str(app->vp_active_encoder, sizeof(app->vp_active_encoder), vm->active_encoder);
+                }
+                EnterCriticalSection(&app->media_lock);
+                if (vm->entry_index < app->entry_count &&
+                    dm_strcasecmp_ascii(app->entries[vm->entry_index].file_path, vm->source_path) == 0) {
+                    DmMediaEntry *ent = &app->entries[vm->entry_index];
+                    if (vm->encoded_ok && vm->cache_full_path[0]) {
+                        ent->video_cache_ready = true;
+                        ent->video_cache_failed = false;
+                        dm_copy_str(ent->video_cache_path, sizeof(ent->video_cache_path), vm->cache_full_path);
+                        if (ent->preview.failed) {
+                            ent->preview.failed = false;
+                        }
+                    } else {
+                        ent->video_cache_failed = true;
+                    }
+                }
+                LeaveCriticalSection(&app->media_lock);
+                invalidate_dm_rect(hwnd, app->layout.gallery_rect);
+                pump_visible_previews(app);
+            }
+            free(vm);
+            return 0;
+        }
+
+        case WM_DM_VIDEO_BAKE_DONE: {
+            DmVideoBakeMsg *vm = (DmVideoBakeMsg *)lParam;
+            if (app && vm && vm->vp_gen == InterlockedCompareExchange(&app->vp_generation, 0, 0)) {
+                app->vp_running = false;
+                app->vp_cancel_rect = (DmRect){ 0, 0, 0, 0 };
+                app->vp_done = vm->done;
+                app->vp_hits = vm->hits;
+                app->vp_failed = vm->failed;
+                if (vm->cancelled) {
+                    snprintf(app->status_text, sizeof(app->status_text),
+                             "Video preview bake cancelled (%zu / %zu cached).", vm->done, vm->total);
+                } else {
+                    snprintf(app->status_text, sizeof(app->status_text),
+                             "Video preview cache ready: %zu videos (%zu hits, %zu failed).",
+                             vm->total, vm->hits, vm->failed);
+                }
+                invalidate_dm_rect(hwnd, app->layout.gallery_rect);
+                invalidate_dm_rect(hwnd, app->layout.status_bar_rect);
+                pump_visible_previews(app);
+            }
+            free(vm);
+            return 0;
+        }
+
         case WM_TIMER: {
             if (!app) break;
             if (wParam == ID_TIMER_AUDIO_DWELL) {
@@ -3954,13 +4632,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             bool insp_dirty = false;
             EnterCriticalSection(&app->media_lock);
             for (size_t vi = 0; vi < app->visible_count; ++vi) {
-                if (!dm_ui_card_is_visible(&app->layout, vi)) continue;
+                DmFocusTier tier = dm_ui_card_focus_tier(&app->layout, vi);
+                if (tier == DM_FOCUS_COLD) continue;
                 size_t idx = app->visible_indices[vi];
                 DmMediaEntry *ent = &app->entries[idx];
                 bool is_audio_playing = (ent->kind == DM_MEDIA_AUDIO &&
                                          app->audio_status == DM_SPEAKER_PLAYING &&
                                          dm_strcasecmp_ascii(app->playing_audio_path, ent->file_path) == 0);
-                if (ent->kind == DM_MEDIA_AUDIO && (is_audio_playing ||
+                if (tier == DM_FOCUS_HOT && ent->kind == DM_MEDIA_AUDIO && (is_audio_playing ||
                     (step_vu && ((int)vi == app->selected_vis_index || (int)vi == app->hover_card)))) {
                     if (step_vu) ++ent->vu_phase;
                     DmRect cr;
@@ -3974,13 +4653,15 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 }
                 if (!ent->preview.ready) continue;
                 DmPreviewLoopMode mode = ent->preview.has_loop_override ? ent->preview.loop_override : app->settings.loop_mode;
-                if (dm_scheduler_step_card_playback(&ent->preview, delta, mode)) {
-                    DmRect cr;
-                    if (dm_ui_card_rect(&app->layout, vi, &cr)) {
-                        invalidate_dm_rect(hwnd, cr);
-                    }
-                    if ((int)vi == app->selected_vis_index && app->layout.inspector_visible) {
-                        insp_dirty = true;
+                if (dm_scheduler_step_card_playback_tiered(&ent->preview, delta, mode, tier)) {
+                    if (tier == DM_FOCUS_HOT) {
+                        DmRect cr;
+                        if (dm_ui_card_rect(&app->layout, vi, &cr)) {
+                            invalidate_dm_rect(hwnd, cr);
+                        }
+                        if ((int)vi == app->selected_vis_index && app->layout.inspector_visible) {
+                            insp_dirty = true;
+                        }
                     }
                 }
             }
@@ -4189,7 +4870,15 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             if (app->view_mode == DM_VIEW_FOLDER && dm_ui_rect_contains(app->layout.gallery_rect, mx, my)) {
                 int ci = dm_ui_hit_test_card(&app->layout, app->visible_count, mx, my);
                 if (ci >= 0) {
-                    select_visible_index(app, ci);
+                    bool already_sel = false;
+                    EnterCriticalSection(&app->media_lock);
+                    if ((size_t)ci < app->visible_count) {
+                        already_sel = app->entries[app->visible_indices[ci]].selected;
+                    }
+                    LeaveCriticalSection(&app->media_lock);
+                    if (!already_sel) {
+                        select_visible_index(app, ci);
+                    }
                 }
                 char sel_path[DM_MAX_PATH] = "";
                 DmMediaKind k = DM_MEDIA_UNKNOWN;
@@ -4204,14 +4893,28 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     AppendMenuW(m, MF_STRING, IDM_CTX_DJV, L"Open in DJV");
                     DmImageSequenceInfo seq_chk;
                     memset(&seq_chk, 0, sizeof(seq_chk));
+                    bool model_ovr = false;
                     EnterCriticalSection(&app->media_lock);
                     if (app->selected_vis_index >= 0 && (size_t)app->selected_vis_index < app->visible_count) {
                         size_t sidx = app->visible_indices[app->selected_vis_index];
                         dm_djv_detect_image_sequence(app->entries, app->entry_count, sidx, &seq_chk);
+                        model_ovr = app->entries[sidx].custom_thumb_override;
                     }
                     LeaveCriticalSection(&app->media_lock);
                     if (seq_chk.is_sequence) {
                         AppendMenuW(m, MF_STRING, IDM_CTX_DJV_SEQUENCE, L"Open Image Sequence in DJV...");
+                    }
+                    DmSeqPlan seq_plan;
+                    if (build_sequence_plan_from_gallery(app, &seq_plan)) {
+                        AppendMenuW(m, MF_STRING, IDM_CTX_RENDER_SEQUENCE, L"Render Image Sequence to Video...");
+                        dm_seq_plan_free(&seq_plan);
+                    }
+                    if (k == DM_MEDIA_MODEL) {
+                        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+                        AppendMenuW(m, MF_STRING, IDM_CTX_MODEL_CUSTOM, L"Set Custom Thumbnail...");
+                        if (model_ovr) {
+                            AppendMenuW(m, MF_STRING, IDM_CTX_MODEL_RESET, L"Reset to Generated Thumbnail");
+                        }
                     }
                     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
                 } else if (has_sel && k == DM_MEDIA_FOLDER) {
@@ -4256,6 +4959,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 dm_ui_rect_contains(app->transfer_cancel_rect, mx, my)) {
                 dm_transfer_request_cancel(app->transfer_session);
                 snprintf(app->status_text, sizeof(app->status_text), "Cancelling file transfer...");
+                invalidate_dm_rect(hwnd, app->layout.status_bar_rect);
+                return 0;
+            }
+            if (app->view_mode == DM_VIEW_FOLDER &&
+                app->vp_running &&
+                app->vp_cancel_rect.right > app->vp_cancel_rect.left &&
+                dm_ui_rect_contains(app->vp_cancel_rect, mx, my)) {
+                InterlockedExchange(&app->vp_cancel_flag, 1);
+                app->vp_running = false;
+                app->vp_cancel_rect = (DmRect){ 0, 0, 0, 0 };
+                snprintf(app->status_text, sizeof(app->status_text), "Cancelling folder video preview bake...");
+                invalidate_dm_rect(hwnd, app->layout.gallery_rect);
                 invalidate_dm_rect(hwnd, app->layout.status_bar_rect);
                 return 0;
             }
@@ -4554,6 +5269,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 dm_watcher_stop(app->watcher);
                 app->watcher = NULL;
                 InterlockedIncrement(&app->folder_generation);
+                InterlockedIncrement(&app->vp_generation);
+                InterlockedExchange(&app->vp_cancel_flag, 1);
                 InterlockedIncrement(&app->still_request_seq);
             }
             PostQuitMessage(0);
@@ -4704,6 +5421,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         return 1;
     }
 
+    char startup_jobs[DM_MAX_PATH];
+    if (dm_path_join(xcache_root, "jobs", startup_jobs, sizeof(startup_jobs))) {
+        dm_seq_cleanup_abandoned_jobs(startup_jobs);
+    }
+
     dm_splash_set_stage(&splash, "Opening initial media view...", 90, false);
     if (bookmark_arg && *bookmark_arg) {
         open_folder(app, bookmark_arg, true);
@@ -4731,6 +5453,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     }
 
     InterlockedIncrement(&app->folder_generation);
+    InterlockedIncrement(&app->vp_generation);
+    InterlockedExchange(&app->vp_cancel_flag, 1);
     InterlockedIncrement(&app->still_request_seq);
     dm_audio_preview_destroy(app->audio_svc);
     app->audio_svc = NULL;

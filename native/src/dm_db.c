@@ -20,6 +20,7 @@ struct DmDatabase {
     char xcache_root[DM_MAX_PATH];
     char thumbs_dir[DM_MAX_PATH];
     char video_previews_dir[DM_MAX_PATH];
+    char model_thumbs_dir[DM_MAX_PATH];
     char db_path[DM_MAX_PATH];
 #ifdef _WIN32
     CRITICAL_SECTION lock;
@@ -129,6 +130,7 @@ bool dm_db_open(const char *xcache_root, DmDatabase **out_db) {
     if (!dm_normalize_path(xcache_root, db->xcache_root, sizeof(db->xcache_root)) ||
         !dm_path_join(db->xcache_root, "thumbs", db->thumbs_dir, sizeof(db->thumbs_dir)) ||
         !dm_path_join(db->xcache_root, "video-previews", db->video_previews_dir, sizeof(db->video_previews_dir)) ||
+        !dm_path_join(db->xcache_root, "model-thumbs", db->model_thumbs_dir, sizeof(db->model_thumbs_dir)) ||
         !dm_path_join(db->xcache_root, "xcache.db", db->db_path, sizeof(db->db_path))) {
         free(db);
         return false;
@@ -136,7 +138,8 @@ bool dm_db_open(const char *xcache_root, DmDatabase **out_db) {
 
     if (!dm_ensure_directory_tree(db->xcache_root) ||
         !dm_ensure_directory_tree(db->thumbs_dir) ||
-        !dm_ensure_directory_tree(db->video_previews_dir)) {
+        !dm_ensure_directory_tree(db->video_previews_dir) ||
+        !dm_ensure_directory_tree(db->model_thumbs_dir)) {
         free(db);
         return false;
     }
@@ -214,6 +217,21 @@ bool dm_db_open(const char *xcache_root, DmDatabase **out_db) {
         "  last_accessed_at INTEGER NOT NULL,"
         "  updated_at INTEGER NOT NULL"
         ");"
+        "CREATE TABLE IF NOT EXISTS model_thumbs ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  source_path TEXT NOT NULL UNIQUE,"
+        "  source_mtime INTEGER NOT NULL,"
+        "  source_size INTEGER NOT NULL,"
+        "  cache_file TEXT NOT NULL,"
+        "  parser_ver INTEGER NOT NULL DEFAULT 1,"
+        "  renderer_ver INTEGER NOT NULL DEFAULT 1,"
+        "  width INTEGER NOT NULL DEFAULT 0,"
+        "  height INTEGER NOT NULL DEFAULT 0,"
+        "  user_override INTEGER NOT NULL DEFAULT 0,"
+        "  bg_style INTEGER NOT NULL DEFAULT 0,"
+        "  cache_bytes INTEGER NOT NULL DEFAULT 0,"
+        "  updated_at INTEGER NOT NULL"
+        ");"
         "CREATE TABLE IF NOT EXISTS app_settings ("
         "  key TEXT PRIMARY KEY,"
         "  value TEXT NOT NULL"
@@ -258,6 +276,10 @@ const char *dm_db_thumbs_dir(const DmDatabase *db) {
 
 const char *dm_db_video_previews_dir(const DmDatabase *db) {
     return db ? db->video_previews_dir : "";
+}
+
+const char *dm_db_model_thumbs_dir(const DmDatabase *db) {
+    return db ? db->model_thumbs_dir : "";
 }
 
 bool dm_db_add_bookmark(DmDatabase *db, const char *folder_path, const char *display_name) {
@@ -882,6 +904,187 @@ bool dm_db_prune_video_previews_lru(DmDatabase *db, int64_t max_total_bytes, int
     db_unlock(db);
     if (out_removed_files) *out_removed_files = removed;
     return true;
+}
+
+bool dm_db_get_model_thumb(DmDatabase *db, const char *source_path, DmModelThumbRecord *out_rec, bool *out_found) {
+    if (!db || !db->conn || !source_path || !out_rec || !out_found) {
+        return false;
+    }
+    *out_found = false;
+    memset(out_rec, 0, sizeof(*out_rec));
+
+    char norm[DM_MAX_PATH];
+    if (!dm_normalize_path(source_path, norm, sizeof(norm))) {
+        return false;
+    }
+
+    const char *sql =
+        "SELECT id, source_path, source_mtime, source_size, cache_file, parser_ver, renderer_ver, "
+        "width, height, user_override, bg_style, cache_bytes, updated_at "
+        "FROM model_thumbs WHERE source_path = ?1;";
+
+    db_lock(db);
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        db_unlock(db);
+        return false;
+    }
+    sqlite3_bind_text(stmt, 1, norm, -1, SQLITE_TRANSIENT);
+    int rc = sqlite3_step(stmt);
+    if (rc == SQLITE_ROW) {
+        out_rec->id = sqlite3_column_int64(stmt, 0);
+        dm_copy_str(out_rec->source_path, sizeof(out_rec->source_path), (const char *)sqlite3_column_text(stmt, 1));
+        out_rec->source_mtime = sqlite3_column_int64(stmt, 2);
+        out_rec->source_size = sqlite3_column_int64(stmt, 3);
+        dm_copy_str(out_rec->cache_file, sizeof(out_rec->cache_file), (const char *)sqlite3_column_text(stmt, 4));
+        out_rec->parser_ver = sqlite3_column_int(stmt, 5);
+        out_rec->renderer_ver = sqlite3_column_int(stmt, 6);
+        out_rec->width = sqlite3_column_int(stmt, 7);
+        out_rec->height = sqlite3_column_int(stmt, 8);
+        out_rec->user_override = (sqlite3_column_int(stmt, 9) != 0);
+        out_rec->bg_style = sqlite3_column_int(stmt, 10);
+        out_rec->cache_bytes = sqlite3_column_int64(stmt, 11);
+        out_rec->updated_at = sqlite3_column_int64(stmt, 12);
+        *out_found = true;
+    }
+    sqlite3_finalize(stmt);
+    db_unlock(db);
+    return (rc == SQLITE_ROW || rc == SQLITE_DONE);
+}
+
+bool dm_db_is_model_thumb_fresh(
+    const DmModelThumbRecord *rec,
+    int64_t source_mtime,
+    int64_t source_size,
+    int32_t expected_size_px,
+    int32_t expected_bg_style
+) {
+    if (!rec || !rec->cache_file[0]) return false;
+    if (strstr(rec->cache_file, "..") != NULL || strchr(rec->cache_file, '/') != NULL || strchr(rec->cache_file, '\\') != NULL) {
+        return false;
+    }
+    /* Custom overrides remain valid for the model identity unless reset explicitly */
+    if (rec->user_override) {
+        return (rec->cache_bytes > 0);
+    }
+    if (rec->source_mtime != source_mtime || rec->source_size != source_size) return false;
+    if (rec->renderer_ver != DM_MODEL_THUMB_VERSION) return false;
+    if (expected_size_px > 0 && rec->width != expected_size_px) return false;
+    if (rec->bg_style != expected_bg_style) return false;
+    return rec->cache_bytes > 0;
+}
+
+bool dm_db_upsert_model_thumb(DmDatabase *db, const DmModelThumbRecord *rec) {
+    if (!db || !db->conn || !rec || !rec->source_path[0] || !rec->cache_file[0]) {
+        return false;
+    }
+    if (strstr(rec->cache_file, "..") != NULL || strchr(rec->cache_file, '/') != NULL || strchr(rec->cache_file, '\\') != NULL) {
+        return false;
+    }
+    char norm[DM_MAX_PATH];
+    if (!dm_normalize_path(rec->source_path, norm, sizeof(norm))) {
+        return false;
+    }
+    int64_t ts = rec->updated_at > 0 ? rec->updated_at : now_epoch_sec();
+
+    const char *sql =
+        "INSERT INTO model_thumbs "
+        "(source_path, source_mtime, source_size, cache_file, parser_ver, renderer_ver, "
+        " width, height, user_override, bg_style, cache_bytes, updated_at) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) "
+        "ON CONFLICT(source_path) DO UPDATE SET "
+        "source_mtime = excluded.source_mtime,"
+        "source_size = excluded.source_size,"
+        "cache_file = excluded.cache_file,"
+        "parser_ver = excluded.parser_ver,"
+        "renderer_ver = excluded.renderer_ver,"
+        "width = excluded.width,"
+        "height = excluded.height,"
+        "user_override = excluded.user_override,"
+        "bg_style = excluded.bg_style,"
+        "cache_bytes = excluded.cache_bytes,"
+        "updated_at = excluded.updated_at;";
+
+    db_lock(db);
+    sqlite3_stmt *stmt = NULL;
+    bool ok = false;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(stmt, 1, norm, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt, 2, rec->source_mtime);
+        sqlite3_bind_int64(stmt, 3, rec->source_size);
+        sqlite3_bind_text(stmt, 4, rec->cache_file, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(stmt, 5, rec->parser_ver > 0 ? rec->parser_ver : DM_MODEL_THUMB_VERSION);
+        sqlite3_bind_int(stmt, 6, rec->renderer_ver > 0 ? rec->renderer_ver : DM_MODEL_THUMB_VERSION);
+        sqlite3_bind_int(stmt, 7, rec->width);
+        sqlite3_bind_int(stmt, 8, rec->height);
+        sqlite3_bind_int(stmt, 9, rec->user_override ? 1 : 0);
+        sqlite3_bind_int(stmt, 10, rec->bg_style);
+        sqlite3_bind_int64(stmt, 11, rec->cache_bytes);
+        sqlite3_bind_int64(stmt, 12, ts);
+        ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+    }
+    db_unlock(db);
+    return ok;
+}
+
+bool dm_db_reset_model_override(DmDatabase *db, const char *source_path) {
+    if (!db || !db->conn || !source_path || !*source_path) return false;
+    char norm[DM_MAX_PATH];
+    if (!dm_normalize_path(source_path, norm, sizeof(norm))) return false;
+
+    db_lock(db);
+    char cache_file[DM_MAX_NAME] = "";
+    sqlite3_stmt *q = NULL;
+    if (sqlite3_prepare_v2(db->conn, "SELECT cache_file FROM model_thumbs WHERE source_path = ?1;", -1, &q, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(q, 1, norm, -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(q) == SQLITE_ROW) {
+            const char *cf = (const char *)sqlite3_column_text(q, 0);
+            if (cf) dm_copy_str(cache_file, sizeof(cache_file), cf);
+        }
+        sqlite3_finalize(q);
+    }
+    if (cache_file[0] && strstr(cache_file, "..") == NULL) {
+        char full[DM_MAX_PATH];
+        if (dm_path_join(db->model_thumbs_dir, cache_file, full, sizeof(full))) {
+            delete_single_file_utf8(full);
+        }
+    }
+    sqlite3_stmt *del = NULL;
+    bool ok = false;
+    if (sqlite3_prepare_v2(db->conn, "DELETE FROM model_thumbs WHERE source_path = ?1;", -1, &del, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(del, 1, norm, -1, SQLITE_TRANSIENT);
+        ok = (sqlite3_step(del) == SQLITE_DONE);
+        sqlite3_finalize(del);
+    }
+    db_unlock(db);
+    return ok;
+}
+
+bool dm_db_clear_model_thumbs_non_override(DmDatabase *db, int64_t *out_removed_files) {
+    if (out_removed_files) *out_removed_files = 0;
+    if (!db || !db->conn) return false;
+
+    db_lock(db);
+    int64_t removed = 0;
+    sqlite3_stmt *q = NULL;
+    if (sqlite3_prepare_v2(db->conn, "SELECT cache_file FROM model_thumbs WHERE user_override = 0;", -1, &q, NULL) == SQLITE_OK) {
+        while (sqlite3_step(q) == SQLITE_ROW) {
+            const char *cf = (const char *)sqlite3_column_text(q, 0);
+            if (cf && *cf && strstr(cf, "..") == NULL) {
+                char full[DM_MAX_PATH];
+                if (dm_path_join(db->model_thumbs_dir, cf, full, sizeof(full))) {
+                    delete_single_file_utf8(full);
+                    ++removed;
+                }
+            }
+        }
+        sqlite3_finalize(q);
+    }
+    bool ok = exec_sql(db->conn, "DELETE FROM model_thumbs WHERE user_override = 0;");
+    db_unlock(db);
+    if (out_removed_files) *out_removed_files = removed;
+    return ok;
 }
 
 bool dm_db_set_setting(DmDatabase *db, const char *key, const char *value) {

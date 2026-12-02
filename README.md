@@ -1,0 +1,114 @@
+# Dynamic Media
+
+A low-lag native **Windows x64** media browser and studio workspace written in **strict ISO C17 and Win32** (zero C++). Built for fast folder browsing, viewport-focused animated previews, persistent `.Xcache` thumbnail and video caching, audio waveform auditioning, 3D model thumbnail generation, image sequence rendering, and seamless Windows Shell integration.
+
+> A separate browser-based repository/CI setup console lives under [`src/`](src/) (`React` + `Vite`) and is independent of the native Windows binary (`DynamicMedia.exe`).
+
+---
+
+## Key Features
+
+- **Native Win32 Workspace**: Strict C17 Win32 UI with Per-Monitor V2 DPI scaling, collapsible navigation tree and metadata inspector panes, Quick Access bookmarks home, breadcrumb/editable location bar, live search, sorting/filtering, and a non-blocking startup splash screen.
+- **Viewport-Focused Animated Previews**: Smooth muted five-second previews (`MP4`, `MOV`, `MKV`, `WEBM`, `AVI`, etc.) plus animated `GIF`, `WebP`, and `APNG` with tiered focus scheduling (`HOT` viewport + one `WARM` row ahead), adaptive degradation under tight memory budgets, and `Source` / `Loop` / `Infinite` / `Off` repeat modes.
+- **Folder-Local `.Xcache` SQLite & Compressed Video Cache**: Stores per-folder hidden `.Xcache\xcache.db` (`FILE_ATTRIBUTE_HIDDEN` on Windows, with automatic fallback to `%LOCALAPPDATA%\DynamicMedia\.xcache` or portable `.xcache` for read-only folders), incremental baking for missing/stale items, optional compact `.mkv` preview clips (`Economy`, `Balanced`, `High`, or custom FPS/pixel cap), cancelable banner, and LRU pruning.
+- **Sharp Stills & Alpha-Safe PNG Resampling**: Supports `PNG`, `APNG`, `JPEG`, `BMP`, and `TIFF` with premultiplied-alpha area downsampling and bilinear upscaling (`resampler_ver = 2`), backdrop alpha compositing (preventing transparent halo/cyan bleed), and a 2-slot 32 MiB on-demand Inspector still cache.
+- **Audio Waveforms & Hover Audition**: Generates non-baked 48-bin PCM waveforms and animated L/R VU bars (`MP3`, `WAV`, `FLAC`, `OGG`, `OPUS`, `AAC`, `M4A`, `WMA`, `AIFF`) with hover/click FFmpeg + WASAPI playback (`300 ms` default dwell, `30%` default gain, `100 ms` stop fade).
+- **Other Files & Shell Thumbnail Fallback**: Optional `Show Other Files` view classifies non-media files (`DM_MEDIA_OTHER`) and extracts Windows Shell thumbnails/icons safely alongside extension badges.
+- **3D Model Thumbnails & Explorer Provider**: Built-in CPU rasterizer for `.glb`, `.gltf`, `.fbx`, and `.obj` (powered by vendored C libraries `cgltf` and `ufbx`) producing cached `.xpng` studio thumbnails with right-click custom PNG overrides, plus an optional HKCU-registered Windows Explorer `IThumbnailProvider` DLL (`DynamicMediaThumbProvider.dll`).
+- **Image Sequence to Video Export**: Right-click any numbered image sequence or multi-selection (`Render Image Sequence to Video...`) to inspect gaps/mixed resolutions, configure Simplified presets (`Balanced MP4`, `HQ MP4`, `Compact WebM`, `Intermediate`) or Manual codec/sizing (`Contain`/`Cover`/`Stretch`), mux optional audio, and encode in-process via FFmpeg with background progress, cancel, `.Xcache/jobs` atomic staging, and output verification.
+- **Bidirectional OLE Drag & Drop & External Tools**:
+  - Drag files/folders **into** the gallery to navigate, select, pin bookmarks, or perform real async **Copy** / **Move** (`Shift`) with conflict prompts (`Overwrite`, `Skip`, `Rename`, `Cancel`) and `.Xcache`/self-drop protection.
+  - Drag single or multiple selected files **out** into external apps via native Unicode `CF_HDROP`.
+  - **QuickLook** (`Space`), **Show in File Explorer** (`Ctrl+Click` or context menu), **DJV** image-sequence launch, **Everything Search**, and optional HKCU Explorer folder context menu (`Open in Dynamic Media` / `Bookmark`).
+- **Semantic Themes & DWM Materials**: Five curated theme presets (`Graphite Studio`, `Arctic Slate`, `Carbon Cyan`, `Forest Night`, `Warm Sand`), full custom HEX palette editor with WCAG contrast checking, configurable fonts (`90%–130%`), and Solid / Mica / Acrylic / Tinted DWM window backdrops with immediate child-control theme refresh.
+
+---
+
+## Requirements & Dependencies
+
+- **OS**: Windows 10/11 x64
+- **Toolchain**: Visual Studio 2022 / MSVC 2022 (`cl.exe`, C17), CMake `>= 3.21`, Ninja, `vcpkg` (`x64-windows` triplet, manifest mode)
+- **vcpkg Dependencies** (`vcpkg.json`):
+  - `ffmpeg[avcodec,avformat,swscale,swresample,zlib]`
+  - `libwebp` (`webp`, `webpdemux`)
+  - `giflib`
+  - `libpng`
+  - `sqlite3`
+- **Vendored C Single/Pair Libraries** (`third_party/`):
+  - `cgltf` v1.15 (glTF 2.0 / GLB, MIT)
+  - `ufbx` (FBX / OBJ, MIT / Unlicense)
+
+---
+
+## Building on Windows x64
+
+From an **x64 Native Tools Command Prompt for VS 2022** (or any PowerShell session with MSVC initialized and `VCPKG_ROOT` set):
+
+```powershell
+if (Test-Path build) {
+  Remove-Item build -Recurse -Force
+}
+
+cmake -S . -B build `
+  -G Ninja `
+  -DCMAKE_MAKE_PROGRAM=ninja `
+  -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+  -DVCPKG_TARGET_TRIPLET=x64-windows `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DBUILD_TESTING=ON `
+  -DCMAKE_INSTALL_PREFIX="$PWD\package"
+
+cmake --build build --parallel
+
+$env:PATH = "$PWD\build\vcpkg_installed\x64-windows\bin;$env:PATH"
+ctest --test-dir build --output-on-failure
+
+cmake --install build --prefix package
+```
+
+Verify the standalone portable package with `PATH` restricted to `C:\Windows\System32`:
+
+```powershell
+& .\package\DynamicMedia.exe --self-check
+```
+
+---
+
+## Running the Companion Web Console (Optional)
+
+```bash
+npm install
+npm run dev
+```
+
+---
+
+## Project Structure
+
+```text
+native/
+  include/        Strict ISO C17 public headers (dm_*.h)
+  src/            Native Win32 UI, decoders, cache DB, audio, OLE D&D, 3D & sequence export
+tests/            5 CTest suites (paths, navigation/D&D, settings/layout, SQLite DB, decoders/3D/seq)
+third_party/      Vendored C parsers (cgltf, ufbx)
+resources/        defaults.ini, app manifest, Win32 RC script, branding & icon assets
+docs/             Architecture, CI diagnostics, dependencies, settings & feature specs
+src/              Separate React/Vite setup & inspection console
+```
+
+---
+
+## Verification & Status
+
+- **Baseline CI**: Windows x64 Run #32 verified the baseline CMake/Ninja/vcpkg build, 5/5 CTest suites, `--self-check`, and portable ZIP packaging.
+- **Post-baseline Native Expansion**: Subsequent C17 features (tiered HOT/WARM playback, persistent compressed video preview cache, 300 ms audio dwell, immediate theme propagation, Other Files shell thumbnails, async OLE Copy/Move transfers, CPU 3D model `.xpng` thumbnails + COM provider DLL, and FFmpeg image-sequence export) plus expanded C17 unit tests pass strict `-std=c17 -Wall -Wextra -Werror -fsanitize=address,undefined` checks for pure-C17 suites on Linux and await a fresh GitHub Actions Windows x64 push run and interactive Windows desktop verification.
+
+---
+
+## Documentation
+
+- [docs/BUILD_AND_RELEASE.md](docs/BUILD_AND_RELEASE.md) — Build, test, packaging, and release verification steps
+- [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) — vcpkg manifest, system libraries, and vendored parsers
+- [docs/SETTINGS_MENU_SPEC.md](docs/SETTINGS_MENU_SPEC.md) — Settings schema, defaults precedence, and persistence keys
+- [docs/GUI_RETOUCHING.md](docs/GUI_RETOUCHING.md) — Win32 styling tokens, layout metrics, and UI interaction guide
+- [docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md) — Source-audited status and CI boundary

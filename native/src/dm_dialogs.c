@@ -931,13 +931,19 @@ static void build_category_page(DmSettingsDlgState *st) {
 
         case DM_SCAT_EXPLORER: {
             bool installed = dm_shell_is_context_menu_installed();
-            add_ctrl(st, L"STATIC",
-                     installed ? L"Status: INSTALLED in HKEY_CURRENT_USER (HKCU)" : L"Status: NOT INSTALLED in HKEY_CURRENT_USER",
+            bool reg3d = dm_shell_is_3d_provider_registered();
+            d->shell_register_3d_thumbnail_provider = reg3d;
+            wchar_t est[256];
+            _snwprintf(est, 256,
+                       L"Context Menu: %ls  |  3D Thumbnail COM: %ls",
+                       installed ? L"INSTALLED (HKCU)" : L"NOT INSTALLED",
+                       reg3d ? L"REGISTERED (HKCU)" : L"NOT REGISTERED");
+            add_ctrl(st, L"STATIC", est,
                      SS_LEFT | SS_CENTERIMAGE, left, y, col_w, row_h, IDC_EXP_STATUS, true);
             y += row_h + 8;
             add_checkbox(st, IDC_EXP_ENABLE, L"Enable Windows Explorer right-click menu ('Bookmark in Dynamic Media')", left, y, col_w, row_h, installed);
             y += row_h + 6;
-            add_checkbox(st, IDC_EXP_ENABLE_3D, L"Register optional HKCU Explorer 3D .xpng thumbnail handler (requires DynamicMediaThumbProvider.dll)", left, y, col_w, row_h, d->shell_register_3d_thumbnail_provider);
+            add_checkbox(st, IDC_EXP_ENABLE_3D, L"Register optional HKCU Explorer 3D .xpng thumbnail handler (requires DynamicMediaThumbProvider.dll)", left, y, col_w, row_h, reg3d);
             y += row_h + 8;
             add_ctrl(st, L"STATIC", L"Context menu label (read-only):  Bookmark in Dynamic Media", SS_LEFT | SS_CENTERIMAGE, left, y, col_w, row_h, 0, true);
             y += row_h + 10;
@@ -1883,8 +1889,29 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 build_category_page(st);
                 return 0;
             }
+            if (id == IDC_EXP_ENABLE_3D) {
+                if (is_checked(st->content_pane, IDC_EXP_ENABLE_3D)) {
+                    if (!dm_shell_register_3d_provider(NULL)) {
+                        MessageBoxW(hwnd,
+                                    L"Could not find DynamicMediaThumbProvider.dll next to DynamicMedia.exe or write HKCU registration.",
+                                    L"3D Explorer Thumbnail Handler",
+                                    MB_OK | MB_ICONWARNING);
+                    }
+                } else {
+                    dm_shell_unregister_3d_provider();
+                }
+                st->draft.shell_register_3d_thumbnail_provider = dm_shell_is_3d_provider_registered();
+                if (st->host.on_refresh_shell_state) {
+                    st->host.on_refresh_shell_state(st->host.user_data);
+                }
+                build_category_page(st);
+                return 0;
+            }
             if (id == IDC_EXP_REPAIR) {
                 dm_shell_install_context_menu(NULL);
+                if (st->draft.shell_register_3d_thumbnail_provider || dm_shell_is_3d_provider_registered()) {
+                    dm_shell_register_3d_provider(NULL);
+                }
                 if (st->host.on_refresh_shell_state) {
                     st->host.on_refresh_shell_state(st->host.user_data);
                 }

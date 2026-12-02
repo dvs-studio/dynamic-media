@@ -33,8 +33,27 @@ typedef enum DmMediaKind {
     DM_MEDIA_JPEG = 7,
     DM_MEDIA_BMP = 8,
     DM_MEDIA_TIFF = 9,
-    DM_MEDIA_AUDIO = 10
+    DM_MEDIA_AUDIO = 10,
+    DM_MEDIA_MODEL = 11,
+    DM_MEDIA_OTHER = 12
 } DmMediaKind;
+
+typedef enum DmThumbSource {
+    DM_THUMB_NONE = 0,
+    DM_THUMB_SHELL_THUMBNAIL = 1,
+    DM_THUMB_SHELL_ICON = 2,
+    DM_THUMB_MODEL_GENERATED = 3,
+    DM_THUMB_SRC_MODEL_AUTO = 3,
+    DM_THUMB_MODEL_OVERRIDE = 4,
+    DM_THUMB_SRC_MODEL_CUSTOM = 4,
+    DM_THUMB_DECODED = 5
+} DmThumbSource;
+
+typedef enum DmFocusTier {
+    DM_FOCUS_COLD = 0,
+    DM_FOCUS_WARM = 1,
+    DM_FOCUS_HOT  = 2
+} DmFocusTier;
 
 typedef enum DmSortKey {
     DM_SORT_NAME = 0,
@@ -130,6 +149,24 @@ typedef struct DmVideoPreviewRecord {
     int64_t updated_at;
 } DmVideoPreviewRecord;
 
+#define DM_MODEL_THUMB_VERSION 1
+
+typedef struct DmModelThumbRecord {
+    int64_t id;
+    char source_path[DM_MAX_PATH];
+    int64_t source_mtime;
+    int64_t source_size;
+    char cache_file[DM_MAX_NAME];
+    int32_t parser_ver;
+    int32_t renderer_ver;
+    int32_t width;
+    int32_t height;
+    bool user_override;
+    int32_t bg_style;
+    int64_t cache_bytes;
+    int64_t updated_at;
+} DmModelThumbRecord;
+
 typedef struct DmFrame {
     uint8_t *bgra;
     int32_t width;
@@ -165,6 +202,7 @@ typedef struct DmCardPreviewState {
     bool loading;
     bool failed;
     bool ready;
+    bool deferred;
     bool finished_segment;
     bool paused;
     bool has_loop_override;
@@ -174,6 +212,7 @@ typedef struct DmCardPreviewState {
     size_t current_frame_idx;
     int64_t elapsed_ms;
     int64_t last_tick_ms;
+    uint32_t warm_tick_acc_ms;
     int32_t loops_completed;
 } DmCardPreviewState;
 
@@ -188,6 +227,9 @@ typedef struct DmMediaEntry {
     uint8_t *thumb_bgra;
     bool thumb_ready;
     bool thumb_failed;
+    DmThumbSource thumb_source;
+    char extension_label[16];
+    bool custom_thumb_override;
     bool live_updated;
     bool selected;
     DmCardPreviewState preview;

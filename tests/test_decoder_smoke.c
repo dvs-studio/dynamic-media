@@ -1,5 +1,9 @@
 #include "dm_decoder.h"
+#include "dm_model_thumb.h"
 #include "dm_paths.h"
+#include "dm_resampler.h"
+#include "dm_seq_export.h"
+#include "dm_video_cache.h"
 
 #include <gif_lib.h>
 #include <libavcodec/avcodec.h>
@@ -649,6 +653,188 @@ int main(void) {
     DM_CHECK(wave.peaks[2] > wave.peaks[DM_AUDIO_WAVEFORM_BINS - 2]); /* Loud first half vs quiet second half */
     DM_CHECK(!dm_decode_gallery_preview(tmp_wav, 320, 15, 5000, &media));
     remove(tmp_wav);
+
+    /* 7. Transparent PNG compositing over dark backdrop (no cyan/transparent bleed) */
+    char tmp_alpha_png[DM_MAX_PATH];
+    make_tmp("alpha_clean.png", tmp_alpha_png, sizeof(tmp_alpha_png));
+    {
+        FILE *afp = fopen(tmp_alpha_png, "wb");
+        DM_CHECK(afp != NULL);
+        png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+        png_infop info = png ? png_create_info_struct(png) : NULL;
+        DM_CHECK(png && info);
+        DM_CHECK(setjmp(png_jmpbuf(png)) == 0);
+        png_init_io(png, afp);
+        png_set_IHDR(png, info, 2, 2, 8, PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE,
+                     PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+        png_write_info(png, info);
+        uint8_t r0[8] = { 0, 255, 255, 0,   255, 0, 0, 255 };
+        uint8_t r1[8] = { 0, 255, 0, 0,     0, 0, 255, 255 };
+        png_write_row(png, r0);
+        png_write_row(png, r1);
+        png_write_end(png, NULL);
+        png_destroy_write_struct(&png, &info);
+        fclose(afp);
+
+        DM_CHECK(dm_decode_media_file(tmp_alpha_png, 64, 1, &media));
+        DM_CHECK(media.frame_count == 1);
+        uint8_t *comp = dm_composite_bgra_over_rgb(media.frames[0].bgra, 2, 2, 0x1E1E1Eu);
+        DM_CHECK(comp != NULL);
+        /* Pure transparent pixel with cyan RGB (0,255,255,0) becomes exact backdrop (0x1E,0x1E,0x1E) */
+        DM_CHECK(comp[0] == 0x1E && comp[1] == 0x1E && comp[2] == 0x1E && comp[3] == 255);
+        DM_CHECK(comp[4] == 0 && comp[5] == 0 && comp[6] == 255 && comp[7] == 255);
+        free(comp);
+        dm_decoded_media_free(&media);
+        remove(tmp_alpha_png);
+    }
+
+    /* 8. Video cache compute dims, filename & FFmpeg encoder probe */
+    int32_t vcw = 0, vch = 0;
+    DM_CHECK(dm_video_cache_compute_encode_dims(1920, 1080, 240, &vcw, &vch));
+    DM_CHECK(vcw == 240 && vch > 0 && (vcw % 2 == 0) && (vch % 2 == 0));
+    DM_CHECK(dm_video_cache_compute_encode_dims(128, 72, 240, &vcw, &vch));
+    DM_CHECK(vcw == 128 && vch == 72); /* no upscale */
+
+    char vc_name[64];
+    dm_video_cache_make_filename("C:\\Videos\\take_01.mp4", 8, 240, "h264", vc_name, sizeof(vc_name));
+    DM_CHECK(strstr(vc_name, ".mkv") != NULL);
+
+    DmVideoEncoderInfo encs[8];
+    size_t enc_cnt = dm_video_cache_probe_encoders(encs, 8);
+    fprintf(stderr, "Video cache detected FFmpeg encoders: %zu\n", enc_cnt);
+
+    /* 9. 3D Model Thumbnail CPU Rasterizer (OBJ + GLB) + URI containment + .xpng atomic roundtrip */
+    DM_CHECK(dm_model_is_uri_safe("C:\\Models", "textures/albedo.png"));
+    DM_CHECK(!dm_model_is_uri_safe("C:\\Models", "https://evil.example/a.png"));
+    DM_CHECK(!dm_model_is_uri_safe("C:\\Models", "../secret.bin"));
+
+    char tmp_obj[DM_MAX_PATH];
+    make_tmp("tri.obj", tmp_obj, sizeof(tmp_obj));
+    {
+        FILE *ofp = fopen(tmp_obj, "wb");
+        DM_CHECK(ofp != NULL);
+        fprintf(ofp, "v 0.0 0.0 0.0\nv 1.0 0.0 0.0\nv 0.0 1.0 0.0\nf 1 2 3\n");
+        fclose(ofp);
+
+        uint8_t *m_bgra = NULL;
+        int32_t mw = 0, mh = 0;
+        char merr[256] = "";
+        DM_CHECK(dm_model_parse_and_render(tmp_obj, 128, DM_MODEL_BG_DARK, &m_bgra, &mw, &mh, merr, sizeof(merr)));
+        DM_CHECK(m_bgra != NULL && mw == 128 && mh == 128);
+
+        char tmp_xpng[DM_MAX_PATH];
+        make_tmp("tri.xpng", tmp_xpng, sizeof(tmp_xpng));
+        int64_t xbytes = 0;
+        DM_CHECK(dm_model_write_xpng_atomic(tmp_xpng, m_bgra, mw, mh, &xbytes));
+        DM_CHECK(xbytes > 0);
+        free(m_bgra);
+
+        uint8_t *r_bgra = NULL;
+        int32_t rw = 0, rh = 0;
+        DM_CHECK(dm_model_read_png_bgra(tmp_xpng, 0, &r_bgra, &rw, &rh));
+        DM_CHECK(r_bgra != NULL && rw == 128 && rh == 128);
+        free(r_bgra);
+        remove(tmp_xpng);
+        remove(tmp_obj);
+    }
+
+    char tmp_glb[DM_MAX_PATH];
+    make_tmp("tri.glb", tmp_glb, sizeof(tmp_glb));
+    {
+        static const char kGlbJsonRaw[] =
+            "{\"asset\":{\"version\":\"2.0\"},"
+            "\"scenes\":[{\"nodes\":[0]}],\"scene\":0,"
+            "\"nodes\":[{\"mesh\":0}],"
+            "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],"
+            "\"buffers\":[{\"byteLength\":36}],"
+            "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36,\"target\":34962}],"
+            "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]}]}";
+        size_t jlen = strlen(kGlbJsonRaw);
+        size_t jpad = (jlen + 3u) & ~3u;
+        uint32_t blen = 36u;
+        uint32_t total = (uint32_t)(12u + 8u + jpad + 8u + blen);
+        uint8_t *glb = (uint8_t *)calloc(1, total);
+        DM_CHECK(glb != NULL);
+        put_le32(glb + 0, 0x46546C67u); /* magic glTF */
+        put_le32(glb + 4, 2u);          /* version 2 */
+        put_le32(glb + 8, total);
+        put_le32(glb + 12, (uint32_t)jpad);
+        put_le32(glb + 16, 0x4E4F534Au); /* JSON */
+        memcpy(glb + 20, kGlbJsonRaw, jlen);
+        for (size_t k = jlen; k < jpad; ++k) glb[20 + k] = ' ';
+
+        size_t bpos = 20u + jpad;
+        put_le32(glb + bpos, blen);
+        put_le32(glb + bpos + 4, 0x004E4942u); /* BIN */
+        float verts[9] = { 0.0f, 0.0f, 0.0f,  1.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f };
+        memcpy(glb + bpos + 8, verts, sizeof(verts));
+        DM_CHECK(write_bytes_file(tmp_glb, glb, total));
+        free(glb);
+
+        uint8_t *g_bgra = NULL;
+        int32_t gw = 0, gh = 0;
+        char gerr[256] = "";
+        DM_CHECK(dm_model_parse_and_render(tmp_glb, 128, DM_MODEL_BG_LIGHT, &g_bgra, &gw, &gh, gerr, sizeof(gerr)));
+        DM_CHECK(g_bgra != NULL && gw == 128 && gh == 128);
+        free(g_bgra);
+        remove(tmp_glb);
+    }
+
+    /* 10. Image Sequence to Video Planner, Natural Sort, Gap/Mixed-Size Rules & Fit Rectangles */
+    DM_CHECK(dm_seq_natural_cmp("shot_2.png", "shot_10.png") < 0);
+    DM_CHECK(dm_seq_natural_cmp("SHOT_10.png", "shot_2.png") > 0);
+
+    char esc_out[256];
+    DM_CHECK(dm_seq_escape_concat_path("C:\\Media\\Bob's Clips\\f_01.png", esc_out, sizeof(esc_out)));
+    DM_CHECK(strstr(esc_out, "\\\\") != NULL && strstr(esc_out, "'\\''") != NULL);
+
+    char seq_p1[DM_MAX_PATH], seq_p2[DM_MAX_PATH], seq_p4[DM_MAX_PATH];
+    make_tmp("seq_0001.png", seq_p1, sizeof(seq_p1));
+    make_tmp("seq_0002.png", seq_p2, sizeof(seq_p2));
+    make_tmp("seq_0004.png", seq_p4, sizeof(seq_p4));
+    DM_CHECK(write_test_png(seq_p1));
+    DM_CHECK(write_test_png(seq_p2));
+    DM_CHECK(write_test_bmp_2x2(seq_p4)); /* intentionally different 2x2 size */
+
+    DmMediaEntry seq_entries[3];
+    memset(seq_entries, 0, sizeof(seq_entries));
+    dm_copy_str(seq_entries[0].file_path, sizeof(seq_entries[0].file_path), seq_p1);
+    dm_path_basename(seq_p1, seq_entries[0].file_name, sizeof(seq_entries[0].file_name));
+    seq_entries[0].kind = DM_MEDIA_PNG;
+
+    dm_copy_str(seq_entries[1].file_path, sizeof(seq_entries[1].file_path), seq_p4);
+    dm_path_basename(seq_p4, seq_entries[1].file_name, sizeof(seq_entries[1].file_name));
+    seq_entries[1].kind = DM_MEDIA_BMP;
+
+    dm_copy_str(seq_entries[2].file_path, sizeof(seq_entries[2].file_path), seq_p2);
+    dm_path_basename(seq_p2, seq_entries[2].file_name, sizeof(seq_entries[2].file_name));
+    seq_entries[2].kind = DM_MEDIA_PNG;
+
+    size_t sel_idxs[3] = { 0, 1, 2 };
+    DmSeqPlan splan;
+    DM_CHECK(dm_seq_build_plan_from_selection(seq_entries, 3, sel_idxs, 3, false, &splan));
+    DM_CHECK(splan.is_valid && splan.is_numbered_sequence && splan.item_count == 3);
+    DM_CHECK(splan.gap_count == 1 && splan.gaps[0].start_frame == 3 && splan.gaps[0].end_frame == 3);
+    DM_CHECK(dm_seq_inspect_frames(&splan));
+    DM_CHECK(splan.has_mixed_sizes && splan.max_w == 4 && splan.min_w == 2);
+
+    DmSeqExportCapabilities scaps;
+    dm_seq_probe_capabilities(&scaps);
+    DmSeqExportConfig scfg;
+    dm_seq_default_config(&splan, &scaps, &scfg);
+    char serr[256] = "";
+    DM_CHECK(!dm_seq_validate_config(&splan, &scaps, &scfg, serr, sizeof(serr))); /* blocked by gap + mixed size */
+
+    int32_t dx, dy, dw, dh, sx, sy, sw, sh;
+    dm_seq_compute_fit_rect(1000, 500, 1000, 1000, DM_SEQ_FIT_CONTAIN, &dx, &dy, &dw, &dh, &sx, &sy, &sw, &sh);
+    DM_CHECK(dx == 0 && dy == 250 && dw == 1000 && dh == 500);
+    dm_seq_compute_fit_rect(1000, 500, 500, 500, DM_SEQ_FIT_COVER, &dx, &dy, &dw, &dh, &sx, &sy, &sw, &sh);
+    DM_CHECK(dx == 0 && dy == 0 && dw == 500 && dh == 500 && sx == 250 && sw == 500 && sh == 500);
+
+    dm_seq_plan_free(&splan);
+    remove(seq_p1);
+    remove(seq_p2);
+    remove(seq_p4);
 
     printf("test_decoder_smoke: PASSED\n");
     return 0;

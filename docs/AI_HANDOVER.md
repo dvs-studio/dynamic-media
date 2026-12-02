@@ -198,3 +198,16 @@ Read them alongside the earlier focus/baking/theme specification. This update is
 ## Image sequence to video export handover
 
 See [IMAGE_SEQUENCE_TO_VIDEO_SPEC.md](IMAGE_SEQUENCE_TO_VIDEO_SPEC.md) for the complete right-click workflow, sequence detection, simplified presets, manual encoding controls, Auto-size/Ignore source-size differences, FFmpeg API/process architecture, non-blocking loader, progress/cancel, atomic output and tests. Existing FFmpeg decode linkage does not prove encoder availability. This is a specification until source implementation and Windows verification are complete.
+
+---
+
+## 2026-12-02 — Full Media, Transfer, 3D Thumbnails, Sequence Export & README Handover
+
+All native C17 feature modules and test expansions requested in the handover specifications have been implemented and aligned across `native/`, `tests/`, `CMakeLists.txt`, `.github/workflows/windows-build.yml`, and root `/README.md`:
+
+- **Headers aligned & audited**: restored full `DmMediaKind` (`DM_MEDIA_MODEL`, `DM_MEDIA_OTHER`), `DmThumbSource`, `DmFocusTier`, `DmCardPreviewState.deferred` / `warm_tick_acc_ms`, `DmMediaEntry` thumbnail metadata fields in `native/include/dm_types.h`, and compositor declarations (`dm_composite_bgra_over_rgb`, `dm_composite_bgra_over_checkerboard`) in `native/include/dm_resampler.h`. All 16 non-Win32/media modules + `third_party/ufbx/ufbx.c` pass strict `gcc -std=c17 -Wall -Wextra -Werror -fsyntax-only`.
+- **Native modules added/updated**: `dm_shell_thumbs.c/.h`, `dm_video_cache.c/.h`, `dm_model_thumb.c/.h`, `dm_seq_export.c/.h`, `dm_thumb_provider.c` + `.def`, updated `dm_dragdrop.c` (removed artificial 256-item cap, async Copy/Move worker + conflict modal), `dm_drag_source.c` (`CF_HDROP` copy+move), `dm_preview_scheduler.c` (`HOT`+`WARM` multi-row queue + 0.6x WARM cadence), `dm_ui_layout.c`, `dm_db.c`, `dm_settings.c`, `dm_dialogs.c`, and `dm_main.c`.
+- **Tests expanded (`tests/*.c`)**:
+  - `test_paths_and_formats`, `test_navigation_quicklook`, and `test_settings_and_layout` compile and pass on Linux with `-std=c17 -Wall -Wextra -Werror -fsanitize=address,undefined`.
+  - `test_db_and_xcache` and `test_decoder_smoke` expanded with `video_previews` LRU, `model_thumbs` override preservation, transparent PNG alpha compositing, `dm_video_cache` checks, synthetic OBJ & GLB `.xpng` renders, and `dm_seq_export` planner checks (await Windows CI linking FFmpeg/libpng/sqlite3).
+- **Remaining action on push**: trigger Windows x64 CI (`windows-build.yml`) to verify MSVC 2022 + Ninja build, 5/5 CTest pass, `DynamicMediaThumbProvider.dll` + `DynamicMedia.exe --self-check`, and manually verify Win32 desktop interactions.
