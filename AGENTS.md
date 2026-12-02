@@ -309,7 +309,7 @@ Agents must read docs/IMAGE_SEQUENCE_TO_VIDEO_SPEC.md. Add a right-click Render 
 ## Windows compile regression guard — model thumbnail and resampler APIs (2026-12-02)
 
 - Read the latest section in `docs/BUILD_DIAGNOSTICS.md` before editing the native build.
-- The pinned vendored ufbx `ufbx_load_opts` has no `memory_limit` field. Never set fields that are absent from `third_party/ufbx/ufbx.h`; use the allocator API supported by the pinned version if a hard memory budget is needed.
+- The pinned vendored ufbx `ufbx_load_opts` has no top-level `memory_limit`; the supported limits are `opts.temp_allocator.memory_limit` and `opts.result_allocator.memory_limit` through `ufbx_allocator_opts`. Set deliberate per-allocator budgets and document that they are not an aggregate cap. Never use `opts.memory_limit`.
 - `dm_paths.c` currently owns a static UTF-8 fopen helper named `dm_paths_fopen_utf8`. Do not call an undeclared `dm_fopen_utf8`; expose the shared helper in `dm_paths.h` or provide a local implementation with a correct prototype and Windows UTF-8 conversion.
 - `dm_path_extension` is not currently part of the `dm_paths.h/.c` API. Add and test it or extract the extension from a basename safely; do not leave C4013 implicit declarations.
 - `dm_resampler.h` exposes `dm_resample_bgra_auto(src, sw, sh, dw, dh)`, returning an allocated buffer. It does not expose `dm_resample_bgra_hq`. Do not call the missing six-argument symbol; match the existing ownership/signature or implement a real HQ API.
