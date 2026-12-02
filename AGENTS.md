@@ -304,3 +304,15 @@ These documents cover exact DJV Open With, PNG alpha compositing, Show other fil
 ## 2026-12-01 — Image sequence video export requirements
 
 Agents must read docs/IMAGE_SEQUENCE_TO_VIDEO_SPEC.md. Add a right-click Render Image Sequence to Video command, sequence review, Simplified Preset and Manual dialogs, Auto-size and Ignore source-size differences, runtime-verified codecs, background FFmpeg encoding with a persistent loader/progress/cancel, output probing and atomic finalization. Keep the UI responsive and source frames untouched. Do not claim implementation from this documentation.
+
+
+## Windows compile regression guard — model thumbnail and resampler APIs (2026-12-02)
+
+- Read the latest section in `docs/BUILD_DIAGNOSTICS.md` before editing the native build.
+- The pinned vendored ufbx `ufbx_load_opts` has no `memory_limit` field. Never set fields that are absent from `third_party/ufbx/ufbx.h`; use the allocator API supported by the pinned version if a hard memory budget is needed.
+- `dm_paths.c` currently owns a static UTF-8 fopen helper named `dm_paths_fopen_utf8`. Do not call an undeclared `dm_fopen_utf8`; expose the shared helper in `dm_paths.h` or provide a local implementation with a correct prototype and Windows UTF-8 conversion.
+- `dm_path_extension` is not currently part of the `dm_paths.h/.c` API. Add and test it or extract the extension from a basename safely; do not leave C4013 implicit declarations.
+- `dm_resampler.h` exposes `dm_resample_bgra_auto(src, sw, sh, dw, dh)`, returning an allocated buffer. It does not expose `dm_resample_bgra_hq`. Do not call the missing six-argument symbol; match the existing ownership/signature or implement a real HQ API.
+- Treat every MSVC C4013 warning as a defect, not harmless noise. Verify declarations, definitions, signatures and allocation ownership before compiling.
+- For model thumbnail generation, avoid implicitly loading external FBX/OBJ files unless required; if required, constrain the ufbx open callback to the model directory.
+- Do not report CI green until build, CTest, install, self-check and portable packaging all pass on the current main commit.
