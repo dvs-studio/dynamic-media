@@ -217,6 +217,30 @@ bool dm_djv_build_command_line(
     return n > 0 && (size_t)n < out_cap;
 }
 
+bool dm_djv_build_sequence_command_line(
+    const char *exe_path,
+    const char *target_path,
+    int32_t fps,
+    char *out_cmdline,
+    size_t out_cap
+) {
+    if (!exe_path || !*exe_path || !target_path || !*target_path || !out_cmdline || out_cap < 16) {
+        return false;
+    }
+    if (!dm_path_is_absolute(target_path)) {
+        return false;
+    }
+    char qexe[DM_MAX_PATH * 2];
+    char qtarget[DM_MAX_PATH * 2];
+    if (!dm_quicklook_quote_arg(exe_path, qexe, sizeof(qexe)) ||
+        !dm_quicklook_quote_arg(target_path, qtarget, sizeof(qtarget))) {
+        return false;
+    }
+    if (fps < 1 || fps > 120) fps = 24;
+    int n = snprintf(out_cmdline, out_cap, "%s %s -speed %d", qexe, qtarget, (int)fps);
+    return n > 0 && (size_t)n < out_cap;
+}
+
 bool dm_everything_build_command_line(
     const char *exe_path,
     const char *folder_path,
@@ -376,6 +400,54 @@ bool dm_djv_launch(const DmSettings *settings, const char *target_path, char *ou
     return true;
 }
 
+bool dm_djv_launch_sequence(
+    const DmSettings *settings,
+    const char *target_path,
+    int32_t fps,
+    char *out_status,
+    size_t status_cap
+) {
+    char exe_path[DM_MAX_PATH];
+    exe_path[0] = '\0';
+    if (settings && settings->djv_exe_path[0]) {
+        dm_copy_str(exe_path, sizeof(exe_path), settings->djv_exe_path);
+    } else {
+        dm_djv_auto_detect(exe_path, sizeof(exe_path));
+    }
+    if (!exe_path[0]) {
+        if (out_status) dm_copy_str(out_status, status_cap, "DJV is not installed or configured (Settings > QuickLook & Tools).");
+        return false;
+    }
+    if (!win_file_exists_utf8(exe_path)) {
+        if (out_status) snprintf(out_status, status_cap, "Configured DJV executable not found: %s", exe_path);
+        return false;
+    }
+    char cmd_utf8[DM_MAX_PATH * 4];
+    if (!dm_djv_build_sequence_command_line(exe_path, target_path, fps, cmd_utf8, sizeof(cmd_utf8))) {
+        if (out_status) dm_copy_str(out_status, status_cap, "Failed to quote DJV sequence path.");
+        return false;
+    }
+    wchar_t wexe[DM_MAX_PATH];
+    wchar_t wcmd[DM_MAX_PATH * 4];
+    if (MultiByteToWideChar(CP_UTF8, 0, exe_path, -1, wexe, DM_MAX_PATH) <= 0 ||
+        MultiByteToWideChar(CP_UTF8, 0, cmd_utf8, -1, wcmd, DM_MAX_PATH * 4) <= 0) {
+        return false;
+    }
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = sizeof(si);
+    if (!CreateProcessW(wexe, wcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        if (out_status) snprintf(out_status, status_cap, "Failed to launch DJV sequence (error %lu).", (unsigned long)GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (out_status) dm_copy_str(out_status, status_cap, "Opened image sequence in DJV.");
+    return true;
+}
+
 bool dm_everything_auto_detect(char *out_exe, size_t out_cap) {
     if (!out_exe || out_cap == 0) return false;
     out_exe[0] = '\0';
@@ -449,6 +521,12 @@ bool dm_djv_auto_detect(char *out_exe, size_t out_cap) {
 bool dm_djv_launch(const DmSettings *settings, const char *target_path, char *out_status, size_t status_cap) {
     (void)settings; (void)target_path;
     if (out_status) dm_copy_str(out_status, status_cap, "DJV process launch requires Windows.");
+    return false;
+}
+
+bool dm_djv_launch_sequence(const DmSettings *settings, const char *target_path, int32_t fps, char *out_status, size_t status_cap) {
+    (void)settings; (void)target_path; (void)fps;
+    if (out_status) dm_copy_str(out_status, status_cap, "DJV sequence launch requires Windows.");
     return false;
 }
 

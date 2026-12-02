@@ -234,3 +234,100 @@ uint8_t *dm_resample_bgra_auto(
     }
     return dm_resample_bgra_bilinear(src, sw, sh, dw, dh);
 }
+
+uint8_t *dm_composite_bgra_over_rgb(
+    const uint8_t *src_bgra,
+    int32_t w,
+    int32_t h,
+    uint32_t rgb_backdrop
+) {
+    if (!src_bgra || w <= 0 || h <= 0) {
+        return NULL;
+    }
+    size_t count = (size_t)w * (size_t)h;
+    uint8_t *out = (uint8_t *)malloc(count * 4u);
+    if (!out) {
+        return NULL;
+    }
+
+    const uint32_t bg_r = (rgb_backdrop >> 16) & 0xFFu;
+    const uint32_t bg_g = (rgb_backdrop >> 8) & 0xFFu;
+    const uint32_t bg_b = rgb_backdrop & 0xFFu;
+
+    for (size_t i = 0; i < count; ++i) {
+        const uint8_t *s = src_bgra + i * 4u;
+        uint8_t *d = out + i * 4u;
+        uint32_t a = s[3];
+        if (a == 255u) {
+            d[0] = s[0];
+            d[1] = s[1];
+            d[2] = s[2];
+            d[3] = 255u;
+        } else if (a == 0u) {
+            d[0] = (uint8_t)bg_b;
+            d[1] = (uint8_t)bg_g;
+            d[2] = (uint8_t)bg_r;
+            d[3] = 255u;
+        } else {
+            uint32_t inv_a = 255u - a;
+            d[0] = (uint8_t)((s[0] * a + bg_b * inv_a + 127u) / 255u);
+            d[1] = (uint8_t)((s[1] * a + bg_g * inv_a + 127u) / 255u);
+            d[2] = (uint8_t)((s[2] * a + bg_r * inv_a + 127u) / 255u);
+            d[3] = 255u;
+        }
+    }
+    return out;
+}
+
+uint8_t *dm_composite_bgra_over_checkerboard(
+    const uint8_t *src_bgra,
+    int32_t w,
+    int32_t h,
+    int32_t cell_px,
+    uint32_t rgb_a,
+    uint32_t rgb_b
+) {
+    if (!src_bgra || w <= 0 || h <= 0) {
+        return NULL;
+    }
+    if (cell_px <= 0) cell_px = 8;
+    size_t count = (size_t)w * (size_t)h;
+    uint8_t *out = (uint8_t *)malloc(count * 4u);
+    if (!out) {
+        return NULL;
+    }
+
+    for (int32_t y = 0; y < h; ++y) {
+        int32_t cy = y / cell_px;
+        for (int32_t x = 0; x < w; ++x) {
+            int32_t cx = x / cell_px;
+            uint32_t bg = (((cx + cy) & 1) == 0) ? rgb_a : rgb_b;
+            uint32_t bg_r = (bg >> 16) & 0xFFu;
+            uint32_t bg_g = (bg >> 8) & 0xFFu;
+            uint32_t bg_b = bg & 0xFFu;
+
+            size_t idx = ((size_t)y * (size_t)w + (size_t)x) * 4u;
+            const uint8_t *s = src_bgra + idx;
+            uint8_t *d = out + idx;
+            uint32_t a = s[3];
+            if (a == 255u) {
+                d[0] = s[0];
+                d[1] = s[1];
+                d[2] = s[2];
+                d[3] = 255u;
+            } else if (a == 0u) {
+                d[0] = (uint8_t)bg_b;
+                d[1] = (uint8_t)bg_g;
+                d[2] = (uint8_t)bg_r;
+                d[3] = 255u;
+            } else {
+                uint32_t inv_a = 255u - a;
+                d[0] = (uint8_t)((s[0] * a + bg_b * inv_a + 127u) / 255u);
+                d[1] = (uint8_t)((s[1] * a + bg_g * inv_a + 127u) / 255u);
+                d[2] = (uint8_t)((s[2] * a + bg_r * inv_a + 127u) / 255u);
+                d[3] = 255u;
+            }
+        }
+    }
+    return out;
+}

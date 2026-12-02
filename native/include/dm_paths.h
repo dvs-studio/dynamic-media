@@ -4,11 +4,15 @@
 #include "dm_types.h"
 
 DmMediaKind dm_detect_media_kind(const char *path);
+DmMediaKind dm_classify_file_kind(const char *path, bool include_other_files);
 bool dm_is_video_candidate_ext(const char *path);
 bool dm_is_audio_ext(const char *path);
+bool dm_is_model_ext(const char *path);
 bool dm_is_animatable_kind(DmMediaKind kind);
 bool dm_is_still_image_kind(DmMediaKind kind);
 bool dm_is_audio_kind(DmMediaKind kind);
+bool dm_is_model_kind(DmMediaKind kind);
+bool dm_is_other_kind(DmMediaKind kind);
 bool dm_probe_png_is_apng(const char *path);
 const char *dm_media_kind_label(DmMediaKind kind);
 

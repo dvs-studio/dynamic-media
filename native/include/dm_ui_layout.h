@@ -93,6 +93,7 @@ void dm_ui_compute_layout(const DmUiLayoutParams *params, DmUiLayout *out);
 bool dm_ui_rect_contains(DmRect r, int32_t x, int32_t y);
 bool dm_ui_card_rect(const DmUiLayout *layout, size_t item_index, DmRect *out_rect);
 bool dm_ui_card_is_visible(const DmUiLayout *layout, size_t item_index);
+DmFocusTier dm_ui_card_focus_tier(const DmUiLayout *layout, size_t item_index);
 int dm_ui_hit_test_card(const DmUiLayout *layout, size_t item_count, int32_t mx, int32_t my);
 DmCommandId dm_ui_hit_test_toolbar(const DmUiLayout *layout, int32_t mx, int32_t my, bool *out_is_overflow);
 

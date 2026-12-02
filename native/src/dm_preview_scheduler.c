@@ -13,6 +13,7 @@ void dm_scheduler_init(
     memset(sched, 0, sizeof(*sched));
     sched->folder_generation = 1;
     sched->next_request_id = 1;
+    sched->effective_fps = DM_GALLERY_DEFAULT_FPS;
     dm_scheduler_set_limits(sched, max_concurrent_jobs, memory_budget_bytes);
 }
 
@@ -34,8 +35,18 @@ void dm_scheduler_reset_folder(DmPreviewScheduler *sched, uint64_t new_generatio
     if (!sched) return;
     sched->folder_generation = new_generation;
     sched->queue_count = 0;
+    sched->rr_cursor = 0;
     sched->current_memory_bytes = 0;
     sched->reserved_memory_bytes = 0;
+    sched->hot_count = 0;
+    sched->warm_count = 0;
+    sched->cold_count = 0;
+    sched->deferred_count = 0;
+    sched->active_playing_count = 0;
+    sched->degrade_level = 0;
+    sched->degraded_under_load = false;
+    sched->cache_hits = 0;
+    sched->decode_failures = 0;
 }
 
 void dm_scheduler_set_paused_inactive(DmPreviewScheduler *sched, bool paused) {
@@ -49,7 +60,7 @@ size_t dm_scheduler_estimate_job_bytes(int32_t max_dim, int32_t target_fps, int3
     if (dim > 640) dim = 640;
 
     int32_t fps = target_fps > 0 ? target_fps : DM_GALLERY_DEFAULT_FPS;
-    if (fps < 8) fps = 8;
+    if (fps < 4) fps = 4;
     if (fps > 30) fps = 30;
 
     int32_t dur = max_duration_ms > 0 ? max_duration_ms : DM_GALLERY_PREVIEW_MAX_MS;
@@ -72,20 +83,32 @@ void dm_scheduler_release_reservation(DmPreviewScheduler *sched, size_t reserved
     }
 }
 
-bool dm_scheduler_enqueue(
+bool dm_scheduler_enqueue_tiered(
     DmPreviewScheduler *sched,
     size_t entry_index,
     const char *file_path,
     bool is_selected,
+    DmFocusTier focus_tier,
     int32_t max_dim,
     int32_t target_fps,
     uint64_t *out_request_id
 ) {
     if (!sched || !file_path || !*file_path) return false;
+    if (focus_tier == DM_FOCUS_COLD) return false;
 
     char norm[DM_MAX_PATH];
     if (!dm_normalize_path(file_path, norm, sizeof(norm))) {
         return false;
+    }
+
+    int32_t eff_dim = max_dim > 0 ? max_dim : DM_GALLERY_DEFAULT_MAX_DIM;
+    int32_t eff_fps = target_fps > 0 ? target_fps : DM_GALLERY_DEFAULT_FPS;
+    if (focus_tier == DM_FOCUS_WARM) {
+        /* Pre-decode warm row cleanly at lightweight cadence (min 4 fps) */
+        int32_t wfps = (eff_fps * 3) / 5;
+        if (wfps < 4) wfps = 4;
+        eff_fps = wfps;
+        if (eff_dim > 240) eff_dim = 240;
     }
 
     for (size_t i = 0; i < sched->queue_count; ++i) {
@@ -95,14 +118,37 @@ bool dm_scheduler_enqueue(
             if (is_selected) {
                 sched->queue[i].is_selected = true;
             }
+            if ((int)focus_tier > (int)sched->queue[i].focus_tier) {
+                sched->queue[i].focus_tier = focus_tier;
+                sched->queue[i].max_dim = max_dim > 0 ? max_dim : DM_GALLERY_DEFAULT_MAX_DIM;
+                sched->queue[i].target_fps = target_fps > 0 ? target_fps : DM_GALLERY_DEFAULT_FPS;
+                sched->queue[i].reserved_bytes = dm_scheduler_estimate_job_bytes(
+                    sched->queue[i].max_dim, sched->queue[i].target_fps, sched->queue[i].max_duration_ms);
+            }
             if (out_request_id) *out_request_id = sched->queue[i].request_id;
             return true;
         }
     }
 
     if (sched->queue_count >= DM_SCHEDULER_MAX_QUEUE) {
-        if (!is_selected) {
-            return false;
+        /* Evict a COLD or WARM item if a HOT/selected item arrives */
+        size_t evict = (size_t)-1;
+        for (size_t i = sched->queue_count; i > 0; --i) {
+            size_t idx = i - 1u;
+            if (!sched->queue[idx].is_selected && (int)sched->queue[idx].focus_tier < (int)focus_tier) {
+                evict = idx;
+                break;
+            }
+        }
+        if (evict == (size_t)-1) {
+            if (!is_selected) {
+                return false;
+            }
+            evict = sched->queue_count - 1u;
+        }
+        if (evict + 1u < sched->queue_count) {
+            memmove(&sched->queue[evict], &sched->queue[evict + 1u],
+                    (sched->queue_count - evict - 1u) * sizeof(DmPreviewJob));
         }
         --sched->queue_count;
     }
@@ -117,8 +163,9 @@ bool dm_scheduler_enqueue(
     job->entry_index = entry_index;
     dm_copy_str(job->file_path, sizeof(job->file_path), norm);
     job->is_selected = is_selected;
-    job->max_dim = max_dim > 0 ? max_dim : DM_GALLERY_DEFAULT_MAX_DIM;
-    job->target_fps = target_fps > 0 ? target_fps : DM_GALLERY_DEFAULT_FPS;
+    job->focus_tier = focus_tier;
+    job->max_dim = eff_dim;
+    job->target_fps = eff_fps;
     job->max_duration_ms = DM_GALLERY_PREVIEW_MAX_MS;
     job->reserved_bytes = dm_scheduler_estimate_job_bytes(job->max_dim, job->target_fps, job->max_duration_ms);
 
@@ -126,6 +173,27 @@ bool dm_scheduler_enqueue(
         *out_request_id = req_id;
     }
     return true;
+}
+
+bool dm_scheduler_enqueue(
+    DmPreviewScheduler *sched,
+    size_t entry_index,
+    const char *file_path,
+    bool is_selected,
+    int32_t max_dim,
+    int32_t target_fps,
+    uint64_t *out_request_id
+) {
+    return dm_scheduler_enqueue_tiered(
+        sched,
+        entry_index,
+        file_path,
+        is_selected,
+        DM_FOCUS_HOT,
+        max_dim,
+        target_fps,
+        out_request_id
+    );
 }
 
 void dm_scheduler_cancel_entry(DmPreviewScheduler *sched, size_t entry_index) {
@@ -140,6 +208,82 @@ void dm_scheduler_cancel_entry(DmPreviewScheduler *sched, size_t entry_index) {
         }
     }
     sched->queue_count = w;
+    if (sched->queue_count == 0) {
+        sched->rr_cursor = 0;
+    } else if (sched->rr_cursor >= sched->queue_count) {
+        sched->rr_cursor %= sched->queue_count;
+    }
+}
+
+static size_t find_candidate_for_tier(
+    const DmPreviewScheduler *sched,
+    DmFocusTier target_tier,
+    bool require_selected,
+    size_t free_bytes,
+    bool *out_saw_current_gen
+) {
+    if (sched->queue_count == 0) return (size_t)-1;
+    size_t start = sched->rr_cursor % sched->queue_count;
+    for (size_t step = 0; step < sched->queue_count; ++step) {
+        size_t i = (start + step) % sched->queue_count;
+        const DmPreviewJob *j = &sched->queue[i];
+        if (j->folder_generation != sched->folder_generation) {
+            continue;
+        }
+        *out_saw_current_gen = true;
+        if (j->focus_tier != target_tier) continue;
+        if (require_selected && !j->is_selected) continue;
+        size_t est = j->reserved_bytes;
+        if (est == 0) {
+            est = dm_scheduler_estimate_job_bytes(j->max_dim, j->target_fps, j->max_duration_ms);
+        }
+        if (est <= free_bytes) {
+            return i;
+        }
+    }
+    return (size_t)-1;
+}
+
+static size_t find_adaptive_candidate(
+    DmPreviewScheduler *sched,
+    DmFocusTier target_tier,
+    size_t free_bytes,
+    int32_t *out_dim,
+    int32_t *out_fps,
+    size_t *out_est
+) {
+    /* Only adaptively downscale if existing allocations are already resident (>4 MB)
+       so tight single-job unit budgets do not get bypassed unexpectedly. */
+    if (sched->queue_count == 0 || (sched->current_memory_bytes + sched->reserved_memory_bytes) < (1024u * 1024u)) {
+        return (size_t)-1;
+    }
+    static const int32_t dim_steps[] = { 192, 144, 112, 96 };
+    static const int32_t fps_steps[] = { 8, 6, 4, 4 };
+    size_t start = sched->rr_cursor % sched->queue_count;
+    for (size_t step = 0; step < sched->queue_count; ++step) {
+        size_t i = (start + step) % sched->queue_count;
+        const DmPreviewJob *j = &sched->queue[i];
+        if (j->folder_generation != sched->folder_generation) continue;
+        if (j->focus_tier != target_tier) continue;
+
+        for (size_t lv = 0; lv < 4; ++lv) {
+            int32_t ndim = j->max_dim < dim_steps[lv] ? j->max_dim : dim_steps[lv];
+            int32_t nfps = j->target_fps < fps_steps[lv] ? j->target_fps : fps_steps[lv];
+            if (nfps < 4) nfps = 4;
+            size_t nest = dm_scheduler_estimate_job_bytes(ndim, nfps, j->max_duration_ms);
+            if (nest <= free_bytes) {
+                *out_dim = ndim;
+                *out_fps = nfps;
+                *out_est = nest;
+                sched->degraded_under_load = true;
+                if ((int32_t)(lv + 1) > sched->degrade_level) {
+                    sched->degrade_level = (int32_t)(lv + 1);
+                }
+                return i;
+            }
+        }
+    }
+    return (size_t)-1;
 }
 
 bool dm_scheduler_pop_next(DmPreviewScheduler *sched, DmPreviewJob *out_job) {
@@ -153,35 +297,38 @@ bool dm_scheduler_pop_next(DmPreviewScheduler *sched, DmPreviewJob *out_job) {
         return false;
     }
 
-    size_t pick = (size_t)-1;
+    size_t used = sched->current_memory_bytes + sched->reserved_memory_bytes;
+    size_t free_bytes = sched->memory_budget_bytes - used;
+    if (used < (sched->memory_budget_bytes * 65u) / 100u) {
+        sched->degraded_under_load = false;
+        sched->degrade_level = 0;
+    }
+
     bool saw_current_gen = false;
-    for (size_t i = 0; i < sched->queue_count; ++i) {
-        if (sched->queue[i].folder_generation != sched->folder_generation) {
-            continue;
-        }
-        saw_current_gen = true;
-        size_t est = sched->queue[i].reserved_bytes;
-        if (est == 0) {
-            est = dm_scheduler_estimate_job_bytes(
-                sched->queue[i].max_dim,
-                sched->queue[i].target_fps,
-                sched->queue[i].max_duration_ms
-            );
-        }
-        if (sched->current_memory_bytes + sched->reserved_memory_bytes + est > sched->memory_budget_bytes) {
-            continue;
-        }
-        if (pick == (size_t)-1) {
-            pick = i;
-        }
-        if (sched->queue[i].is_selected) {
-            pick = i;
-            break;
-        }
+    size_t pick = find_candidate_for_tier(sched, DM_FOCUS_HOT, true, free_bytes, &saw_current_gen);
+    if (pick == (size_t)-1) {
+        pick = find_candidate_for_tier(sched, DM_FOCUS_HOT, false, free_bytes, &saw_current_gen);
+    }
+    if (pick == (size_t)-1) {
+        pick = find_candidate_for_tier(sched, DM_FOCUS_WARM, false, free_bytes, &saw_current_gen);
+    }
+
+    bool adapted = false;
+    int32_t adim = 0;
+    int32_t afps = 0;
+    size_t aest = 0;
+    if (pick == (size_t)-1 && saw_current_gen) {
+        pick = find_adaptive_candidate(sched, DM_FOCUS_HOT, free_bytes, &adim, &afps, &aest);
+        if (pick != (size_t)-1) adapted = true;
+    }
+    if (pick == (size_t)-1 && saw_current_gen) {
+        pick = find_adaptive_candidate(sched, DM_FOCUS_WARM, free_bytes, &adim, &afps, &aest);
+        if (pick != (size_t)-1) adapted = true;
     }
 
     if (!saw_current_gen) {
         sched->queue_count = 0;
+        sched->rr_cursor = 0;
         return false;
     }
     if (pick == (size_t)-1) {
@@ -189,10 +336,15 @@ bool dm_scheduler_pop_next(DmPreviewScheduler *sched, DmPreviewJob *out_job) {
     }
 
     *out_job = sched->queue[pick];
-    if (out_job->reserved_bytes == 0) {
+    if (adapted) {
+        out_job->max_dim = adim;
+        out_job->target_fps = afps;
+        out_job->reserved_bytes = aest;
+    } else if (out_job->reserved_bytes == 0) {
         out_job->reserved_bytes = dm_scheduler_estimate_job_bytes(
             out_job->max_dim, out_job->target_fps, out_job->max_duration_ms);
     }
+
     if (pick + 1 < sched->queue_count) {
         memmove(
             &sched->queue[pick],
@@ -201,6 +353,11 @@ bool dm_scheduler_pop_next(DmPreviewScheduler *sched, DmPreviewJob *out_job) {
         );
     }
     --sched->queue_count;
+    if (sched->queue_count > 0) {
+        sched->rr_cursor = pick % sched->queue_count;
+    } else {
+        sched->rr_cursor = 0;
+    }
     ++sched->active_jobs;
     sched->reserved_memory_bytes += out_job->reserved_bytes;
     return true;
@@ -269,6 +426,29 @@ bool dm_scheduler_over_budget(const DmPreviewScheduler *sched) {
     return sched->current_memory_bytes > sched->memory_budget_bytes;
 }
 
+void dm_scheduler_update_focus_stats(
+    DmPreviewScheduler *sched,
+    size_t hot_count,
+    size_t warm_count,
+    size_t cold_count,
+    size_t deferred_count,
+    size_t active_playing_count,
+    int32_t requested_fps
+) {
+    if (!sched) return;
+    sched->hot_count = hot_count;
+    sched->warm_count = warm_count;
+    sched->cold_count = cold_count;
+    sched->deferred_count = deferred_count;
+    sched->active_playing_count = active_playing_count;
+    int32_t fps = requested_fps > 0 ? requested_fps : DM_GALLERY_DEFAULT_FPS;
+    if (sched->degraded_under_load && sched->degrade_level > 0) {
+        fps = fps - sched->degrade_level * 2;
+        if (fps < 4) fps = 4;
+    }
+    sched->effective_fps = fps;
+}
+
 void dm_scheduler_release_card_preview(DmPreviewScheduler *sched, DmCardPreviewState *state) {
     if (!state) return;
     size_t bytes = state->accounted_bytes > 0
@@ -283,11 +463,13 @@ void dm_scheduler_release_card_preview(DmPreviewScheduler *sched, DmCardPreviewS
     memset(&state->media, 0, sizeof(state->media));
     state->ready = false;
     state->loading = false;
+    state->deferred = false;
     state->finished_segment = false;
     state->paused = false;
     state->accounted_bytes = 0;
     state->current_frame_idx = 0;
     state->elapsed_ms = 0;
+    state->warm_tick_acc_ms = 0;
     state->loops_completed = 0;
     if (sched && bytes > 0) {
         dm_scheduler_account_free(sched, bytes);
@@ -298,6 +480,7 @@ void dm_scheduler_restart_card_segment(DmCardPreviewState *state) {
     if (!state) return;
     state->current_frame_idx = 0;
     state->elapsed_ms = 0;
+    state->warm_tick_acc_ms = 0;
     state->finished_segment = false;
     state->paused = false;
     state->loops_completed = 0;
@@ -355,7 +538,6 @@ bool dm_scheduler_step_card_playback(
             }
         }
 
-        /* Binary or forward scan to active PTS within [0, seg_end_ms) */
         size_t idx = 0;
         while (idx + 1 < state->media.frame_count) {
             int64_t next_pts = frame_pts_or_accum(&state->media, idx + 1);
@@ -369,12 +551,10 @@ bool dm_scheduler_step_card_playback(
         return state->current_frame_idx != old_idx;
     }
 
-    /* Animated images (GIF / WebP / APNG) */
     int32_t curr_delay = state->media.frames[state->current_frame_idx].delay_ms;
     if (curr_delay < 16) curr_delay = 80;
     if (curr_delay > 5000) curr_delay = 5000;
 
-    /* Compute bounded sequence duration if delta_ms is very large to prevent runaway catch-up */
     if (state->elapsed_ms > 4000) {
         int64_t cycle_ms = 0;
         for (size_t i = 0; i < state->media.frame_count; ++i) {
@@ -408,7 +588,6 @@ bool dm_scheduler_step_card_playback(
             } else if (eff_mode == DM_LOOP_OFF) {
                 can_loop = false;
             } else {
-                /* DM_LOOP_SOURCE or DM_LOOP_LOOP: honor embedded finite count cleanly */
                 if (state->media.loop_count == 0) {
                     can_loop = true;
                 } else if (state->media.loop_count > 0) {
@@ -432,4 +611,26 @@ bool dm_scheduler_step_card_playback(
     }
 
     return state->current_frame_idx != old_idx;
+}
+
+bool dm_scheduler_step_card_playback_tiered(
+    DmCardPreviewState *state,
+    int64_t delta_ms,
+    DmPreviewLoopMode loop_mode,
+    DmFocusTier tier
+) {
+    if (!state || tier == DM_FOCUS_COLD || delta_ms <= 0) {
+        return false;
+    }
+    if (tier == DM_FOCUS_HOT) {
+        return dm_scheduler_step_card_playback(state, delta_ms, loop_mode);
+    }
+    /* DM_FOCUS_WARM: advance at ~60% cadence (smooth exact remainder accumulation) */
+    int64_t num = delta_ms * 3 + (int64_t)state->warm_tick_acc_ms;
+    int64_t eff_delta = num / 5;
+    state->warm_tick_acc_ms = (uint32_t)(num % 5);
+    if (eff_delta <= 0) {
+        return false;
+    }
+    return dm_scheduler_step_card_playback(state, eff_delta, loop_mode);
 }

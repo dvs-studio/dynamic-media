@@ -29,9 +29,23 @@ bool dm_djv_build_command_line(
     char *out_cmdline,
     size_t out_cap
 );
+bool dm_djv_build_sequence_command_line(
+    const char *exe_path,
+    const char *target_path,
+    int32_t fps,
+    char *out_cmdline,
+    size_t out_cap
+);
 bool dm_djv_launch(
     const DmSettings *settings,
     const char *target_path,
+    char *out_status,
+    size_t status_cap
+);
+bool dm_djv_launch_sequence(
+    const DmSettings *settings,
+    const char *target_path,
+    int32_t fps,
     char *out_status,
     size_t status_cap
 );

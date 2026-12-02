@@ -109,6 +109,27 @@ typedef struct DmCacheStats {
     int64_t bookmark_count;
 } DmCacheStats;
 
+#define DM_VIDEO_CACHE_VERSION 1
+
+typedef struct DmVideoPreviewRecord {
+    int64_t id;
+    char source_path[DM_MAX_PATH];
+    int64_t source_mtime;
+    int64_t source_size;
+    char cache_file[DM_MAX_NAME];
+    int32_t cache_version;
+    int32_t duration_ms;
+    int32_t cache_fps;
+    int32_t max_dim_px;
+    int32_t out_width;
+    int32_t out_height;
+    char codec[32];
+    char encoder[64];
+    int64_t cache_bytes;
+    int64_t last_accessed_at;
+    int64_t updated_at;
+} DmVideoPreviewRecord;
+
 typedef struct DmFrame {
     uint8_t *bgra;
     int32_t width;

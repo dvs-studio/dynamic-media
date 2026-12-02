@@ -244,7 +244,33 @@ bool dm_ui_card_rect(const DmUiLayout *layout, size_t item_index, DmRect *out_re
 bool dm_ui_card_is_visible(const DmUiLayout *layout, size_t item_index) {
     DmRect r;
     if (!dm_ui_card_rect(layout, item_index, &r)) return false;
-    return r.bottom > layout->gallery_rect.top && r.top < layout->gallery_rect.bottom;
+    return r.bottom > layout->gallery_rect.top && r.top < layout->gallery_rect.bottom &&
+           r.right > layout->gallery_rect.left && r.left < layout->gallery_rect.right;
+}
+
+DmFocusTier dm_ui_card_focus_tier(const DmUiLayout *layout, size_t item_index) {
+    if (!layout ||
+        layout->gallery_rect.right <= layout->gallery_rect.left ||
+        layout->gallery_rect.bottom <= layout->gallery_rect.top) {
+        return DM_FOCUS_COLD;
+    }
+    DmRect r;
+    if (!dm_ui_card_rect(layout, item_index, &r)) {
+        return DM_FOCUS_COLD;
+    }
+    if (r.right <= layout->gallery_rect.left || r.left >= layout->gallery_rect.right) {
+        return DM_FOCUS_COLD;
+    }
+    if (r.bottom > layout->gallery_rect.top && r.top < layout->gallery_rect.bottom) {
+        return DM_FOCUS_HOT;
+    }
+    int32_t row_stride = layout->card_h + layout->card_gap;
+    if (row_stride > 0 &&
+        r.top >= layout->gallery_rect.bottom &&
+        (r.top - row_stride) < layout->gallery_rect.bottom) {
+        return DM_FOCUS_WARM;
+    }
+    return DM_FOCUS_COLD;
 }
 
 int dm_ui_hit_test_card(const DmUiLayout *layout, size_t item_count, int32_t mx, int32_t my) {

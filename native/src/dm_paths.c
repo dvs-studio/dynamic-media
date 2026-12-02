@@ -125,6 +125,26 @@ bool dm_is_audio_ext(const char *path) {
     return false;
 }
 
+bool dm_is_model_ext(const char *path) {
+    if (!path || !*path) {
+        return false;
+    }
+    const char *dot = strrchr(path, '.');
+    if (!dot || dot[1] == '\0') {
+        return false;
+    }
+    const char *ext = dot + 1;
+    static const char *const kModelExts[] = {
+        "glb", "gltf", "fbx", "obj"
+    };
+    for (size_t i = 0; i < sizeof(kModelExts) / sizeof(kModelExts[0]); ++i) {
+        if (dm_strcasecmp_ascii(ext, kModelExts[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static uint32_t read_be32(const uint8_t b[4]) {
     return ((uint32_t)b[0] << 24) |
            ((uint32_t)b[1] << 16) |
@@ -215,7 +235,33 @@ DmMediaKind dm_detect_media_kind(const char *path) {
     if (dm_is_video_candidate_ext(path)) {
         return DM_MEDIA_VIDEO;
     }
+    if (dm_is_model_ext(path)) {
+        return DM_MEDIA_MODEL;
+    }
     return DM_MEDIA_UNKNOWN;
+}
+
+DmMediaKind dm_classify_file_kind(const char *path, bool include_other_files) {
+    if (!path || !*path) {
+        return DM_MEDIA_UNKNOWN;
+    }
+    DmMediaKind k = dm_detect_media_kind(path);
+    if (k != DM_MEDIA_UNKNOWN) {
+        return k;
+    }
+    if (!include_other_files) {
+        return DM_MEDIA_UNKNOWN;
+    }
+    char base[DM_MAX_PATH];
+    if (!dm_path_basename(path, base, sizeof(base)) || !base[0]) {
+        return DM_MEDIA_UNKNOWN;
+    }
+    if (dm_is_xcache_dir_name(base) ||
+        dm_strcasecmp_ascii(base, "Thumbs.db") == 0 ||
+        dm_strcasecmp_ascii(base, "desktop.ini") == 0) {
+        return DM_MEDIA_UNKNOWN;
+    }
+    return DM_MEDIA_OTHER;
 }
 
 bool dm_is_animatable_kind(DmMediaKind kind) {
@@ -236,6 +282,14 @@ bool dm_is_audio_kind(DmMediaKind kind) {
     return kind == DM_MEDIA_AUDIO;
 }
 
+bool dm_is_model_kind(DmMediaKind kind) {
+    return kind == DM_MEDIA_MODEL;
+}
+
+bool dm_is_other_kind(DmMediaKind kind) {
+    return kind == DM_MEDIA_OTHER;
+}
+
 const char *dm_media_kind_label(DmMediaKind kind) {
     switch (kind) {
         case DM_MEDIA_VIDEO:  return "VIDEO";
@@ -248,6 +302,8 @@ const char *dm_media_kind_label(DmMediaKind kind) {
         case DM_MEDIA_BMP:    return "BMP";
         case DM_MEDIA_TIFF:   return "TIFF";
         case DM_MEDIA_AUDIO:  return "AUDIO";
+        case DM_MEDIA_MODEL:  return "3D";
+        case DM_MEDIA_OTHER:  return "OTHER";
         default:              return "OTHER";
     }
 }

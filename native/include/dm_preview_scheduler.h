@@ -3,7 +3,7 @@
 
 #include "dm_types.h"
 
-#define DM_SCHEDULER_MAX_QUEUE 256
+#define DM_SCHEDULER_MAX_QUEUE 2048
 
 typedef struct DmPreviewJob {
     uint64_t request_id;
@@ -11,6 +11,7 @@ typedef struct DmPreviewJob {
     size_t entry_index;
     char file_path[DM_MAX_PATH];
     bool is_selected;
+    DmFocusTier focus_tier;
     int32_t max_dim;
     int32_t target_fps;
     int32_t max_duration_ms;
@@ -28,6 +29,19 @@ typedef struct DmPreviewScheduler {
     size_t reserved_memory_bytes;
     DmPreviewJob queue[DM_SCHEDULER_MAX_QUEUE];
     size_t queue_count;
+    size_t rr_cursor;
+
+    /* Focus-zone & adaptive-load diagnostics */
+    size_t hot_count;
+    size_t warm_count;
+    size_t cold_count;
+    size_t deferred_count;
+    size_t active_playing_count;
+    int32_t effective_fps;
+    int32_t degrade_level;
+    bool degraded_under_load;
+    uint64_t cache_hits;
+    uint64_t decode_failures;
 } DmPreviewScheduler;
 
 void dm_scheduler_init(
@@ -44,6 +58,17 @@ void dm_scheduler_set_limits(
 
 void dm_scheduler_reset_folder(DmPreviewScheduler *sched, uint64_t new_generation);
 void dm_scheduler_set_paused_inactive(DmPreviewScheduler *sched, bool paused);
+
+bool dm_scheduler_enqueue_tiered(
+    DmPreviewScheduler *sched,
+    size_t entry_index,
+    const char *file_path,
+    bool is_selected,
+    DmFocusTier focus_tier,
+    int32_t max_dim,
+    int32_t target_fps,
+    uint64_t *out_request_id
+);
 
 bool dm_scheduler_enqueue(
     DmPreviewScheduler *sched,
@@ -76,6 +101,16 @@ void dm_scheduler_account_alloc(DmPreviewScheduler *sched, size_t bytes);
 void dm_scheduler_account_free(DmPreviewScheduler *sched, size_t bytes);
 bool dm_scheduler_over_budget(const DmPreviewScheduler *sched);
 
+void dm_scheduler_update_focus_stats(
+    DmPreviewScheduler *sched,
+    size_t hot_count,
+    size_t warm_count,
+    size_t cold_count,
+    size_t deferred_count,
+    size_t active_playing_count,
+    int32_t requested_fps
+);
+
 void dm_scheduler_release_card_preview(DmPreviewScheduler *sched, DmCardPreviewState *state);
 
 /* Returns true if current_frame_idx changed and the card needs dirty-rect repaint. */
@@ -83,6 +118,13 @@ bool dm_scheduler_step_card_playback(
     DmCardPreviewState *state,
     int64_t delta_ms,
     DmPreviewLoopMode loop_mode
+);
+
+bool dm_scheduler_step_card_playback_tiered(
+    DmCardPreviewState *state,
+    int64_t delta_ms,
+    DmPreviewLoopMode loop_mode,
+    DmFocusTier tier
 );
 
 void dm_scheduler_restart_card_segment(DmCardPreviewState *state);

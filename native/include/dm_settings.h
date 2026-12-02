@@ -117,6 +117,19 @@ typedef enum DmMaterialScope {
     DM_MAT_SCOPE_TRANSIENT = 3
 } DmMaterialScope;
 
+typedef enum DmVideoCachePreset {
+    DM_VCACHE_ECONOMY = 0,
+    DM_VCACHE_BALANCED = 1,
+    DM_VCACHE_HIGH = 2,
+    DM_VCACHE_CUSTOM = 3
+} DmVideoCachePreset;
+
+typedef enum DmModelBgStyle {
+    DM_MODEL_BG_DARK = 0,
+    DM_MODEL_BG_MID = 1,
+    DM_MODEL_BG_LIGHT = 2
+} DmModelBgStyle;
+
 typedef struct DmCommandMeta {
     DmCommandId id;
     const char *token;
@@ -187,6 +200,8 @@ typedef struct DmSettings {
     bool show_drives;
     bool show_network;
     bool show_hidden;
+    bool show_other_files;
+    bool use_thumbnails_for_other_files;
     bool show_folders_in_gallery;
     DmSortKey sort_by;
     bool sort_asc;
@@ -214,10 +229,18 @@ typedef struct DmSettings {
     bool show_muted_badge;
     bool restart_on_reenter;
 
+    /* Compressed Folder Video Preview Cache Bake (independent from live viewport decode) */
+    bool video_cache_enabled;
+    DmVideoCachePreset video_cache_preset;
+    int32_t video_cache_fps;             /* 1..30 (Default=8) */
+    int32_t video_cache_max_dim_px;      /* 128..1920 (Default=240) */
+    char video_cache_codec[32];          /* "auto" or codec id */
+    int32_t video_cache_concurrent_jobs; /* 1..4 (Default=1) */
+
     /* Audio Hover Preview (DM_MEDIA_AUDIO only) */
     bool audio_hover_preview_enabled;
     int32_t audio_preview_volume_pct;  /* 0..100 (Default=30) */
-    int32_t audio_hover_delay_ms;      /* 100..10000 (Default=1500) */
+    int32_t audio_hover_delay_ms;      /* 100..2000 (Default=300) */
     int32_t audio_stop_fade_ms;        /* 0..300 (Default=100) */
 
     /* QuickLook & External Tools */
@@ -226,7 +249,16 @@ typedef struct DmSettings {
     char quicklook_bridge_path[DM_MAX_PATH];
     DmQuickLookMethod quicklook_method;
     char djv_exe_path[DM_MAX_PATH];
+    int32_t djv_sequence_fps;          /* 1..120 (Default=24) */
     char everything_exe_path[DM_MAX_PATH];
+
+    /* 3D Models & Explorer Thumbnail Provider */
+    bool models_generate_thumbnails;
+    int32_t models_thumb_size_px;      /* 128..1024 (Default=512) */
+    DmModelBgStyle models_bg_style;
+    bool models_blender_fallback_enabled;
+    char models_blender_exe_path[DM_MAX_PATH];
+    bool shell_register_3d_thumbnail_provider;
 
     /* Toolbar */
     DmCommandId toolbar_items[DM_MAX_TOOLBAR_ITEMS];
@@ -243,6 +275,7 @@ typedef struct DmSettings {
     /* Internal legacy migration flags */
     bool saw_loop_mode_key;
     bool saw_theme_preset_key;
+    bool saw_audio_delay_v2;
 } DmSettings;
 
 typedef bool (*DmSettingGetFn)(void *ctx, const char *key, char *out_val, size_t out_cap);
@@ -253,6 +286,7 @@ void dm_settings_reset_category(DmSettings *s, DmSettingsCategory cat);
 void dm_settings_reset_all(DmSettings *s);
 void dm_settings_validate(DmSettings *s);
 void dm_settings_apply_quality_preset(DmSettings *s, DmQualityPreset preset);
+void dm_settings_apply_video_cache_preset(DmSettings *s, DmVideoCachePreset preset);
 
 bool dm_settings_load_ini_file(DmSettings *s, const char *ini_path);
 bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value);

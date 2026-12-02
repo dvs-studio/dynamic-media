@@ -8,6 +8,10 @@
 #ifdef _WIN32
 #include <windows.h>
 
+#ifndef WM_DM_THEME_CHANGED
+#define WM_DM_THEME_CHANGED (WM_APP + 10)
+#endif
+
 typedef void (*DmSettingsApplyFn)(const DmSettings *new_settings, bool persist_to_db, void *user_data);
 typedef void (*DmActionVoidFn)(void *user_data);
 typedef void (*DmDiagInfoFn)(char *out_buf, size_t out_cap, void *user_data);

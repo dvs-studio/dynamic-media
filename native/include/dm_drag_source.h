@@ -12,7 +12,8 @@ typedef enum DmDragResult {
     DM_DRAG_RES_COPIED = 1,
     DM_DRAG_RES_CANCELLED = 2,
     DM_DRAG_RES_INVALID = 3,
-    DM_DRAG_RES_FAILED = 4
+    DM_DRAG_RES_FAILED = 4,
+    DM_DRAG_RES_MOVED = 5
 } DmDragResult;
 
 bool dm_drag_source_validate_paths(
@@ -20,6 +21,14 @@ bool dm_drag_source_validate_paths(
     size_t count);
 
 #ifdef _WIN32
+DmDragResult dm_drag_source_begin_files_ex(
+    HWND owner,
+    const wchar_t *const *paths,
+    size_t path_count,
+    HBITMAP opt_ghost_bmp,
+    DWORD allowed_effects,
+    DWORD *out_performed_effect);
+
 DmDragResult dm_drag_source_begin_files(
     HWND owner,
     const wchar_t *const *paths,

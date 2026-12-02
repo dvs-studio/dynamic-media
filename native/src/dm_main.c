@@ -15,9 +15,11 @@
 #include "dm_paths.h"
 #include "dm_preview_scheduler.h"
 #include "dm_quicklook.h"
+#include "dm_resampler.h"
 #include "dm_settings.h"
 #include "dm_shell.h"
 #include "dm_shell_actions.h"
+#include "dm_shell_thumbs.h"
 #include "dm_splash.h"
 #include "dm_still_preview.h"
 #include "dm_theme.h"
@@ -47,10 +49,13 @@
 
 #define IDI_APP_ICON 101
 
-#define WM_DM_THUMB_READY   (WM_APP + 1)
-#define WM_DM_FILE_CHANGED  (WM_APP + 2)
-#define WM_DM_PREVIEW_READY (WM_APP + 3)
-#define WM_DM_STILL_READY   (WM_APP + 4)
+#define WM_DM_THUMB_READY       (WM_APP + 1)
+#define WM_DM_FILE_CHANGED      (WM_APP + 2)
+#define WM_DM_PREVIEW_READY     (WM_APP + 3)
+#define WM_DM_STILL_READY       (WM_APP + 4)
+#define WM_DM_TRANSFER_PROGRESS (WM_APP + 11)
+#define WM_DM_TRANSFER_CONFLICT (WM_APP + 12)
+#define WM_DM_TRANSFER_DONE     (WM_APP + 13)
 
 #define ID_TIMER_GALLERY     2002
 #define ID_TIMER_AUDIO_DWELL 2003
@@ -77,7 +82,9 @@ enum {
     IDM_FILTER_BMP    = 5107,
     IDM_FILTER_TIFF   = 5108,
     IDM_FILTER_AUDIO  = 5109,
-    IDM_FILTER_FOLDER = 5110,
+    IDM_FILTER_MODEL  = 5110,
+    IDM_FILTER_OTHER  = 5111,
+    IDM_FILTER_FOLDER = 5112,
 
     IDM_TILE_SMALL  = 5200,
     IDM_TILE_MEDIUM = 5201,
@@ -93,7 +100,8 @@ enum {
     IDM_CTX_EVERYTHING   = 5503,
     IDM_CTX_BOOKMARK_DIR = 5504,
     IDM_CTX_TOGGLE_PAUSE = 5505,
-    IDM_CTX_CYCLE_LOOP   = 5506
+    IDM_CTX_CYCLE_LOOP   = 5506,
+    IDM_CTX_DJV_SEQUENCE = 5507
 };
 
 #define DM_WND_CLASS L"DynamicMediaMainWindowClass"
@@ -136,6 +144,7 @@ typedef struct DmAppState {
     HBRUSH edit_brush;
     DmThemePalette theme_pal;
     DmThemeGdiCache theme_gdi;
+    uint32_t theme_generation;
     bool material_applied;
 
     /* Persistence & Settings */
@@ -198,11 +207,15 @@ typedef struct DmAppState {
     bool card_down_shift;
     bool card_down_was_selected;
 
-    /* OLE Drop Target & Audio Hover */
+    /* OLE Drop Target, Transfer Worker & Audio Hover */
     DmDropTargetHandle *drop_target;
     DmDropTargetZone active_drop_zone;
     DmDropPlan active_drop_plan;
     bool active_drop_valid;
+    DmTransferSession *transfer_session;
+    bool transfer_active;
+    DmTransferProgress transfer_progress;
+    DmRect transfer_cancel_rect;
 
     DmAudioPreviewService *audio_svc;
     char pending_audio_path[DM_MAX_PATH];
@@ -238,6 +251,7 @@ typedef struct DmThumbTaskArgs {
     int32_t thumb_max_dim;
     bool retain_posters;
     bool use_folder_xcache;
+    bool use_shell_other_thumbs;
     char xcache_root[DM_MAX_PATH];
 } DmThumbTaskArgs;
 
@@ -359,9 +373,18 @@ static void create_fonts_for_dpi(DmAppState *app, UINT dpi) {
     if (app->search_edit) SendMessageW(app->search_edit, WM_SETFONT, (WPARAM)app->font_ui, TRUE);
 }
 
+static BOOL CALLBACK broadcast_theme_child_proc(HWND hwnd, LPARAM lParam) {
+    HWND main_hwnd = (HWND)lParam;
+    if (hwnd && hwnd != main_hwnd && GetParent(hwnd) == main_hwnd) {
+        PostMessageW(hwnd, WM_DM_THEME_CHANGED, 0, 0);
+    }
+    return TRUE;
+}
+
 static void refresh_theme_and_fonts(DmAppState *app, bool recreate_fonts) {
     dm_theme_resolve_palette(&app->settings, &app->theme_pal);
     dm_theme_gdi_rebuild(&app->theme_gdi, &app->theme_pal, (int32_t)(app->dpi > 0 ? app->dpi : 96));
+    ++app->theme_generation;
     if (app->edit_brush) {
         DeleteObject(app->edit_brush);
         app->edit_brush = NULL;
@@ -374,6 +397,12 @@ static void refresh_theme_and_fonts(DmAppState *app, bool recreate_fonts) {
     }
     if (recreate_fonts) {
         create_fonts_for_dpi(app, app->dpi);
+    }
+    if (app->addr_edit) InvalidateRect(app->addr_edit, NULL, TRUE);
+    if (app->search_edit) InvalidateRect(app->search_edit, NULL, TRUE);
+    if (app->hwnd) {
+        EnumThreadWindows(GetCurrentThreadId(), broadcast_theme_child_proc, (LPARAM)app->hwnd);
+        RedrawWindow(app->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE);
     }
 }
 
@@ -743,7 +772,7 @@ static void request_selected_still_decode(DmAppState *app) {
     if ((size_t)app->selected_vis_index < app->visible_count) {
         size_t idx = app->visible_indices[app->selected_vis_index];
         DmMediaKind kind = app->entries[idx].kind;
-        if (!dm_is_animatable_kind(kind) && kind != DM_MEDIA_FOLDER && kind != DM_MEDIA_AUDIO) {
+        if (dm_is_still_image_kind(kind)) {
             dm_copy_str(target, sizeof(target), app->entries[idx].file_path);
             fmtime = app->entries[idx].mtime;
             fsize = app->entries[idx].file_size;
@@ -895,6 +924,7 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
     int32_t thumb_max = args->thumb_max_dim;
     bool retain_posters = args->retain_posters;
     bool use_folder_xcache = args->use_folder_xcache;
+    bool use_shell_other_thumbs = args->use_shell_other_thumbs;
     char xcache_root[DM_MAX_PATH];
     dm_copy_str(xcache_root, sizeof(xcache_root), args->xcache_root);
     free(args);
@@ -940,6 +970,49 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
                 app->entries[i].audio_wave = wave;
                 app->entries[i].thumb_ready = ok;
                 app->entries[i].thumb_failed = !ok;
+            }
+            LeaveCriticalSection(&app->media_lock);
+            PostMessageW(app->hwnd, WM_DM_THUMB_READY, (WPARAM)gen, (LPARAM)i);
+            continue;
+        }
+
+        if (kind == DM_MEDIA_OTHER) {
+            DmShellThumbResult sres;
+            bool ok = dm_shell_thumbs_extract(file_path, thumb_max, use_shell_other_thumbs, &sres);
+            EnterCriticalSection(&app->media_lock);
+            if (InterlockedCompareExchange(&app->folder_generation, 0, 0) == gen &&
+                i < app->entry_count &&
+                strcmp(app->entries[i].file_path, file_path) == 0) {
+                if (ok && sres.bgra) {
+                    free(app->entries[i].thumb_bgra);
+                    app->entries[i].thumb_bgra = sres.bgra;
+                    sres.bgra = NULL;
+                    app->entries[i].thumb_width = sres.width;
+                    app->entries[i].thumb_height = sres.height;
+                    app->entries[i].thumb_source = sres.source;
+                } else {
+                    app->entries[i].thumb_source = DM_THUMB_NONE;
+                }
+                dm_copy_str(app->entries[i].extension_label, sizeof(app->entries[i].extension_label), sres.extension_label);
+                app->entries[i].thumb_ready = true;
+                app->entries[i].thumb_failed = false;
+            }
+            LeaveCriticalSection(&app->media_lock);
+            dm_shell_thumb_result_free(&sres);
+            PostMessageW(app->hwnd, WM_DM_THUMB_READY, (WPARAM)gen, (LPARAM)i);
+            continue;
+        }
+
+        if (kind == DM_MEDIA_MODEL) {
+            char ext_lbl[16];
+            dm_shell_extract_extension_label(file_path, ext_lbl, sizeof(ext_lbl));
+            EnterCriticalSection(&app->media_lock);
+            if (InterlockedCompareExchange(&app->folder_generation, 0, 0) == gen &&
+                i < app->entry_count &&
+                strcmp(app->entries[i].file_path, file_path) == 0) {
+                dm_copy_str(app->entries[i].extension_label, sizeof(app->entries[i].extension_label), ext_lbl);
+                app->entries[i].thumb_ready = true;
+                app->entries[i].thumb_failed = false;
             }
             LeaveCriticalSection(&app->media_lock);
             PostMessageW(app->hwnd, WM_DM_THUMB_READY, (WPARAM)gen, (LPARAM)i);
@@ -1008,6 +1081,7 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
                 app->entries[i].thumb_bgra = bgra;
                 app->entries[i].thumb_width = tw;
                 app->entries[i].thumb_height = th;
+                app->entries[i].thumb_source = DM_THUMB_DECODED;
                 app->entries[i].thumb_ready = true;
                 app->entries[i].thumb_failed = false;
                 bgra = NULL;
@@ -1034,6 +1108,7 @@ static void start_thumb_worker(DmAppState *app) {
     targs->generation = InterlockedCompareExchange(&app->folder_generation, 0, 0);
     targs->thumb_max_dim = app->settings.thumb_max_dim;
     targs->retain_posters = app->settings.retain_posters;
+    targs->use_shell_other_thumbs = app->settings.use_thumbnails_for_other_files;
     if (app->view_mode == DM_VIEW_FOLDER && app->using_folder_xcache && app->folder_db) {
         targs->use_folder_xcache = true;
         dm_copy_str(targs->xcache_root, sizeof(targs->xcache_root), dm_db_xcache_root(app->folder_db));
@@ -1270,7 +1345,7 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
                 continue;
             }
 
-            DmMediaKind kind = is_dir ? DM_MEDIA_FOLDER : dm_detect_media_kind(fname);
+            DmMediaKind kind = is_dir ? DM_MEDIA_FOLDER : dm_classify_file_kind(fname, app->settings.show_other_files);
             if (kind == DM_MEDIA_UNKNOWN) {
                 continue;
             }
@@ -1286,6 +1361,7 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
             dm_path_join(norm, fname, ent->file_path, sizeof(ent->file_path));
             dm_copy_str(ent->file_name, sizeof(ent->file_name), fname);
             ent->kind = kind;
+            dm_shell_extract_extension_label(ent->file_path, ent->extension_label, sizeof(ent->extension_label));
 
             ULARGE_INTEGER sz = { .LowPart = fd.nFileSizeLow, .HighPart = fd.nFileSizeHigh };
             ent->file_size = (int64_t)sz.QuadPart;
@@ -1307,7 +1383,7 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
     for (size_t i = 0; i < count; ++i) {
         DmMediaEntry *ent = &list[i];
         if (ent->kind == DM_MEDIA_FOLDER) continue;
-        if (ent->kind == DM_MEDIA_AUDIO) {
+        if (ent->kind == DM_MEDIA_AUDIO || ent->kind == DM_MEDIA_OTHER || ent->kind == DM_MEDIA_MODEL) {
             ++pending_work;
             continue;
         }
@@ -1383,11 +1459,16 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
 
 static void host_apply_settings(const DmSettings *new_s, bool persist, void *user) {
     DmAppState *app = (DmAppState *)user;
+    bool old_show_hidden = app->settings.show_hidden;
+    bool old_show_other = app->settings.show_other_files;
+    bool old_models_gen = app->settings.models_generate_thumbnails;
     bool sort_changed = (app->settings.sort_by != new_s->sort_by ||
                          app->settings.sort_asc != new_s->sort_asc ||
                          app->settings.folders_first != new_s->folders_first ||
                          app->settings.show_folders_in_gallery != new_s->show_folders_in_gallery ||
-                         app->settings.show_hidden != new_s->show_hidden);
+                         old_show_hidden != new_s->show_hidden ||
+                         old_show_other != new_s->show_other_files ||
+                         old_models_gen != new_s->models_generate_thumbnails);
     bool font_changed = (app->settings.ui_scale_pct != new_s->ui_scale_pct ||
                          app->settings.font_profile != new_s->font_profile ||
                          app->settings.font_size_pct != new_s->font_size_pct ||
@@ -1407,19 +1488,22 @@ static void host_apply_settings(const DmSettings *new_s, bool persist, void *use
     dm_scheduler_set_limits(&app->scheduler, app->settings.concurrent_jobs, active_mem_budget_bytes(app));
 
     if (app->view_mode == DM_VIEW_FOLDER) {
-        if (sort_changed) {
-            if (app->settings.show_hidden != app->saved_settings.show_hidden) {
-                open_folder(app, app->active_folder, false);
-            } else {
-                apply_filter_and_sort(app, NULL);
-            }
+        bool reload_needed = (old_show_hidden != app->settings.show_hidden ||
+                              old_show_other != app->settings.show_other_files ||
+                              old_models_gen != app->settings.models_generate_thumbnails);
+        if (reload_needed) {
+            open_folder(app, app->active_folder, false);
+        } else if (sort_changed) {
+            apply_filter_and_sort(app, NULL);
         }
         pump_visible_previews(app);
         request_selected_still_decode(app);
     }
     rebuild_tree(app);
     recompute_layout(app);
-    InvalidateRect(app->hwnd, NULL, FALSE);
+    if (app->hwnd) {
+        RedrawWindow(app->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_UPDATENOW);
+    }
 }
 
 static void host_clear_cache(void *user) {
@@ -1640,8 +1724,22 @@ static void trigger_browse_location(DmAppState *app) {
 }
 
 static void trigger_djv_selected(DmAppState *app) {
-    if (app->view_mode != DM_VIEW_FOLDER || app->selected_vis_index < 0) {
+    char target[DM_MAX_PATH] = "";
+    DmMediaKind k = DM_MEDIA_UNKNOWN;
+    if (!get_selected_file_path(app, target, sizeof(target), &k) || !target[0]) {
         snprintf(app->status_text, sizeof(app->status_text), "Select an image or media file to open in DJV.");
+        invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+        return;
+    }
+    char msg[256] = "";
+    dm_djv_launch(&app->settings, target, msg, sizeof(msg));
+    dm_copy_str(app->status_text, sizeof(app->status_text), msg);
+    invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+}
+
+static void trigger_djv_sequence_selected(DmAppState *app) {
+    if (app->view_mode != DM_VIEW_FOLDER || app->selected_vis_index < 0) {
+        snprintf(app->status_text, sizeof(app->status_text), "Select an image frame to open its sequence in DJV.");
         invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
         return;
     }
@@ -1658,28 +1756,33 @@ static void trigger_djv_selected(DmAppState *app) {
     LeaveCriticalSection(&app->media_lock);
 
     if (!target[0]) return;
-    if (seq.is_sequence) {
-        wchar_t prompt[512];
-        wchar_t wpat[DM_MAX_PATH];
-        utf8_to_wide(seq.pattern_path, wpat, DM_MAX_PATH);
-        _snwprintf(
-            prompt,
-            512,
-            L"Detected an image sequence (%zu frames, %d..%d).\nAssumed playback: 24 fps sequence in DJV.\n\nPattern: %ls\n\nYes = Open full sequence\nNo = Open single frame only",
-            seq.frame_count,
-            seq.first_frame,
-            seq.last_frame,
-            wpat
-        );
-        int ans = MessageBoxW(app->hwnd, prompt, L"Open Image Sequence in DJV", MB_YESNOCANCEL | MB_ICONQUESTION);
-        if (ans == IDCANCEL) return;
-        if (ans == IDYES) {
-            dm_copy_str(target, sizeof(target), seq.pattern_path);
-        }
+    int32_t seq_fps = app->settings.djv_sequence_fps > 0 ? app->settings.djv_sequence_fps : 24;
+    if (!seq.is_sequence) {
+        char msg[256] = "";
+        dm_djv_launch(&app->settings, target, msg, sizeof(msg));
+        dm_copy_str(app->status_text, sizeof(app->status_text), msg);
+        invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+        return;
     }
 
+    wchar_t prompt[512];
+    wchar_t wpat[DM_MAX_PATH];
+    utf8_to_wide(seq.pattern_path, wpat, DM_MAX_PATH);
+    _snwprintf(
+        prompt,
+        512,
+        L"Open detected image sequence in DJV (%zu frames, %d..%d at %d fps)?\n\nPattern: %ls",
+        seq.frame_count,
+        seq.first_frame,
+        seq.last_frame,
+        (int)seq_fps,
+        wpat
+    );
+    int ans = MessageBoxW(app->hwnd, prompt, L"Open Image Sequence in DJV", MB_OKCANCEL | MB_ICONQUESTION);
+    if (ans != IDOK) return;
+
     char msg[256] = "";
-    dm_djv_launch(&app->settings, target, msg, sizeof(msg));
+    dm_djv_launch_sequence(&app->settings, seq.pattern_path, seq_fps, msg, sizeof(msg));
     dm_copy_str(app->status_text, sizeof(app->status_text), msg);
     invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
 }
@@ -1691,28 +1794,214 @@ static void trigger_everything_search(DmAppState *app) {
     invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
 }
 
-/* OLE Inbound Drop Target Callbacks */
-static DmDropTargetZone drop_hit_test_cb(void *user_data, POINT client_pt) {
+/* OLE Inbound Drop Target & File Transfer Conflict UI */
+typedef struct DmConflictDlgState {
+    DmTransferConflictPrompt *prompt;
+    HWND chk_apply_all;
+    bool done;
+} DmConflictDlgState;
+
+static LRESULT CALLBACK transfer_conflict_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    DmConflictDlgState *st = (DmConflictDlgState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    switch (msg) {
+        case WM_CREATE: {
+            CREATESTRUCTW *cs = (CREATESTRUCTW *)lParam;
+            st = (DmConflictDlgState *)cs->lpCreateParams;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)st);
+
+            wchar_t leaf[DM_MAX_PATH] = L"";
+            char utf8_leaf[DM_MAX_PATH] = "";
+            dm_path_basename(st->prompt->dst_path, utf8_leaf, sizeof(utf8_leaf));
+            utf8_to_wide(utf8_leaf, leaf, DM_MAX_PATH);
+
+            wchar_t body[768];
+            _snwprintf_s(
+                body, sizeof(body) / sizeof(body[0]), _TRUNCATE,
+                L"Destination already contains %ls:\n\n%ls\n\nChoose how to resolve this conflict:",
+                st->prompt->is_dir ? L"a folder named" : L"a file named",
+                leaf);
+
+            CreateWindowExW(0, L"STATIC", body, WS_CHILD | WS_VISIBLE | SS_LEFT,
+                            16, 14, 400, 74, hwnd, NULL, cs->hInstance, NULL);
+            st->chk_apply_all = CreateWindowExW(0, L"BUTTON", L"Apply choice to all remaining conflicts",
+                                                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
+                                                16, 94, 340, 22, hwnd, (HMENU)201, cs->hInstance, NULL);
+            CreateWindowExW(0, L"BUTTON", L"Overwrite", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+                            16, 128, 92, 28, hwnd, (HMENU)101, cs->hInstance, NULL);
+            CreateWindowExW(0, L"BUTTON", L"Auto-Rename", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP,
+                            116, 128, 102, 28, hwnd, (HMENU)102, cs->hInstance, NULL);
+            CreateWindowExW(0, L"BUTTON", L"Skip", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+                            226, 128, 90, 28, hwnd, (HMENU)103, cs->hInstance, NULL);
+            CreateWindowExW(0, L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+                            324, 128, 92, 28, hwnd, (HMENU)104, cs->hInstance, NULL);
+            return 0;
+        }
+        case WM_COMMAND: {
+            if (!st) break;
+            WORD id = LOWORD(wParam);
+            bool all = (st->chk_apply_all && SendMessageW(st->chk_apply_all, BM_GETCHECK, 0, 0) == BST_CHECKED);
+            if (id == 101) {
+                st->prompt->choice = DM_CONFLICT_OVERWRITE;
+                st->prompt->apply_all = all;
+                st->done = true;
+                DestroyWindow(hwnd);
+                return 0;
+            } else if (id == 102) {
+                st->prompt->choice = DM_CONFLICT_RENAME;
+                st->prompt->apply_all = all;
+                st->done = true;
+                DestroyWindow(hwnd);
+                return 0;
+            } else if (id == 103) {
+                st->prompt->choice = DM_CONFLICT_SKIP;
+                st->prompt->apply_all = all;
+                st->done = true;
+                DestroyWindow(hwnd);
+                return 0;
+            } else if (id == 104 || id == IDCANCEL) {
+                st->prompt->choice = DM_CONFLICT_CANCEL;
+                st->prompt->apply_all = false;
+                st->done = true;
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            break;
+        }
+        case WM_CLOSE:
+            if (st) {
+                st->prompt->choice = DM_CONFLICT_CANCEL;
+                st->done = true;
+            }
+            DestroyWindow(hwnd);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+static void show_transfer_conflict_modal(DmAppState *app, DmTransferConflictPrompt *prompt) {
+    if (!app || !prompt) return;
+    static const wchar_t *kCls = L"DmTransferConflictModalCls";
+    static bool reg = false;
+    if (!reg) {
+        WNDCLASSEXW wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = transfer_conflict_wnd_proc;
+        wc.hInstance = app->hinstance;
+        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        wc.lpszClassName = kCls;
+        if (RegisterClassExW(&wc)) reg = true;
+    }
+
+    DmConflictDlgState st;
+    memset(&st, 0, sizeof(st));
+    st.prompt = prompt;
+
+    RECT wr;
+    GetWindowRect(app->hwnd, &wr);
+    int w = 448, h = 204;
+    int x = wr.left + ((wr.right - wr.left) - w) / 2;
+    int y = wr.top + ((wr.bottom - wr.top) - h) / 2;
+
+    EnableWindow(app->hwnd, FALSE);
+    HWND dlg = CreateWindowExW(
+        WS_EX_DLGMODALFRAME, kCls, L"File Transfer Conflict",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        x, y, w, h, app->hwnd, NULL, app->hinstance, &st);
+    if (!dlg) {
+        EnableWindow(app->hwnd, TRUE);
+        prompt->choice = DM_CONFLICT_RENAME;
+        return;
+    }
+
+    MSG m;
+    while (!st.done && IsWindow(dlg) && GetMessageW(&m, NULL, 0, 0) > 0) {
+        if (!IsDialogMessageW(dlg, &m)) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+    EnableWindow(app->hwnd, TRUE);
+    SetForegroundWindow(app->hwnd);
+}
+
+static void drop_context_resolve_cb(
+    void *user_data,
+    POINT client_pt,
+    DWORD key_state,
+    DWORD source_ok_effects,
+    DmDropContext *out_ctx) {
     DmAppState *app = (DmAppState *)user_data;
-    if (!app) return DM_DROP_ZONE_NONE;
+    if (!app || !out_ctx) return;
+
+    out_ctx->source_allows_copy = (source_ok_effects & DROPEFFECT_COPY) != 0 || source_ok_effects == 0;
+    out_ctx->source_allows_move = (source_ok_effects & DROPEFFECT_MOVE) != 0;
+    out_ctx->shift_move_requested = ((key_state & MK_SHIFT) != 0) && ((key_state & MK_CONTROL) == 0);
+    out_ctx->nav_gesture = (key_state & MK_ALT) != 0;
+
+    if (dm_ui_rect_contains(app->layout.location_bar, client_pt.x, client_pt.y)) {
+        out_ctx->zone = DM_DROP_ZONE_LOCATION;
+        out_ctx->nav_gesture = true;
+        return;
+    }
     if (app->layout.nav_visible && dm_ui_rect_contains(app->layout.nav_rect, client_pt.x, client_pt.y)) {
         int row_h = dm_ui_scale_px(26, (int32_t)app->dpi, app->settings.ui_scale_pct);
         int idx = (client_pt.y - (app->layout.nav_rect.top + 6) + app->tree_scroll_y) / row_h;
-        if (idx >= 0 && (size_t)idx < app->tree_count && app->tree_rows[idx].is_bookmark) {
-            return DM_DROP_ZONE_BOOKMARKS;
+        if (idx >= 0 && (size_t)idx < app->tree_count) {
+            const DmTreeRow *r = &app->tree_rows[idx];
+            if (r->is_bookmark) {
+                out_ctx->zone = DM_DROP_ZONE_BOOKMARKS;
+                return;
+            }
+            if (!r->is_section && r->full_path[0] && strcmp(r->full_path, "__HOME__") != 0) {
+                out_ctx->zone = DM_DROP_ZONE_TREE;
+                out_ctx->dest_is_folder = true;
+                dm_copy_str(out_ctx->dest_folder, sizeof(out_ctx->dest_folder), r->full_path);
+                return;
+            }
         }
-        return DM_DROP_ZONE_TREE;
+        out_ctx->zone = DM_DROP_ZONE_TREE;
+        return;
     }
     if (app->view_mode == DM_VIEW_HOME && dm_ui_rect_contains(app->layout.gallery_rect, client_pt.x, client_pt.y)) {
-        return DM_DROP_ZONE_BOOKMARKS;
+        out_ctx->zone = DM_DROP_ZONE_BOOKMARKS;
+        out_ctx->is_home_bookmarks_view = true;
+        return;
     }
     if (app->layout.inspector_visible && dm_ui_rect_contains(app->layout.inspector_rect, client_pt.x, client_pt.y)) {
-        return DM_DROP_ZONE_INSPECTOR;
+        out_ctx->zone = DM_DROP_ZONE_INSPECTOR;
+        if (app->view_mode == DM_VIEW_FOLDER && app->selected_vis_index >= 0) {
+            EnterCriticalSection(&app->media_lock);
+            if ((size_t)app->selected_vis_index < app->visible_count) {
+                const DmMediaEntry *ent = &app->entries[app->visible_indices[app->selected_vis_index]];
+                if (ent->kind == DM_MEDIA_FOLDER) {
+                    out_ctx->dest_is_folder = true;
+                    dm_copy_str(out_ctx->dest_folder, sizeof(out_ctx->dest_folder), ent->file_path);
+                }
+            }
+            LeaveCriticalSection(&app->media_lock);
+        }
+        return;
     }
     if (dm_ui_rect_contains(app->layout.gallery_rect, client_pt.x, client_pt.y)) {
-        return DM_DROP_ZONE_GALLERY;
+        out_ctx->zone = DM_DROP_ZONE_GALLERY;
+        if (app->view_mode == DM_VIEW_FOLDER && app->active_folder[0]) {
+            out_ctx->dest_is_folder = true;
+            dm_copy_str(out_ctx->dest_folder, sizeof(out_ctx->dest_folder), app->active_folder);
+            int ci = dm_ui_hit_test_card(&app->layout, app->visible_count, client_pt.x, client_pt.y);
+            if (ci >= 0 && (size_t)ci < app->visible_count) {
+                EnterCriticalSection(&app->media_lock);
+                const DmMediaEntry *ent = &app->entries[app->visible_indices[ci]];
+                if (ent->kind == DM_MEDIA_FOLDER) {
+                    dm_copy_str(out_ctx->dest_folder, sizeof(out_ctx->dest_folder), ent->file_path);
+                }
+                LeaveCriticalSection(&app->media_lock);
+            }
+        }
+        return;
     }
-    return DM_DROP_ZONE_NONE;
+    out_ctx->zone = DM_DROP_ZONE_NONE;
 }
 
 static void drop_feedback_cb(void *user_data, DmDropTargetZone zone, const DmDropPlan *opt_plan, bool active) {
@@ -1725,10 +2014,12 @@ static void drop_feedback_cb(void *user_data, DmDropTargetZone zone, const DmDro
     app->active_drop_zone = zone;
     app->active_drop_valid = next_valid;
     if (opt_plan) {
-        app->active_drop_plan = *opt_plan;
+        dm_drop_plan_clone(&app->active_drop_plan, opt_plan);
         if (active && opt_plan->status_note[0]) {
             dm_copy_str(app->status_text, sizeof(app->status_text), opt_plan->status_note);
         }
+    } else if (!active) {
+        dm_drop_plan_free(&app->active_drop_plan);
     }
     InvalidateRect(app->hwnd, NULL, FALSE);
 }
@@ -1738,6 +2029,7 @@ static void drop_commit_cb(void *user_data, const DmDropPlan *plan) {
     if (!app || !plan) return;
     app->active_drop_zone = DM_DROP_ZONE_NONE;
     app->active_drop_valid = false;
+    dm_drop_plan_free(&app->active_drop_plan);
 
     if (plan->action == DM_DROP_ACTION_ADD_BOOKMARKS) {
         for (size_t i = 0; i < plan->select_count; ++i) {
@@ -1753,6 +2045,33 @@ static void drop_commit_cb(void *user_data, const DmDropPlan *plan) {
     } else if (plan->action == DM_DROP_ACTION_OPEN_FILE_AND_SELECT && plan->target_folder[0]) {
         open_folder(app, plan->target_folder, true);
         select_paths_after_open(app, plan->select_paths, plan->select_count);
+    } else if ((plan->action == DM_DROP_ACTION_COPY_FILES || plan->action == DM_DROP_ACTION_MOVE_FILES) &&
+               plan->select_count > 0 && plan->target_folder[0]) {
+        if (app->transfer_active) {
+            snprintf(app->status_text, sizeof(app->status_text), "Another file transfer is already in progress.");
+            InvalidateRect(app->hwnd, NULL, FALSE);
+            return;
+        }
+        if (app->transfer_session) {
+            dm_transfer_session_free(app->transfer_session);
+            app->transfer_session = NULL;
+        }
+        memset(&app->transfer_progress, 0, sizeof(app->transfer_progress));
+        app->transfer_progress.items_total = plan->select_count;
+        app->transfer_progress.is_move = (plan->action == DM_DROP_ACTION_MOVE_FILES);
+        dm_copy_str(app->transfer_progress.dest_folder, sizeof(app->transfer_progress.dest_folder), plan->target_folder);
+        if (dm_transfer_start_async(
+                app->hwnd,
+                WM_DM_TRANSFER_PROGRESS,
+                WM_DM_TRANSFER_CONFLICT,
+                WM_DM_TRANSFER_DONE,
+                plan,
+                &app->transfer_session)) {
+            app->transfer_active = true;
+            snprintf(app->status_text, sizeof(app->status_text), "%s %zu item(s)...",
+                     app->transfer_progress.is_move ? "Moving" : "Copying", plan->select_count);
+            InvalidateRect(app->hwnd, NULL, FALSE);
+        }
     }
 }
 
@@ -1790,6 +2109,8 @@ static void show_filter_menu(DmAppState *app, int x, int y) {
     AppendMenuW(m, MF_STRING | (app->filter_kind == DM_MEDIA_JPEG ? MF_CHECKED : 0), IDM_FILTER_JPEG, L"JPEG Only");
     AppendMenuW(m, MF_STRING | (app->filter_kind == DM_MEDIA_BMP ? MF_CHECKED : 0), IDM_FILTER_BMP, L"BMP Only");
     AppendMenuW(m, MF_STRING | (app->filter_kind == DM_MEDIA_TIFF ? MF_CHECKED : 0), IDM_FILTER_TIFF, L"TIFF Only");
+    AppendMenuW(m, MF_STRING | (app->filter_kind == DM_MEDIA_MODEL ? MF_CHECKED : 0), IDM_FILTER_MODEL, L"3D Models Only");
+    AppendMenuW(m, MF_STRING | (app->filter_kind == DM_MEDIA_OTHER ? MF_CHECKED : 0), IDM_FILTER_OTHER, L"Other Files Only");
     AppendMenuW(m, MF_STRING | (app->filter_kind == DM_MEDIA_FOLDER ? MF_CHECKED : 0), IDM_FILTER_FOLDER, L"Folders Only");
 
     POINT pt = { x, y };
@@ -1946,7 +2267,7 @@ static void execute_command(DmAppState *app, DmCommandId cmd, int anchor_x, int 
  * Back-Buffered GDI Painting using Semantic Theme Tokens & Vector Icons
  * ========================================================================== */
 
-static void blit_bgra_fit(HDC hdc, const uint8_t *bgra, int32_t w, int32_t h, RECT box) {
+static void blit_bgra_fit(HDC hdc, const uint8_t *bgra, int32_t w, int32_t h, RECT box, uint32_t backdrop_rgb) {
     if (!bgra || w <= 0 || h <= 0) return;
     int bw = box.right - box.left;
     int bh = box.bottom - box.top;
@@ -1962,6 +2283,9 @@ static void blit_bgra_fit(HDC hdc, const uint8_t *bgra, int32_t w, int32_t h, RE
     int dx = box.left + (bw - dw) / 2;
     int dy = box.top + (bh - dh) / 2;
 
+    uint8_t *comp = dm_composite_bgra_over_rgb(bgra, w, h, backdrop_rgb);
+    const uint8_t *pixels = comp ? comp : bgra;
+
     BITMAPINFO bmi;
     memset(&bmi, 0, sizeof(bmi));
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -1972,7 +2296,8 @@ static void blit_bgra_fit(HDC hdc, const uint8_t *bgra, int32_t w, int32_t h, RE
     bmi.bmiHeader.biCompression = BI_RGB;
 
     SetStretchBltMode(hdc, HALFTONE);
-    StretchDIBits(hdc, dx, dy, dw, dh, 0, 0, w, h, bgra, &bmi, DIB_RGB_COLORS, SRCCOPY);
+    StretchDIBits(hdc, dx, dy, dw, dh, 0, 0, w, h, pixels, &bmi, DIB_RGB_COLORS, SRCCOPY);
+    free(comp);
 }
 
 static void fill_solid(HDC hdc, DmRect r, COLORREF col) {
@@ -2415,9 +2740,18 @@ static void draw_single_card(HDC hdc, DmAppState *app, size_t vis_idx, DmRect r)
     } else if (ent->preview.ready && ent->preview.media.frame_count > 0 &&
                ent->preview.current_frame_idx < ent->preview.media.frame_count) {
         const DmFrame *f = &ent->preview.media.frames[ent->preview.current_frame_idx];
-        blit_bgra_fit(hdc, f->bgra, f->width, f->height, media_box);
+        uint32_t card_rgb = is_sel ? pal->selection_bg : (is_hov ? pal->surface_3 : pal->surface_2);
+        blit_bgra_fit(hdc, f->bgra, f->width, f->height, media_box, card_rgb);
     } else if (ent->thumb_ready && ent->thumb_bgra) {
-        blit_bgra_fit(hdc, ent->thumb_bgra, ent->thumb_width, ent->thumb_height, media_box);
+        uint32_t card_rgb = is_sel ? pal->selection_bg : (is_hov ? pal->surface_3 : pal->surface_2);
+        blit_bgra_fit(hdc, ent->thumb_bgra, ent->thumb_width, ent->thumb_height, media_box, card_rgb);
+    } else if (ent->kind == DM_MEDIA_OTHER || ent->kind == DM_MEDIA_MODEL) {
+        fill_solid(hdc, (DmRect){ media_box.left, media_box.top, media_box.right, media_box.bottom }, (COLORREF)dm_rgb_to_colorref(pal->surface_1));
+        wchar_t wext[24];
+        utf8_to_wide(ent->extension_label[0] ? ent->extension_label : (ent->kind == DM_MEDIA_MODEL ? "3D" : "FILE"), wext, 24);
+        SelectObject(hdc, app->font_title);
+        SetTextColor(hdc, (ent->kind == DM_MEDIA_MODEL) ? accent : (COLORREF)dm_rgb_to_colorref(pal->text_primary));
+        DrawTextW(hdc, wext, -1, &media_box, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     } else if (ent->thumb_failed) {
         SelectObject(hdc, app->font_small);
         SetTextColor(hdc, dm_rgb_to_colorref(pal->error));
@@ -2459,7 +2793,7 @@ static void draw_single_card(HDC hdc, DmAppState *app, size_t vis_idx, DmRect r)
                             playing_this_audio ? spk_col : ov_brd, spk_col, playing_this_audio);
     }
 
-    if ((is_hov || is_sel) && ent->kind != DM_MEDIA_FOLDER) {
+    if ((is_hov || is_sel) && ent->kind != DM_MEDIA_FOLDER && ent->kind != DM_MEDIA_OTHER) {
         draw_overlay_button(hdc, ov.quicklook_rect, DM_ICON_QUICKLOOK, ov_bg, ov_brd, ov_fg, false);
         if (animatable) {
             DmIconId pp_ic = ent->preview.paused ? DM_ICON_PLAY : DM_ICON_PAUSE;
@@ -2484,7 +2818,11 @@ static void draw_single_card(HDC hdc, DmAppState *app, size_t vis_idx, DmRect r)
     if (app->settings.show_media_badge || app->settings.show_preview_meta) {
         wchar_t meta[96] = L"";
         if (app->settings.show_media_badge) {
-            utf8_to_wide(dm_media_kind_label(ent->kind), meta, 32);
+            if (ent->kind == DM_MEDIA_OTHER && ent->extension_label[0]) {
+                utf8_to_wide(ent->extension_label, meta, 32);
+            } else {
+                utf8_to_wide(dm_media_kind_label(ent->kind), meta, 32);
+            }
         }
         if (app->settings.show_preview_meta && ent->kind == DM_MEDIA_VIDEO && ent->preview.ready) {
             int el_s = (int)(ent->preview.elapsed_ms / 1000);
@@ -2501,6 +2839,11 @@ static void draw_single_card(HDC hdc, DmAppState *app, size_t vis_idx, DmRect r)
             wchar_t abuf[32];
             _snwprintf(abuf, 32, L" \u00B7 %dkHz", ent->audio_wave.sample_rate / 1000);
             wcsncat(meta, abuf, 95 - wcslen(meta));
+        } else if (app->settings.show_preview_meta && ent->kind == DM_MEDIA_OTHER) {
+            const wchar_t *src_tag = (ent->thumb_source == DM_THUMB_SHELL_THUMBNAIL)
+                ? L" \u00B7 Shell Thumb"
+                : (ent->thumb_source == DM_THUMB_SHELL_ICON ? L" \u00B7 Shell Icon" : L" \u00B7 File");
+            wcsncat(meta, src_tag, 95 - wcslen(meta));
         }
         if (ent->live_updated) {
             wcsncat(meta, L" \u00B7 LIVE", 95 - wcslen(meta));
@@ -2627,6 +2970,39 @@ static void draw_gallery_pane(HDC hdc, DmAppState *app) {
         } else {
             app->prep_cancel_rect = (DmRect){ 0, 0, 0, 0 };
         }
+
+        if (app->transfer_active) {
+            int top_off = (app->prep_cancel_rect.right > app->prep_cancel_rect.left) ? 36 : 6;
+            DmRect tbar = { gr.left + app->layout.pad, gr.top + top_off, gr.right - app->layout.pad, gr.top + top_off + 26 };
+            fill_solid(hdc, tbar, (COLORREF)dm_rgb_to_colorref(pal->surface_1));
+            draw_frame_rect(hdc, tbar, (COLORREF)dm_rgb_to_colorref(pal->success), 1);
+
+            int cancel_w = dm_ui_scale_px(76, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            DmRect tcbtn = { tbar.right - cancel_w - 4, tbar.top + 3, tbar.right - 4, tbar.bottom - 3 };
+            app->transfer_cancel_rect = tcbtn;
+            fill_solid(hdc, tcbtn, (COLORREF)dm_rgb_to_colorref(pal->surface_2));
+            draw_frame_rect(hdc, tcbtn, (COLORREF)dm_rgb_to_colorref(pal->error), 1);
+
+            SelectObject(hdc, app->font_small);
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->error));
+            RECT tcw = to_win_rect(tcbtn);
+            DrawTextW(hdc, L"Cancel", -1, &tcw, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+            wchar_t wcur[DM_MAX_NAME] = L"";
+            utf8_to_wide(app->transfer_progress.current_item, wcur, DM_MAX_NAME);
+            wchar_t tmsg[220];
+            _snwprintf_s(tmsg, 220, _TRUNCATE, L"%ls files: %zu / %zu  (%ls)",
+                         app->transfer_progress.is_move ? L"Moving" : L"Copying",
+                         app->transfer_progress.items_done,
+                         app->transfer_progress.items_total,
+                         wcur);
+            SelectObject(hdc, app->font_mono);
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
+            RECT tm_rc = { tbar.left + 8, tbar.top, tcbtn.left - 8, tbar.bottom };
+            DrawTextW(hdc, tmsg, -1, &tm_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        } else {
+            app->transfer_cancel_rect = (DmRect){ 0, 0, 0, 0 };
+        }
     }
 
     SelectClipRgn(hdc, NULL);
@@ -2666,7 +3042,7 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
             st_rc.bottom - st_rc.top,
             app->settings.selected_still_max_dim);
         const DmStillCacheSlot *still = NULL;
-        if (!dm_is_animatable_kind(ent->kind) && ent->kind != DM_MEDIA_FOLDER && ent->kind != DM_MEDIA_AUDIO) {
+        if (dm_is_still_image_kind(ent->kind)) {
             still = dm_still_cache_find(&app->still_cache, ent->file_path, ent->mtime, ent->file_size, target_still_dim);
         }
 
@@ -2682,11 +3058,17 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
         } else if (ent->preview.ready && ent->preview.media.frame_count > 0 &&
                    ent->preview.current_frame_idx < ent->preview.media.frame_count) {
             const DmFrame *f = &ent->preview.media.frames[ent->preview.current_frame_idx];
-            blit_bgra_fit(hdc, f->bgra, f->width, f->height, stage_win);
+            blit_bgra_fit(hdc, f->bgra, f->width, f->height, stage_win, pal->window_bg);
         } else if (still && still->bgra) {
-            blit_bgra_fit(hdc, still->bgra, still->width, still->height, stage_win);
+            blit_bgra_fit(hdc, still->bgra, still->width, still->height, stage_win, pal->window_bg);
         } else if (ent->thumb_ready && ent->thumb_bgra) {
-            blit_bgra_fit(hdc, ent->thumb_bgra, ent->thumb_width, ent->thumb_height, stage_win);
+            blit_bgra_fit(hdc, ent->thumb_bgra, ent->thumb_width, ent->thumb_height, stage_win, pal->window_bg);
+        } else if (ent->kind == DM_MEDIA_OTHER || ent->kind == DM_MEDIA_MODEL) {
+            wchar_t wext[24];
+            utf8_to_wide(ent->extension_label[0] ? ent->extension_label : "FILE", wext, 24);
+            SelectObject(hdc, app->font_title);
+            SetTextColor(hdc, dm_rgb_to_colorref(ent->kind == DM_MEDIA_MODEL ? pal->accent : pal->text_primary));
+            DrawTextW(hdc, wext, -1, &stage_win, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         } else {
             SelectObject(hdc, app->font_ui);
             SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
@@ -2699,6 +3081,8 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
         utf8_to_wide(ent->file_path, wpath, DM_MAX_PATH);
         if (ent->kind == DM_MEDIA_AUDIO) {
             utf8_to_wide(ent->audio_wave.valid ? ent->audio_wave.codec_label : "audio", wcodec, 64);
+        } else if (ent->kind == DM_MEDIA_OTHER) {
+            utf8_to_wide(dm_thumb_source_label(ent->thumb_source), wcodec, 64);
         } else {
             utf8_to_wide(ent->preview.ready ? ent->preview.media.codec_label : (still ? "high-res still" : "poster"), wcodec, 64);
         }
@@ -2786,7 +3170,9 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
 static void draw_drop_zone_highlight(HDC hdc, const DmAppState *app) {
     if (app->active_drop_zone == DM_DROP_ZONE_NONE) return;
     DmRect zr = { 0, 0, 0, 0 };
-    if (app->active_drop_zone == DM_DROP_ZONE_TREE || app->active_drop_zone == DM_DROP_ZONE_BOOKMARKS) {
+    if (app->active_drop_zone == DM_DROP_ZONE_LOCATION) {
+        zr = app->layout.location_bar;
+    } else if (app->active_drop_zone == DM_DROP_ZONE_TREE || app->active_drop_zone == DM_DROP_ZONE_BOOKMARKS) {
         zr = (app->view_mode == DM_VIEW_HOME && app->active_drop_zone == DM_DROP_ZONE_BOOKMARKS)
             ? app->layout.gallery_rect
             : app->layout.nav_rect;
@@ -2942,10 +3328,16 @@ static void start_outbound_file_drag(DmAppState *app, int pressed_vis) {
     if (!app || pressed_vis < 0 || (size_t)pressed_vis >= app->visible_count) return;
     stop_hover_audio(app, false);
 
-    size_t idx_buf[DM_MAX_DROP_ITEMS];
+    size_t max_items = app->visible_count;
+    if (max_items > DM_SAFE_MAX_DROP_ITEMS) max_items = DM_SAFE_MAX_DROP_ITEMS;
+    size_t *idx_buf = (size_t *)calloc(max_items, sizeof(size_t));
+    wchar_t **wpaths = (wchar_t **)calloc(max_items, sizeof(wchar_t *));
+    if (!idx_buf || !wpaths) {
+        free(idx_buf);
+        free(wpaths);
+        return;
+    }
     size_t drag_n = 0;
-    wchar_t *wpaths[DM_MAX_DROP_ITEMS];
-    memset(wpaths, 0, sizeof(wpaths));
     size_t wcount = 0;
 
     EnterCriticalSection(&app->media_lock);
@@ -2955,7 +3347,7 @@ static void start_outbound_file_drag(DmAppState *app, int pressed_vis) {
             vis_ordered[vi] = app->entries[app->visible_indices[vi]];
         }
         drag_n = dm_gallery_input_collect_drag_indices(
-            vis_ordered, app->visible_count, (size_t)pressed_vis, idx_buf, DM_MAX_DROP_ITEMS);
+            vis_ordered, app->visible_count, (size_t)pressed_vis, idx_buf, max_items);
         for (size_t i = 0; i < drag_n; ++i) {
             size_t ent_idx = app->visible_indices[idx_buf[i]];
             const char *fp = app->entries[ent_idx].file_path;
@@ -2972,13 +3364,21 @@ static void start_outbound_file_drag(DmAppState *app, int pressed_vis) {
     LeaveCriticalSection(&app->media_lock);
 
     if (wcount > 0) {
-        DmDragResult res = dm_drag_source_begin_files(
+        DWORD perf = DROPEFFECT_NONE;
+        DmDragResult res = dm_drag_source_begin_files_ex(
             app->hwnd,
             (const wchar_t *const *)wpaths,
             wcount,
-            NULL);
-        if (res == DM_DRAG_RES_COPIED) {
-            snprintf(app->status_text, sizeof(app->status_text), "Dropped %zu file(s) into target application.", wcount);
+            NULL,
+            DROPEFFECT_COPY | DROPEFFECT_MOVE,
+            &perf);
+        if (res == DM_DRAG_RES_MOVED) {
+            snprintf(app->status_text, sizeof(app->status_text), "Moved %zu file(s) to target application.", wcount);
+            if (app->view_mode == DM_VIEW_FOLDER && app->active_folder[0]) {
+                open_folder(app, app->active_folder, false);
+            }
+        } else if (res == DM_DRAG_RES_COPIED) {
+            snprintf(app->status_text, sizeof(app->status_text), "Copied %zu file(s) into target application.", wcount);
         } else if (res == DM_DRAG_RES_CANCELLED) {
             snprintf(app->status_text, sizeof(app->status_text), "Drag cancelled.");
         }
@@ -2988,11 +3388,14 @@ static void start_outbound_file_drag(DmAppState *app, int pressed_vis) {
     for (size_t i = 0; i < wcount; ++i) {
         free(wpaths[i]);
     }
+    free(wpaths);
+    free(idx_buf);
 }
 
 static void handle_keydown(DmAppState *app, WPARAM vk) {
     bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
     bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
 
     if (ctrl && (vk == 'L' || vk == 'l')) {
         begin_address_edit(app);
@@ -3017,6 +3420,12 @@ static void handle_keydown(DmAppState *app, WPARAM vk) {
     if (alt && vk == VK_RIGHT) { execute_command(app, DM_CMD_FORWARD, 0, 0); return; }
     if (alt && vk == VK_UP) { execute_command(app, DM_CMD_UP, 0, 0); return; }
     if (alt && vk == VK_HOME) { execute_command(app, DM_CMD_HOME, 0, 0); return; }
+
+    if (shift && !alt && !ctrl && GetFocus() == app->hwnd) {
+        if (vk == VK_LEFT) { execute_command(app, DM_CMD_BACK, 0, 0); return; }
+        if (vk == VK_RIGHT) { execute_command(app, DM_CMD_FORWARD, 0, 0); return; }
+        if (vk == VK_UP) { execute_command(app, DM_CMD_UP, 0, 0); return; }
+    }
 
     if (vk == VK_SPACE && !ctrl && !alt && GetFocus() == app->hwnd) {
         if (app->view_mode == DM_VIEW_FOLDER) {
@@ -3077,7 +3486,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
             refresh_theme_and_fonts(app, true);
             recompute_layout(app);
-            app->drop_target = dm_dragdrop_register(hwnd, app, drop_hit_test_cb, drop_feedback_cb, drop_commit_cb);
+            app->drop_target = dm_dragdrop_register_ex(hwnd, app, drop_context_resolve_cb, drop_feedback_cb, drop_commit_cb);
             return 0;
         }
 
@@ -3086,9 +3495,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
         case WM_THEMECHANGED:
         case WM_SYSCOLORCHANGE:
+        case WM_SETTINGCHANGE:
             if (app) {
                 refresh_theme_and_fonts(app, false);
-                InvalidateRect(hwnd, NULL, FALSE);
             }
             return 0;
 
@@ -3176,6 +3585,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 else if (id == IDM_FILTER_BMP) app->filter_kind = DM_MEDIA_BMP;
                 else if (id == IDM_FILTER_TIFF) app->filter_kind = DM_MEDIA_TIFF;
                 else if (id == IDM_FILTER_AUDIO) app->filter_kind = DM_MEDIA_AUDIO;
+                else if (id == IDM_FILTER_MODEL) app->filter_kind = DM_MEDIA_MODEL;
+                else if (id == IDM_FILTER_OTHER) app->filter_kind = DM_MEDIA_OTHER;
                 else if (id == IDM_FILTER_FOLDER) app->filter_kind = DM_MEDIA_FOLDER;
                 apply_filter_and_sort(app, NULL);
                 pump_visible_previews(app);
@@ -3192,6 +3603,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             if (id == IDM_CTX_DJV) {
                 execute_command(app, DM_CMD_DJV, 0, 0);
+                return 0;
+            }
+            if (id == IDM_CTX_DJV_SEQUENCE) {
+                trigger_djv_sequence_selected(app);
                 return 0;
             }
             if (id == IDM_CTX_EVERYTHING) {
@@ -3434,6 +3849,65 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 }
             }
             free(changed_path);
+            return 0;
+        }
+
+        case WM_DM_TRANSFER_PROGRESS: {
+            DmTransferProgress *p = (DmTransferProgress *)lParam;
+            if (app && p) {
+                app->transfer_progress = *p;
+                snprintf(app->status_text, sizeof(app->status_text), "%s files: %zu / %zu (%s)",
+                         p->is_move ? "Moving" : "Copying",
+                         p->items_done, p->items_total, p->current_item);
+                invalidate_dm_rect(hwnd, app->layout.gallery_rect);
+                invalidate_dm_rect(hwnd, app->layout.status_bar_rect);
+            }
+            free(p);
+            return 0;
+        }
+
+        case WM_DM_TRANSFER_CONFLICT: {
+            DmTransferConflictPrompt *prompt = (DmTransferConflictPrompt *)lParam;
+            if (app && prompt) {
+                show_transfer_conflict_modal(app, prompt);
+            }
+            return 0;
+        }
+
+        case WM_DM_TRANSFER_DONE: {
+            DmTransferProgress *p = (DmTransferProgress *)lParam;
+            if (app) {
+                app->transfer_active = false;
+                app->transfer_cancel_rect = (DmRect){ 0, 0, 0, 0 };
+                if (app->transfer_session) {
+                    dm_transfer_session_free(app->transfer_session);
+                    app->transfer_session = NULL;
+                }
+                if (p) {
+                    if (p->cancelled) {
+                        snprintf(app->status_text, sizeof(app->status_text),
+                                 "Transfer cancelled (%zu completed, %zu skipped).",
+                                 p->items_copied_or_moved, p->items_skipped);
+                    } else if (p->items_failed > 0) {
+                        snprintf(app->status_text, sizeof(app->status_text),
+                                 "%s finished: %zu ok, %zu skipped, %zu failed.",
+                                 p->is_move ? "Move" : "Copy",
+                                 p->items_copied_or_moved, p->items_skipped, p->items_failed);
+                    } else {
+                        snprintf(app->status_text, sizeof(app->status_text),
+                                 "%s finished: %zu item(s)%s.",
+                                 p->is_move ? "Move" : "Copy",
+                                 p->items_copied_or_moved,
+                                 p->items_skipped > 0 ? " (some skipped)" : "");
+                    }
+                    if (app->view_mode == DM_VIEW_FOLDER && app->active_folder[0] &&
+                        (dm_strcasecmp_ascii(app->active_folder, p->dest_folder) == 0 || p->is_move)) {
+                        open_folder(app, app->active_folder, false);
+                    }
+                }
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            free(p);
             return 0;
         }
 
@@ -3727,7 +4201,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         AppendMenuW(m, MF_STRING, IDM_CTX_TOGGLE_PAUSE, L"Play / Pause Preview");
                         AppendMenuW(m, MF_STRING, IDM_CTX_CYCLE_LOOP, L"Cycle Loop Mode");
                     }
-                    AppendMenuW(m, MF_STRING, IDM_CTX_DJV, L"Open in DJV...");
+                    AppendMenuW(m, MF_STRING, IDM_CTX_DJV, L"Open in DJV");
+                    DmImageSequenceInfo seq_chk;
+                    memset(&seq_chk, 0, sizeof(seq_chk));
+                    EnterCriticalSection(&app->media_lock);
+                    if (app->selected_vis_index >= 0 && (size_t)app->selected_vis_index < app->visible_count) {
+                        size_t sidx = app->visible_indices[app->selected_vis_index];
+                        dm_djv_detect_image_sequence(app->entries, app->entry_count, sidx, &seq_chk);
+                    }
+                    LeaveCriticalSection(&app->media_lock);
+                    if (seq_chk.is_sequence) {
+                        AppendMenuW(m, MF_STRING, IDM_CTX_DJV_SEQUENCE, L"Open Image Sequence in DJV...");
+                    }
                     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
                 } else if (has_sel && k == DM_MEDIA_FOLDER) {
                     AppendMenuW(m, MF_STRING, IDM_CTX_BOOKMARK_DIR,
@@ -3763,6 +4248,15 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 app->prep_cancel_rect.right > app->prep_cancel_rect.left &&
                 dm_ui_rect_contains(app->prep_cancel_rect, mx, my)) {
                 cancel_preparation(app);
+                return 0;
+            }
+            if (app->view_mode == DM_VIEW_FOLDER &&
+                app->transfer_active &&
+                app->transfer_cancel_rect.right > app->transfer_cancel_rect.left &&
+                dm_ui_rect_contains(app->transfer_cancel_rect, mx, my)) {
+                dm_transfer_request_cancel(app->transfer_session);
+                snprintf(app->status_text, sizeof(app->status_text), "Cancelling file transfer...");
+                invalidate_dm_rect(hwnd, app->layout.status_bar_rect);
                 return 0;
             }
 
@@ -4048,6 +4542,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 KillTimer(hwnd, ID_TIMER_GALLERY);
                 KillTimer(hwnd, ID_TIMER_AUDIO_DWELL);
                 stop_hover_audio(app, false);
+                if (app->transfer_session) {
+                    dm_transfer_session_free(app->transfer_session);
+                    app->transfer_session = NULL;
+                }
+                dm_drop_plan_free(&app->active_drop_plan);
                 if (app->drop_target) {
                     dm_dragdrop_revoke(app->drop_target);
                     app->drop_target = NULL;

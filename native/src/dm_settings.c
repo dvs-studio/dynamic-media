@@ -317,6 +317,8 @@ static void init_navigation(DmSettings *s) {
     s->show_drives = true;
     s->show_network = true;
     s->show_hidden = false;
+    s->show_other_files = false;
+    s->use_thumbnails_for_other_files = true;
     s->show_folders_in_gallery = true;
     s->sort_by = DM_SORT_NAME;
     s->sort_asc = true;
@@ -345,11 +347,19 @@ static void init_gallery(DmSettings *s) {
     s->show_muted_badge = true;
     s->restart_on_reenter = true;
 
+    s->video_cache_enabled = true;
+    s->video_cache_preset = DM_VCACHE_BALANCED;
+    s->video_cache_fps = 8;
+    s->video_cache_max_dim_px = 240;
+    dm_copy_str(s->video_cache_codec, sizeof(s->video_cache_codec), "auto");
+    s->video_cache_concurrent_jobs = 1;
+
     s->audio_hover_preview_enabled = true;
     s->audio_preview_volume_pct = 30;
-    s->audio_hover_delay_ms = 1500;
+    s->audio_hover_delay_ms = 300;
     s->audio_stop_fade_ms = 100;
     s->saw_loop_mode_key = false;
+    s->saw_audio_delay_v2 = false;
 }
 
 static void init_quicklook(DmSettings *s) {
@@ -358,6 +368,7 @@ static void init_quicklook(DmSettings *s) {
     s->quicklook_bridge_path[0] = '\0';
     s->quicklook_method = DM_QL_METHOD_AUTO;
     s->djv_exe_path[0] = '\0';
+    s->djv_sequence_fps = 24;
     s->everything_exe_path[0] = '\0';
 }
 
@@ -372,6 +383,17 @@ static void init_cache(DmSettings *s) {
     s->auto_clean_obsolete = true;
     s->retain_posters = true;
     s->show_cache_telemetry = true;
+
+    s->models_generate_thumbnails = true;
+    s->models_thumb_size_px = 512;
+    s->models_bg_style = DM_MODEL_BG_DARK;
+    s->models_blender_fallback_enabled = false;
+    s->models_blender_exe_path[0] = '\0';
+}
+
+static void init_explorer(DmSettings *s) {
+    s->use_thumbnails_for_other_files = true;
+    s->shell_register_3d_thumbnail_provider = false;
 }
 
 void dm_settings_apply_quality_preset(DmSettings *s, DmQualityPreset preset) {
@@ -406,6 +428,29 @@ void dm_settings_apply_quality_preset(DmSettings *s, DmQualityPreset preset) {
     dm_settings_validate(s);
 }
 
+void dm_settings_apply_video_cache_preset(DmSettings *s, DmVideoCachePreset preset) {
+    if (!s) return;
+    s->video_cache_preset = preset;
+    switch (preset) {
+        case DM_VCACHE_ECONOMY:
+            s->video_cache_max_dim_px = 160;
+            s->video_cache_fps = 6;
+            break;
+        case DM_VCACHE_BALANCED:
+            s->video_cache_max_dim_px = 240;
+            s->video_cache_fps = 8;
+            break;
+        case DM_VCACHE_HIGH:
+            s->video_cache_max_dim_px = 480;
+            s->video_cache_fps = 15;
+            break;
+        case DM_VCACHE_CUSTOM:
+        default:
+            break;
+    }
+    dm_settings_validate(s);
+}
+
 void dm_settings_init_defaults(DmSettings *s) {
     if (!s) return;
     memset(s, 0, sizeof(*s));
@@ -416,6 +461,7 @@ void dm_settings_init_defaults(DmSettings *s) {
     init_quicklook(s);
     init_toolbar(s);
     init_cache(s);
+    init_explorer(s);
 }
 
 void dm_settings_reset_category(DmSettings *s, DmSettingsCategory cat) {
@@ -428,6 +474,7 @@ void dm_settings_reset_category(DmSettings *s, DmSettingsCategory cat) {
         case DM_SCAT_QUICKLOOK:  init_quicklook(s); break;
         case DM_SCAT_TOOLBAR:    init_toolbar(s); break;
         case DM_SCAT_CACHE:      init_cache(s); break;
+        case DM_SCAT_EXPLORER:   init_explorer(s); break;
         default: break;
     }
     dm_settings_validate(s);
@@ -496,18 +543,41 @@ void dm_settings_validate(DmSettings *s) {
     }
     s->loop_animated_images = (s->loop_mode != DM_LOOP_OFF);
 
+    if ((int)s->video_cache_preset < (int)DM_VCACHE_ECONOMY ||
+        (int)s->video_cache_preset > (int)DM_VCACHE_CUSTOM) {
+        s->video_cache_preset = DM_VCACHE_BALANCED;
+    }
+    if (s->video_cache_fps < 1) s->video_cache_fps = 1;
+    if (s->video_cache_fps > 30) s->video_cache_fps = 30;
+    if (s->video_cache_max_dim_px < 128) s->video_cache_max_dim_px = 128;
+    if (s->video_cache_max_dim_px > 1920) s->video_cache_max_dim_px = 1920;
+    if (s->video_cache_concurrent_jobs < 1) s->video_cache_concurrent_jobs = 1;
+    if (s->video_cache_concurrent_jobs > 4) s->video_cache_concurrent_jobs = 4;
+    if (!s->video_cache_codec[0]) {
+        dm_copy_str(s->video_cache_codec, sizeof(s->video_cache_codec), "auto");
+    }
+
     if (s->audio_preview_volume_pct < 0) s->audio_preview_volume_pct = 0;
     if (s->audio_preview_volume_pct > 100) s->audio_preview_volume_pct = 100;
     if (s->audio_hover_delay_ms < 100) s->audio_hover_delay_ms = 100;
-    if (s->audio_hover_delay_ms > 10000) s->audio_hover_delay_ms = 10000;
+    if (s->audio_hover_delay_ms > 2000) s->audio_hover_delay_ms = 2000;
     if (s->audio_stop_fade_ms < 0) s->audio_stop_fade_ms = 0;
     if (s->audio_stop_fade_ms > 300) s->audio_stop_fade_ms = 300;
+
+    if (s->djv_sequence_fps < 1) s->djv_sequence_fps = 1;
+    if (s->djv_sequence_fps > 120) s->djv_sequence_fps = 120;
 
     if (s->thumb_max_dim < 64 || s->thumb_max_dim > 512) {
         s->thumb_max_dim = DM_THUMB_MAX_DIM;
     }
     if (s->max_cache_size_mb < 64 || s->max_cache_size_mb > 32768) {
         s->max_cache_size_mb = 2048;
+    }
+    if (s->models_thumb_size_px < 128) s->models_thumb_size_px = 128;
+    if (s->models_thumb_size_px > 1024) s->models_thumb_size_px = 1024;
+    if ((int)s->models_bg_style < (int)DM_MODEL_BG_DARK ||
+        (int)s->models_bg_style > (int)DM_MODEL_BG_LIGHT) {
+        s->models_bg_style = DM_MODEL_BG_DARK;
     }
 
     dm_toolbar_validate_list(s->toolbar_items, &s->toolbar_count, DM_MAX_TOOLBAR_ITEMS);
@@ -672,6 +742,8 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
     if (strcmp(key, "navigation.show_drives") == 0 && parse_bool_strict(value, &bval)) { s->show_drives = bval; return true; }
     if (strcmp(key, "navigation.show_network") == 0 && parse_bool_strict(value, &bval)) { s->show_network = bval; return true; }
     if (strcmp(key, "navigation.show_hidden") == 0 && parse_bool_strict(value, &bval)) { s->show_hidden = bval; return true; }
+    if (strcmp(key, "navigation.show_other_files") == 0 && parse_bool_strict(value, &bval)) { s->show_other_files = bval; return true; }
+    if (strcmp(key, "shell.use_thumbnails_for_other_files") == 0 && parse_bool_strict(value, &bval)) { s->use_thumbnails_for_other_files = bval; return true; }
     if (strcmp(key, "navigation.show_folders_in_gallery") == 0 && parse_bool_strict(value, &bval)) { s->show_folders_in_gallery = bval; return true; }
     if (strcmp(key, "navigation.sort_by") == 0) {
         if (dm_strcasecmp_ascii(value, "name") == 0) s->sort_by = DM_SORT_NAME;
@@ -727,7 +799,22 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
     if (strcmp(key, "gallery.show_muted_badge") == 0 && parse_bool_strict(value, &bval)) { s->show_muted_badge = bval; return true; }
     if (strcmp(key, "gallery.restart_on_reenter") == 0 && parse_bool_strict(value, &bval)) { s->restart_on_reenter = bval; return true; }
 
+    /* Compressed Video Preview Cache Bake */
+    if (strcmp(key, "video.cache_enabled") == 0 && parse_bool_strict(value, &bval)) { s->video_cache_enabled = bval; return true; }
+    if (strcmp(key, "video.cache_preset") == 0) {
+        if (dm_strcasecmp_ascii(value, "economy") == 0) s->video_cache_preset = DM_VCACHE_ECONOMY;
+        else if (dm_strcasecmp_ascii(value, "high") == 0) s->video_cache_preset = DM_VCACHE_HIGH;
+        else if (dm_strcasecmp_ascii(value, "custom") == 0) s->video_cache_preset = DM_VCACHE_CUSTOM;
+        else s->video_cache_preset = DM_VCACHE_BALANCED;
+        return true;
+    }
+    if (strcmp(key, "video.cache_fps") == 0 && parse_int_strict(value, &ival)) { s->video_cache_fps = ival; dm_settings_validate(s); return true; }
+    if (strcmp(key, "video.cache_max_dim_px") == 0 && parse_int_strict(value, &ival)) { s->video_cache_max_dim_px = ival; dm_settings_validate(s); return true; }
+    if (strcmp(key, "video.cache_codec") == 0 && *value) { dm_copy_str(s->video_cache_codec, sizeof(s->video_cache_codec), value); dm_settings_validate(s); return true; }
+    if (strcmp(key, "video.cache_concurrent_jobs") == 0 && parse_int_strict(value, &ival)) { s->video_cache_concurrent_jobs = ival; dm_settings_validate(s); return true; }
+
     /* Audio Hover Preview */
+    if (strcmp(key, "settings.audio_delay_v2") == 0 && parse_bool_strict(value, &bval)) { s->saw_audio_delay_v2 = bval; return true; }
     if (strcmp(key, "audio.hover_preview_enabled") == 0 && parse_bool_strict(value, &bval)) { s->audio_hover_preview_enabled = bval; return true; }
     if (strcmp(key, "audio.preview_duration_ms") == 0) return true; /* Legacy key ignored: audio now plays to EOF. */
     if (strcmp(key, "audio.preview_volume_pct") == 0 && parse_int_strict(value, &ival)) { s->audio_preview_volume_pct = ival; dm_settings_validate(s); return true; }
@@ -755,6 +842,7 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
         return true;
     }
     if (strcmp(key, "integrations.djv_exe_path") == 0) { dm_copy_str(s->djv_exe_path, sizeof(s->djv_exe_path), value); return true; }
+    if (strcmp(key, "integrations.djv_sequence_fps") == 0 && parse_int_strict(value, &ival)) { s->djv_sequence_fps = ival; dm_settings_validate(s); return true; }
     if (strcmp(key, "integrations.everything_exe_path") == 0) { dm_copy_str(s->everything_exe_path, sizeof(s->everything_exe_path), value); return true; }
 
     /* Toolbar */
@@ -768,7 +856,7 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
         return true;
     }
 
-    /* Cache */
+    /* Cache & 3D Models */
     if (strcmp(key, "cache.mode") == 0 || strcmp(key, "xcache_mode") == 0) {
         if (dm_strcasecmp_ascii(value, "portable") == 0) s->cache_mode = DM_CACHE_PORTABLE;
         else if (dm_strcasecmp_ascii(value, "auto") == 0) s->cache_mode = DM_CACHE_AUTO;
@@ -784,6 +872,18 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
     if (strcmp(key, "cache.auto_clean_obsolete") == 0 && parse_bool_strict(value, &bval)) { s->auto_clean_obsolete = bval; return true; }
     if (strcmp(key, "cache.retain_posters") == 0 && parse_bool_strict(value, &bval)) { s->retain_posters = bval; return true; }
     if (strcmp(key, "cache.show_telemetry") == 0 && parse_bool_strict(value, &bval)) { s->show_cache_telemetry = bval; return true; }
+
+    if (strcmp(key, "models.generate_thumbnails") == 0 && parse_bool_strict(value, &bval)) { s->models_generate_thumbnails = bval; return true; }
+    if (strcmp(key, "models.thumb_size_px") == 0 && parse_int_strict(value, &ival)) { s->models_thumb_size_px = ival; dm_settings_validate(s); return true; }
+    if (strcmp(key, "models.background_style") == 0) {
+        if (dm_strcasecmp_ascii(value, "mid") == 0) s->models_bg_style = DM_MODEL_BG_MID;
+        else if (dm_strcasecmp_ascii(value, "light") == 0) s->models_bg_style = DM_MODEL_BG_LIGHT;
+        else s->models_bg_style = DM_MODEL_BG_DARK;
+        return true;
+    }
+    if (strcmp(key, "models.blender_fallback_enabled") == 0 && parse_bool_strict(value, &bval)) { s->models_blender_fallback_enabled = bval; return true; }
+    if (strcmp(key, "models.blender_exe_path") == 0) { dm_copy_str(s->models_blender_exe_path, sizeof(s->models_blender_exe_path), value); return true; }
+    if (strcmp(key, "shell.register_3d_thumbnail_provider") == 0 && parse_bool_strict(value, &bval)) { s->shell_register_3d_thumbnail_provider = bval; return true; }
 
     return false;
 }
@@ -882,6 +982,8 @@ static const char *const kPersistedKeys[] = {
     "navigation.show_drives",
     "navigation.show_network",
     "navigation.show_hidden",
+    "navigation.show_other_files",
+    "shell.use_thumbnails_for_other_files",
     "navigation.show_folders_in_gallery",
     "navigation.sort_by",
     "navigation.sort_asc",
@@ -904,6 +1006,13 @@ static const char *const kPersistedKeys[] = {
     "gallery.pause_inactive",
     "gallery.show_muted_badge",
     "gallery.restart_on_reenter",
+    "video.cache_enabled",
+    "video.cache_preset",
+    "video.cache_fps",
+    "video.cache_max_dim_px",
+    "video.cache_codec",
+    "video.cache_concurrent_jobs",
+    "settings.audio_delay_v2",
     "audio.hover_preview_enabled",
     "audio.preview_volume_pct",
     "audio.hover_delay_ms",
@@ -913,6 +1022,7 @@ static const char *const kPersistedKeys[] = {
     "quicklook.bridge_path",
     "quicklook.preferred_method",
     "integrations.djv_exe_path",
+    "integrations.djv_sequence_fps",
     "integrations.everything_exe_path",
     "toolbar.layout",
     "cache.mode",
@@ -920,7 +1030,13 @@ static const char *const kPersistedKeys[] = {
     "cache.max_size_mb",
     "cache.auto_clean_obsolete",
     "cache.retain_posters",
-    "cache.show_telemetry"
+    "cache.show_telemetry",
+    "models.generate_thumbnails",
+    "models.thumb_size_px",
+    "models.background_style",
+    "models.blender_fallback_enabled",
+    "models.blender_exe_path",
+    "shell.register_3d_thumbnail_provider"
 };
 
 bool dm_settings_load_store(DmSettings *s, DmSettingGetFn get_fn, void *ctx) {
@@ -933,6 +1049,10 @@ bool dm_settings_load_store(DmSettings *s, DmSettingGetFn get_fn, void *ctx) {
         if (get_fn(ctx, kPersistedKeys[i], val, sizeof(val))) {
             dm_settings_apply_kv(s, kPersistedKeys[i], val);
         }
+    }
+    /* One-time migration from legacy 1500ms audio hover default to responsive 300ms default */
+    if (!s->saw_audio_delay_v2 && s->audio_hover_delay_ms == 1500) {
+        s->audio_hover_delay_ms = 300;
     }
     dm_settings_validate(s);
     return true;
@@ -1030,6 +1150,21 @@ static const char *ql_str(DmQuickLookMethod v) {
     if (v == DM_QL_METHOD_EXE) return "exe";
     return "auto";
 }
+static const char *vcache_preset_str(DmVideoCachePreset v) {
+    switch (v) {
+        case DM_VCACHE_ECONOMY: return "economy";
+        case DM_VCACHE_HIGH:    return "high";
+        case DM_VCACHE_CUSTOM:  return "custom";
+        default:                return "balanced";
+    }
+}
+static const char *model_bg_str(DmModelBgStyle v) {
+    switch (v) {
+        case DM_MODEL_BG_MID:   return "mid";
+        case DM_MODEL_BG_LIGHT: return "light";
+        default:                return "dark";
+    }
+}
 
 bool dm_settings_save_store(const DmSettings *s, DmSettingSetFn set_fn, void *ctx) {
     if (!s || !set_fn) {
@@ -1100,6 +1235,8 @@ bool dm_settings_save_store(const DmSettings *s, DmSettingSetFn set_fn, void *ct
     SET_B("navigation.show_drives", s->show_drives);
     SET_B("navigation.show_network", s->show_network);
     SET_B("navigation.show_hidden", s->show_hidden);
+    SET_B("navigation.show_other_files", s->show_other_files);
+    SET_B("shell.use_thumbnails_for_other_files", s->use_thumbnails_for_other_files);
     SET_B("navigation.show_folders_in_gallery", s->show_folders_in_gallery);
     SET_S("navigation.sort_by", sort_str(s->sort_by));
     SET_B("navigation.sort_asc", s->sort_asc);
@@ -1124,6 +1261,14 @@ bool dm_settings_save_store(const DmSettings *s, DmSettingSetFn set_fn, void *ct
     SET_B("gallery.show_muted_badge", s->show_muted_badge);
     SET_B("gallery.restart_on_reenter", s->restart_on_reenter);
 
+    SET_B("video.cache_enabled", s->video_cache_enabled);
+    SET_S("video.cache_preset", vcache_preset_str(s->video_cache_preset));
+    SET_I("video.cache_fps", s->video_cache_fps);
+    SET_I("video.cache_max_dim_px", s->video_cache_max_dim_px);
+    SET_S("video.cache_codec", s->video_cache_codec);
+    SET_I("video.cache_concurrent_jobs", s->video_cache_concurrent_jobs);
+
+    SET_B("settings.audio_delay_v2", true);
     SET_B("audio.hover_preview_enabled", s->audio_hover_preview_enabled);
     SET_I("audio.preview_volume_pct", s->audio_preview_volume_pct);
     SET_I("audio.hover_delay_ms", s->audio_hover_delay_ms);
@@ -1134,6 +1279,7 @@ bool dm_settings_save_store(const DmSettings *s, DmSettingSetFn set_fn, void *ct
     SET_S("quicklook.bridge_path", s->quicklook_bridge_path);
     SET_S("quicklook.preferred_method", ql_str(s->quicklook_method));
     SET_S("integrations.djv_exe_path", s->djv_exe_path);
+    SET_I("integrations.djv_sequence_fps", s->djv_sequence_fps);
     SET_S("integrations.everything_exe_path", s->everything_exe_path);
 
     if (dm_toolbar_serialize_layout(s->toolbar_items, s->toolbar_count, buf, sizeof(buf))) {
@@ -1146,6 +1292,13 @@ bool dm_settings_save_store(const DmSettings *s, DmSettingSetFn set_fn, void *ct
     SET_B("cache.auto_clean_obsolete", s->auto_clean_obsolete);
     SET_B("cache.retain_posters", s->retain_posters);
     SET_B("cache.show_telemetry", s->show_cache_telemetry);
+
+    SET_B("models.generate_thumbnails", s->models_generate_thumbnails);
+    SET_I("models.thumb_size_px", s->models_thumb_size_px);
+    SET_S("models.background_style", model_bg_str(s->models_bg_style));
+    SET_B("models.blender_fallback_enabled", s->models_blender_fallback_enabled);
+    SET_S("models.blender_exe_path", s->models_blender_exe_path);
+    SET_B("shell.register_3d_thumbnail_provider", s->shell_register_3d_thumbnail_provider);
 
     #undef SET_B
     #undef SET_S

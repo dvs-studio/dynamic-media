@@ -88,6 +88,8 @@ enum {
     IDC_NAV_RESTORE_SEL = 3309,
     IDC_NAV_HIST_LIMIT = 3310,
     IDC_NAV_CTRL_REVEAL = 3311,
+    IDC_NAV_SHOW_OTHER = 3312,
+    IDC_NAV_SHELL_THUMBS = 3313,
 
     /* Gallery */
     IDC_GAL_QUALITY_PRESET = 3400,
@@ -107,6 +109,11 @@ enum {
     IDC_GAL_AUDIO_VOL = 3414,
     IDC_GAL_AUDIO_DWELL = 3415,
     IDC_GAL_AUDIO_FADE = 3416,
+    IDC_GAL_VCACHE_ENABLE = 3417,
+    IDC_GAL_VCACHE_PRESET = 3418,
+    IDC_GAL_VCACHE_DIM = 3419,
+    IDC_GAL_VCACHE_FPS = 3420,
+    IDC_GAL_VCACHE_JOBS = 3421,
 
     /* QuickLook & External Tools */
     IDC_QL_ENABLED = 3501,
@@ -122,6 +129,7 @@ enum {
     IDC_QL_DJV_BROWSE = 3511,
     IDC_QL_EVERYTHING_EDIT = 3512,
     IDC_QL_EVERYTHING_BROWSE = 3513,
+    IDC_QL_DJV_SEQ_FPS = 3514,
 
     /* Toolbar */
     IDC_TB_SUMMARY = 3601,
@@ -137,11 +145,18 @@ enum {
     IDC_CAC_STATS = 3706,
     IDC_CAC_CLEAR_BTN = 3707,
     IDC_CAC_OPEN_BTN = 3708,
+    IDC_CAC_MODEL_THUMBS = 3709,
+    IDC_CAC_MODEL_SIZE = 3710,
+    IDC_CAC_MODEL_BG = 3711,
+    IDC_CAC_BLENDER_FB = 3712,
+    IDC_CAC_BLENDER_EDIT = 3713,
+    IDC_CAC_BLENDER_BROWSE = 3714,
 
     /* Explorer */
     IDC_EXP_ENABLE = 3801,
     IDC_EXP_STATUS = 3802,
     IDC_EXP_REPAIR = 3803,
+    IDC_EXP_ENABLE_3D = 3804,
 
     /* Shortcuts */
     IDC_KEY_SEARCH = 3901,
@@ -226,9 +241,9 @@ static const DmShortcutRow kShortcuts[] = {
     { L"Ctrl+Click", L"Reveal clicked card in Windows File Explorer (or toggle selection if disabled)" },
     { L"Shift+Click",L"Select contiguous range of cards in gallery" },
     { L"Drag Card",  L"Drag selected media file(s) out into external Windows apps (Copy/Reference)" },
-    { L"Alt+Left",   L"Navigate Back in folder history" },
-    { L"Alt+Right",  L"Navigate Forward in folder history" },
-    { L"Alt+Up",     L"Open parent folder" },
+    { L"Alt+Left / Shift+Left",   L"Navigate Back in folder history" },
+    { L"Alt+Right / Shift+Right", L"Navigate Forward in folder history" },
+    { L"Alt+Up / Shift+Up",       L"Open parent folder" },
     { L"Alt+Home",   L"Open Quick Access / Bookmarks homepage" },
     { L"Ctrl+L",     L"Focus editable address bar and select current path" },
     { L"Ctrl+F",     L"Focus current-folder search box" },
@@ -266,7 +281,7 @@ typedef struct DmSettingsDlgState {
     int swatch_top;
     RECT swatch_rects[5];
 
-    HWND page_controls[80];
+    HWND page_controls[160];
     int page_control_count;
 } DmSettingsDlgState;
 
@@ -302,8 +317,12 @@ static void refresh_dlg_theme_resources(DmSettingsDlgState *st) {
     st->brush_bg = CreateSolidBrush(cr_rgb(st->preview_palette.window_bg));
     st->brush_panel = CreateSolidBrush(cr_rgb(st->preview_palette.surface_1));
     st->brush_ctrl = CreateSolidBrush(cr_rgb(st->preview_palette.surface_2));
-    if (st->content_pane) InvalidateRect(st->content_pane, NULL, TRUE);
-    if (st->hwnd) InvalidateRect(st->hwnd, NULL, TRUE);
+    if (st->content_pane) {
+        RedrawWindow(st->content_pane, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE);
+    }
+    if (st->hwnd) {
+        RedrawWindow(st->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE);
+    }
 }
 
 static void sync_custom_hexes_from_palette(DmSettings *d, const DmThemePalette *pal) {
@@ -391,7 +410,7 @@ static HWND add_ctrl(
     if (c) {
         SetWindowTheme(c, L"", L"");
         SendMessageW(c, WM_SETFONT, (WPARAM)(mono ? st->font_mono : st->font_ui), TRUE);
-        if (st->page_control_count < 80) {
+        if (st->page_control_count < 160) {
             st->page_controls[st->page_control_count++] = c;
         }
     }
@@ -676,6 +695,8 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_checkbox(st, IDC_NAV_SHOW_DRIVES, L"Show drive roots in navigation tree", left, y, col_w, row_h, d->show_drives); y += row_h + 2;
             add_checkbox(st, IDC_NAV_SHOW_NET, L"Include network locations in navigation", left, y, col_w, row_h, d->show_network); y += row_h + 2;
             add_checkbox(st, IDC_NAV_SHOW_HIDDEN, L"Show hidden and system files/folders", left, y, col_w, row_h, d->show_hidden); y += row_h + 2;
+            add_checkbox(st, IDC_NAV_SHOW_OTHER, L"Show unsupported / other files inside folders", left, y, col_w, row_h, d->show_other_files); y += row_h + 2;
+            add_checkbox(st, IDC_NAV_SHELL_THUMBS, L"Use Windows Shell thumbnails & icons for other files", left, y, col_w, row_h, d->use_thumbnails_for_other_files); y += row_h + 2;
             add_checkbox(st, IDC_NAV_SHOW_FOLDERS, L"Show subfolders inside central gallery", left, y, col_w, row_h, d->show_folders_in_gallery); y += row_h + 2;
             add_checkbox(st, IDC_NAV_FOLDERS_FIRST, L"Keep folders sorted before media files", left, y, col_w, row_h, d->folders_first); y += row_h + 2;
             add_checkbox(st, IDC_NAV_WATCH, L"Watch active folder live (ReadDirectoryChangesW)", left, y, col_w, row_h, d->watch_current_folder); y += row_h + 2;
@@ -749,6 +770,35 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_checkbox(st, IDC_GAL_MUTED_BADGE, L"Show MUTED badge on video cards", left, y, col_w, row_h, d->show_muted_badge); y += row_h + 2;
             add_checkbox(st, IDC_GAL_RESTART, L"Restart 5s segment from 0 when card re-enters view", left, y, col_w, row_h, d->restart_on_reenter); y += row_h + 8;
 
+            /* Compressed Video Preview Cache Bake (independent from live viewport controls) */
+            static const wchar_t *kVCachePresets[] = {
+                L"Economy (160 px, 6 fps)",
+                L"Balanced (240 px, 8 fps)",
+                L"High (480 px, 15 fps)",
+                L"Custom"
+            };
+            static const wchar_t *kVCacheJobs[] = { L"1 job", L"2 jobs", L"3 jobs", L"4 jobs" };
+            int vcj = (d->video_cache_concurrent_jobs >= 1 && d->video_cache_concurrent_jobs <= 4)
+                ? (d->video_cache_concurrent_jobs - 1) : 0;
+
+            add_checkbox(st, IDC_GAL_VCACHE_ENABLE, L"Bake compressed 5s muted video preview cache for whole folder (.Xcache)", left, y, col_w, row_h, d->video_cache_enabled); y += row_h + 4;
+            add_ctrl(st, L"STATIC", L"Video cache bake preset:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_GAL_VCACHE_PRESET, ctrl_x, y, ctrl_w, s_px(st->hwnd, 140), kVCachePresets, 4, (int)d->video_cache_preset); y += row_h + 4;
+            {
+                wchar_t vdim[16], vfps[16];
+                _snwprintf(vdim, 16, L"%d", d->video_cache_max_dim_px);
+                _snwprintf(vfps, 16, L"%d", d->video_cache_fps);
+                add_ctrl(st, L"STATIC", L"Baked size max edge (128-1920 px):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", vdim, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_GAL_VCACHE_DIM, true);
+                add_ctrl(st, L"STATIC", L"Aspect ratio preserved", SS_LEFT | SS_CENTERIMAGE, ctrl_x + s_px(st->hwnd, 100), y, ctrl_w - s_px(st->hwnd, 100), row_h, 0, false);
+                y += row_h + 4;
+                add_ctrl(st, L"STATIC", L"Baked preview FPS (1-30):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", vfps, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_GAL_VCACHE_FPS, true);
+                y += row_h + 4;
+            }
+            add_ctrl(st, L"STATIC", L"Background bake workers:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_GAL_VCACHE_JOBS, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kVCacheJobs, 4, vcj); y += row_h + 8;
+
             /* Audio Hover Preview (audio files only) */
             add_checkbox(st, IDC_GAL_AUDIO_HOVER, L"Enable audio hover playback (Audio files only; plays until hover ends or file ends)", left, y, col_w, row_h, d->audio_hover_preview_enabled); y += row_h + 4;
             {
@@ -759,7 +809,7 @@ static void build_category_page(DmSettingsDlgState *st) {
                 add_ctrl(st, L"STATIC", L"Audio default volume %:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
                 add_ctrl(st, L"EDIT", vbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_GAL_AUDIO_VOL, true);
                 y += row_h + 4;
-                add_ctrl(st, L"STATIC", L"Audio hover delay (ms, 100-10000):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"STATIC", L"Audio hover delay (ms, 100-2000):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
                 add_ctrl(st, L"EDIT", dbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_GAL_AUDIO_DWELL, true);
                 y += row_h + 4;
                 add_ctrl(st, L"STATIC", L"Audio stop fade on leave (ms):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
@@ -799,6 +849,13 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_ctrl(st, L"EDIT", wdjv, WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ctrl_x, y + 2, edit_w, row_h - 4, IDC_QL_DJV_EDIT, true);
             add_ctrl(st, L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, ctrl_x + edit_w + 6, y + 1, btn_w, row_h - 2, IDC_QL_DJV_BROWSE, false);
             y += row_h + 6;
+            {
+                wchar_t fpsbuf[16];
+                _snwprintf(fpsbuf, 16, L"%d", d->djv_sequence_fps);
+                add_ctrl(st, L"STATIC", L"DJV sequence FPS (1-120):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", fpsbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_QL_DJV_SEQ_FPS, true);
+                y += row_h + 6;
+            }
 
             add_ctrl(st, L"STATIC", L"Everything Search:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_ctrl(st, L"EDIT", wev, WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ctrl_x, y + 2, edit_w, row_h - 4, IDC_QL_EVERYTHING_EDIT, true);
@@ -810,7 +867,7 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_ctrl(st, L"BUTTON", L"Test QuickLook", BS_PUSHBUTTON | WS_TABSTOP, left + act_w + 10, y, act_w, row_h, IDC_QL_TEST, false);
             y += row_h + 8;
 
-            add_ctrl(st, L"STATIC", L"Spacebar triggers QuickLook. DJV & Everything appear in the Inspector & card context menu.", SS_LEFT, left, y, col_w, row_h * 2, IDC_QL_STATUS, false);
+            add_ctrl(st, L"STATIC", L"Spacebar triggers QuickLook. Right-click offers 'Open in DJV' (exact file) & 'Open Image Sequence in DJV...'.", SS_LEFT, left, y, col_w, row_h * 2, IDC_QL_STATUS, false);
             y += row_h * 2 + 8;
             break;
         }
@@ -832,17 +889,37 @@ static void build_category_page(DmSettingsDlgState *st) {
 
         case DM_SCAT_CACHE: {
             static const wchar_t *kModes[] = { L"Automatic (Folder .Xcache w/ app fallback)", L"Portable (./.xcache beside EXE)" };
+            static const wchar_t *kModelBg[] = { L"Dark Studio", L"Mid Gray", L"Light Studio" };
             add_ctrl(st, L"STATIC", L"Cache mode:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_combo(st, IDC_CAC_MODE, ctrl_x, y, ctrl_w, s_px(st->hwnd, 100), kModes, 2, d->cache_mode == DM_CACHE_PORTABLE ? 1 : 0); y += row_h + 6;
 
-            wchar_t mbuf[32];
+            wchar_t mbuf[32], msbuf[32];
             _snwprintf(mbuf, 32, L"%d", d->max_cache_size_mb);
+            _snwprintf(msbuf, 32, L"%d", d->models_thumb_size_px);
             add_ctrl(st, L"STATIC", L"Max cache size (MB):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_ctrl(st, L"EDIT", mbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 120), row_h - 4, IDC_CAC_MAX_MB, true); y += row_h + 6;
 
             add_checkbox(st, IDC_CAC_AUTOCLEAN, L"Automatically clean obsolete thumbnail cache entries", left, y, col_w, row_h, d->auto_clean_obsolete); y += row_h + 2;
             add_checkbox(st, IDC_CAC_RETAIN, L"Retain persistent .dmthumb poster cache", left, y, col_w, row_h, d->retain_posters); y += row_h + 2;
-            add_checkbox(st, IDC_CAC_TELEMETRY, L"Show .xcache count and size in status bar", left, y, col_w, row_h, d->show_cache_telemetry); y += row_h + 10;
+            add_checkbox(st, IDC_CAC_TELEMETRY, L"Show .xcache count and size in status bar", left, y, col_w, row_h, d->show_cache_telemetry); y += row_h + 8;
+
+            /* 3D Model Thumbnail Settings */
+            add_checkbox(st, IDC_CAC_MODEL_THUMBS, L"Generate studio .xpng thumbnails for 3D models (.glb/.gltf/.fbx/.obj)", left, y, col_w, row_h, d->models_generate_thumbnails); y += row_h + 4;
+            add_ctrl(st, L"STATIC", L"3D thumbnail size (128-1024 px):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_ctrl(st, L"EDIT", msbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_CAC_MODEL_SIZE, true); y += row_h + 4;
+            add_ctrl(st, L"STATIC", L"3D backdrop style:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_CAC_MODEL_BG, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kModelBg, 3, (int)d->models_bg_style); y += row_h + 4;
+            add_checkbox(st, IDC_CAC_BLENDER_FB, L"Optional external Blender headless fallback for complex rigs", left, y, col_w, row_h, d->models_blender_fallback_enabled); y += row_h + 4;
+            {
+                int btn_w = s_px(st->hwnd, 84);
+                int edit_w = col_w - lbl_w - btn_w - s_px(st->hwnd, 18);
+                wchar_t wbl[DM_MAX_PATH];
+                dlg_u8_to_w(d->models_blender_exe_path, wbl, DM_MAX_PATH);
+                add_ctrl(st, L"STATIC", L"Blender executable (optional):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+                add_ctrl(st, L"EDIT", wbl, WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, ctrl_x, y + 2, edit_w, row_h - 4, IDC_CAC_BLENDER_EDIT, true);
+                add_ctrl(st, L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, ctrl_x + edit_w + 6, y + 1, btn_w, row_h - 2, IDC_CAC_BLENDER_BROWSE, false);
+                y += row_h + 8;
+            }
 
             add_ctrl(st, L"STATIC", L"Loading .xcache stats...", SS_LEFT, left, y, col_w, row_h * 2, IDC_CAC_STATS, true); y += row_h * 2 + 8;
             add_ctrl(st, L"BUTTON", L"Clear Thumbnail Cache", BS_PUSHBUTTON | WS_TABSTOP, left, y, s_px(st->hwnd, 170), s_px(st->hwnd, 32), IDC_CAC_CLEAR_BTN, false);
@@ -859,6 +936,8 @@ static void build_category_page(DmSettingsDlgState *st) {
                      SS_LEFT | SS_CENTERIMAGE, left, y, col_w, row_h, IDC_EXP_STATUS, true);
             y += row_h + 8;
             add_checkbox(st, IDC_EXP_ENABLE, L"Enable Windows Explorer right-click menu ('Bookmark in Dynamic Media')", left, y, col_w, row_h, installed);
+            y += row_h + 6;
+            add_checkbox(st, IDC_EXP_ENABLE_3D, L"Register optional HKCU Explorer 3D .xpng thumbnail handler (requires DynamicMediaThumbProvider.dll)", left, y, col_w, row_h, d->shell_register_3d_thumbnail_provider);
             y += row_h + 8;
             add_ctrl(st, L"STATIC", L"Context menu label (read-only):  Bookmark in Dynamic Media", SS_LEFT | SS_CENTERIMAGE, left, y, col_w, row_h, 0, true);
             y += row_h + 10;
@@ -1028,6 +1107,8 @@ static void read_current_page_into_draft(DmSettingsDlgState *st) {
             d->show_drives = is_checked(p, IDC_NAV_SHOW_DRIVES);
             d->show_network = is_checked(p, IDC_NAV_SHOW_NET);
             d->show_hidden = is_checked(p, IDC_NAV_SHOW_HIDDEN);
+            d->show_other_files = is_checked(p, IDC_NAV_SHOW_OTHER);
+            d->use_thumbnails_for_other_files = is_checked(p, IDC_NAV_SHELL_THUMBS);
             d->show_folders_in_gallery = is_checked(p, IDC_NAV_SHOW_FOLDERS);
             d->folders_first = is_checked(p, IDC_NAV_FOLDERS_FIRST);
             d->watch_current_folder = is_checked(p, IDC_NAV_WATCH);
@@ -1069,6 +1150,14 @@ static void read_current_page_into_draft(DmSettingsDlgState *st) {
             d->show_muted_badge = is_checked(p, IDC_GAL_MUTED_BADGE);
             d->restart_on_reenter = is_checked(p, IDC_GAL_RESTART);
 
+            d->video_cache_enabled = is_checked(p, IDC_GAL_VCACHE_ENABLE);
+            d->video_cache_preset = (DmVideoCachePreset)combo_sel(p, IDC_GAL_VCACHE_PRESET);
+            GetDlgItemTextW(p, IDC_GAL_VCACHE_DIM, wnum, 32);
+            d->video_cache_max_dim_px = _wtoi(wnum);
+            GetDlgItemTextW(p, IDC_GAL_VCACHE_FPS, wnum, 32);
+            d->video_cache_fps = _wtoi(wnum);
+            d->video_cache_concurrent_jobs = combo_sel(p, IDC_GAL_VCACHE_JOBS) + 1;
+
             d->audio_hover_preview_enabled = is_checked(p, IDC_GAL_AUDIO_HOVER);
             GetDlgItemTextW(p, IDC_GAL_AUDIO_VOL, wnum, 32);
             d->audio_preview_volume_pct = _wtoi(wnum);
@@ -1088,6 +1177,8 @@ static void read_current_page_into_draft(DmSettingsDlgState *st) {
             dlg_w_to_u8(wbuf, d->quicklook_bridge_path, sizeof(d->quicklook_bridge_path));
             GetDlgItemTextW(p, IDC_QL_DJV_EDIT, wbuf, DM_MAX_PATH);
             dlg_w_to_u8(wbuf, d->djv_exe_path, sizeof(d->djv_exe_path));
+            GetDlgItemTextW(p, IDC_QL_DJV_SEQ_FPS, wbuf, 32);
+            d->djv_sequence_fps = _wtoi(wbuf);
             GetDlgItemTextW(p, IDC_QL_EVERYTHING_EDIT, wbuf, DM_MAX_PATH);
             dlg_w_to_u8(wbuf, d->everything_exe_path, sizeof(d->everything_exe_path));
             d->quicklook_method = (DmQuickLookMethod)combo_sel(p, IDC_QL_METHOD);
@@ -1096,14 +1187,26 @@ static void read_current_page_into_draft(DmSettingsDlgState *st) {
 
         case DM_SCAT_CACHE: {
             d->cache_mode = (combo_sel(p, IDC_CAC_MODE) == 1) ? DM_CACHE_PORTABLE : DM_CACHE_AUTO;
-            wchar_t wbuf[32];
+            wchar_t wbuf[DM_MAX_PATH];
             GetDlgItemTextW(p, IDC_CAC_MAX_MB, wbuf, 32);
             d->max_cache_size_mb = _wtoi(wbuf);
             d->auto_clean_obsolete = is_checked(p, IDC_CAC_AUTOCLEAN);
             d->retain_posters = is_checked(p, IDC_CAC_RETAIN);
             d->show_cache_telemetry = is_checked(p, IDC_CAC_TELEMETRY);
+
+            d->models_generate_thumbnails = is_checked(p, IDC_CAC_MODEL_THUMBS);
+            GetDlgItemTextW(p, IDC_CAC_MODEL_SIZE, wbuf, 32);
+            d->models_thumb_size_px = _wtoi(wbuf);
+            d->models_bg_style = (DmModelBgStyle)combo_sel(p, IDC_CAC_MODEL_BG);
+            d->models_blender_fallback_enabled = is_checked(p, IDC_CAC_BLENDER_FB);
+            GetDlgItemTextW(p, IDC_CAC_BLENDER_EDIT, wbuf, DM_MAX_PATH);
+            dlg_w_to_u8(wbuf, d->models_blender_exe_path, sizeof(d->models_blender_exe_path));
             break;
         }
+
+        case DM_SCAT_EXPLORER:
+            d->shell_register_3d_thumbnail_provider = is_checked(p, IDC_EXP_ENABLE_3D);
+            break;
 
         default: break;
     }
@@ -1662,20 +1765,34 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 }
             }
 
-            /* Gallery Quality Preset handler */
+            /* Gallery Quality & Video Cache Preset handlers */
             if (st->active_cat == DM_SCAT_GALLERY) {
                 if (id == IDC_GAL_QUALITY_PRESET && code == CBN_SELCHANGE) {
                     int q = combo_sel(st->content_pane, IDC_GAL_QUALITY_PRESET);
                     if (q >= 0 && q < DM_QUALITY_CUSTOM) {
                         dm_settings_apply_quality_preset(&st->draft, (DmQualityPreset)q);
                         build_category_page(st);
-                        InvalidateRect(st->content_pane, NULL, TRUE);
+                        RedrawWindow(st->content_pane, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE);
                     }
                     return 0;
                 }
                 if ((code == CBN_SELCHANGE && (id == IDC_GAL_FPS || id == IDC_GAL_JOBS || id == IDC_GAL_MAX_DIM || id == IDC_GAL_STILL_DIM)) ||
                     (code == EN_CHANGE && id == IDC_GAL_MEM_MB)) {
                     SendMessageW(GetDlgItem(st->content_pane, IDC_GAL_QUALITY_PRESET), CB_SETCURSEL, (WPARAM)DM_QUALITY_CUSTOM, 0);
+                    return 0;
+                }
+                if (id == IDC_GAL_VCACHE_PRESET && code == CBN_SELCHANGE) {
+                    int vp = combo_sel(st->content_pane, IDC_GAL_VCACHE_PRESET);
+                    if (vp >= 0 && vp < DM_VCACHE_CUSTOM) {
+                        dm_settings_apply_video_cache_preset(&st->draft, (DmVideoCachePreset)vp);
+                        build_category_page(st);
+                        RedrawWindow(st->content_pane, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE);
+                    }
+                    return 0;
+                }
+                if (code == EN_CHANGE && (id == IDC_GAL_VCACHE_DIM || id == IDC_GAL_VCACHE_FPS)) {
+                    st->draft.video_cache_preset = DM_VCACHE_CUSTOM;
+                    SendMessageW(GetDlgItem(st->content_pane, IDC_GAL_VCACHE_PRESET), CB_SETCURSEL, (WPARAM)DM_VCACHE_CUSTOM, 0);
                     return 0;
                 }
             }
@@ -1687,10 +1804,12 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 return 0;
             }
             if (id == IDC_QL_EXE_BROWSE || id == IDC_QL_BRIDGE_BROWSE ||
-                id == IDC_QL_DJV_BROWSE || id == IDC_QL_EVERYTHING_BROWSE) {
+                id == IDC_QL_DJV_BROWSE || id == IDC_QL_EVERYTHING_BROWSE ||
+                id == IDC_CAC_BLENDER_BROWSE) {
                 int target_edit = (id == IDC_QL_EXE_BROWSE) ? IDC_QL_EXE_EDIT :
                                   (id == IDC_QL_BRIDGE_BROWSE) ? IDC_QL_BRIDGE_EDIT :
-                                  (id == IDC_QL_DJV_BROWSE) ? IDC_QL_DJV_EDIT : IDC_QL_EVERYTHING_EDIT;
+                                  (id == IDC_QL_DJV_BROWSE) ? IDC_QL_DJV_EDIT :
+                                  (id == IDC_QL_EVERYTHING_BROWSE) ? IDC_QL_EVERYTHING_EDIT : IDC_CAC_BLENDER_EDIT;
                 wchar_t path[DM_MAX_PATH] = L"";
                 GetDlgItemTextW(st->content_pane, target_edit, path, DM_MAX_PATH);
                 if (browse_exe_dialog(hwnd, path, DM_MAX_PATH)) {
@@ -1831,7 +1950,8 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 if (st->host.on_apply) {
                     st->host.on_apply(&st->draft, false, st->host.user_data);
                 }
-                InvalidateRect(hwnd, NULL, TRUE);
+                refresh_dlg_theme_resources(st);
+                RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_UPDATENOW);
                 return 0;
             }
             if (id == IDC_SET_BTN_SAVE) {
@@ -1852,6 +1972,15 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             }
             break;
         }
+
+        case WM_DM_THEME_CHANGED:
+        case WM_THEMECHANGED:
+        case WM_SYSCOLORCHANGE:
+            if (st) {
+                refresh_dlg_theme_resources(st);
+                RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_UPDATENOW);
+            }
+            return 0;
 
         case WM_CLOSE:
             if (st && !st->saving_done && st->applied_unpersisted && st->host.on_apply) {
@@ -2284,6 +2413,19 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
             }
             return 0;
         }
+        case WM_DM_THEME_CHANGED:
+        case WM_THEMECHANGED:
+        case WM_SYSCOLORCHANGE:
+            if (st && st->host.current_settings) {
+                st->snapshot = *st->host.current_settings;
+                dm_theme_resolve_palette(&st->snapshot, &st->pal);
+                if (st->brush_bg) DeleteObject(st->brush_bg);
+                if (st->brush_ctrl) DeleteObject(st->brush_ctrl);
+                st->brush_bg = CreateSolidBrush(cr_rgb(st->pal.window_bg));
+                st->brush_ctrl = CreateSolidBrush(cr_rgb(st->pal.surface_2));
+                RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_UPDATENOW);
+            }
+            return 0;
         case WM_CLOSE:
             if (st && !st->saved && st->previewed && st->host.on_apply) {
                 st->host.on_apply(&st->snapshot, false, st->host.user_data);
