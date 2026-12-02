@@ -249,7 +249,8 @@ This means the current program does not persist a compressed loop-preview clip f
 ## 2026-12-02 — Windows CI compile investigation
 
 - Investigated failed Windows runs [#46851503373](https://github.com/dvs-studio/dynamic-media/actions/runs/46851503373) and [#46855038698](https://github.com/dvs-studio/dynamic-media/actions/runs/46855038698).
-- Recorded the earlier header/type visibility failures and the later active MSVC failure in `dm_model_thumb.c`: unsupported `ufbx_load_opts.memory_limit`, missing UTF-8 file helper declaration, and missing path-extension API.
+- Recorded the earlier header/type visibility failures and the later active MSVC failure in `dm_model_thumb.c`: invalid top-level `ufbx_load_opts.memory_limit` access (the correct fields are nested under `temp_allocator` / `result_allocator`), missing UTF-8 file helper declaration, and missing path-extension API.
+- Follow-up source inspection against the pinned ufbx header and official reference corrected the allocator recommendation: use the nested allocator limits, not a top-level field and not removal of memory limits.
 - Identified a further latent resampler mismatch in `dm_seq_export.c`: caller uses undeclared `dm_resample_bgra_hq` while the actual public API is `dm_resample_bgra_auto` with a different signature and return ownership.
 - Added source-level repair order, Windows path/API tests, ufbx external-file safety guidance and full CI release gates to `docs/BUILD_DIAGNOSTICS.md` and `AGENTS.md`.
 - **Documentation only:** no C source or CMake/workflow changes are claimed; latest Windows build remains failed pending implementation and a fresh successful CI run.
