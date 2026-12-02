@@ -244,3 +244,12 @@ This means the current program does not persist a compressed loop-preview clip f
 - **Other Files & Real OLE File Transfer**: Implemented `DM_MEDIA_OTHER` classification (`dm_paths.c`), Windows Shell thumbnail/icon fallback (`dm_shell_thumbs.c`), removed the 256-item drop limit (`DM_SAFE_MAX_DROP_ITEMS = 65535`), added async `Copy`/`Move` (`Shift`) Explorer drops with conflict prompts and self-drop/`.Xcache` protection (`dm_dragdrop.c`), and outbound `Copy | Move` `CF_HDROP` drag (`dm_drag_source.c`).
 - **3D Model Thumbnails, COM Provider & Sequence Export**: Added CPU 3D rasterizer (`dm_model_thumb.c` using vendored `cgltf` + `ufbx`), `.xpng` atomic IO, `model_thumbs` SQLite table preserving `user_override`, optional `DynamicMediaThumbProvider.dll` (`dm_thumb_provider.c` + `.def`), and FFmpeg image-sequence export (`dm_seq_export.c`) with natural sorting, gap/mixed-size inspection, Simplified/Manual dialogs, non-blocking progress/cancel window, and `.Xcache/jobs` atomic verification.
 - **Build, Tests & README**: Updated `CMakeLists.txt` and `.github/workflows/windows-build.yml`, expanded all 5 test executables under `tests/`, verified pure-C17 suites (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) passing under GCC C17 ASan/UBSan on Linux, updated docs, and created root `README.md`. Windows MSVC x64 CI run and interactive desktop checks remain pending push.
+
+
+## 2026-12-02 — Windows CI compile investigation
+
+- Investigated failed Windows runs [#46851503373](https://github.com/dvs-studio/dynamic-media/actions/runs/46851503373) and [#46855038698](https://github.com/dvs-studio/dynamic-media/actions/runs/46855038698).
+- Recorded the earlier header/type visibility failures and the later active MSVC failure in `dm_model_thumb.c`: unsupported `ufbx_load_opts.memory_limit`, missing UTF-8 file helper declaration, and missing path-extension API.
+- Identified a further latent resampler mismatch in `dm_seq_export.c`: caller uses undeclared `dm_resample_bgra_hq` while the actual public API is `dm_resample_bgra_auto` with a different signature and return ownership.
+- Added source-level repair order, Windows path/API tests, ufbx external-file safety guidance and full CI release gates to `docs/BUILD_DIAGNOSTICS.md` and `AGENTS.md`.
+- **Documentation only:** no C source or CMake/workflow changes are claimed; latest Windows build remains failed pending implementation and a fresh successful CI run.
