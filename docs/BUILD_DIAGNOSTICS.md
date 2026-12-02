@@ -331,9 +331,9 @@ Run #36 was queued on the following documentation commit and is a retest opportu
 
 1. **Wrong ufbx API field — fatal C2039 at `dm_model_thumb.c:475`.**
    - Current line assigns `opts.memory_limit = 64u * 1024u * 1024u`.
-   - The vendored ufbx header is pinned at `third_party/ufbx/PINNED_COMMIT.txt` = `5955c5c0b042ac2dc6f32955ab206aaec0620cfc`. Its actual `ufbx_load_opts` declaration has no `memory_limit` member.
-   - **Fix:** remove the unsupported assignment; do not upgrade or patch the vendored library just to invent this field. Keep the existing input-file byte limit (`DM_MODEL_MAX_FILE_BYTES`) and post-load geometry budgets. If a hard parser-allocation cap is still required, implement it through the allocator callbacks/options actually exposed by this pinned ufbx version and test allocation failure cleanup. File-size and triangle limits alone are not a strict parser-memory cap.
-   - Keep the parser options restricted to fields present in the checked-in header; use compile-time review against that header whenever changing vendored-library options.
+   - The vendored ufbx header is pinned at `third_party/ufbx/PINNED_COMMIT.txt` = `5955c5c0b042ac2dc6f32955ab206aaec0620cfc`. Its `ufbx_load_opts` has no top-level `memory_limit`, but it contains `temp_allocator` and `result_allocator` members of type `ufbx_allocator_opts`; **that nested type does expose `memory_limit`**.
+   - **Fix:** replace `opts.memory_limit = ...` with explicit allocator limits, for example `opts.temp_allocator.memory_limit = 64u * 1024u * 1024u;` and `opts.result_allocator.memory_limit = 64u * 1024u * 1024u;`. These are separate per-allocator limits, not one aggregate 64 MiB cap; choose/document the budgets deliberately and verify failure cleanup when either allocator refuses an allocation. Keep `DM_MODEL_MAX_FILE_BYTES` and the geometry budgets as additional independent guards.
+   - Do not remove memory limiting altogether, and do not upgrade or patch the vendored library to invent a top-level field. Check the pinned header whenever changing ufbx options.
 
 2. **UTF-8 file helper is private under a different name — warnings C4013/C4047 at lines 150 and 234.**
    - `dm_model_thumb.c` calls `dm_fopen_utf8()`, but no declaration or definition with that name exists in the current tree.
