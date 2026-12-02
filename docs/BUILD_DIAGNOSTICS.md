@@ -318,3 +318,64 @@ Run #36 was queued on the following documentation commit and is a retest opportu
 - Diagnostic artifact: uploaded ([Run #36 diagnostics](https://github.com/dvs-studio/dynamic-media/actions/runs/46458713252/artifacts/15396593566))
 
 **Interpretation:** the `0xc0000374` heap-corruption exception from Run #35 did not reproduce in this subsequent Windows run on the same application-source tree. This is a successful retest, but it does not prove why Run #35 crashed or demonstrate that an underlying intermittent memory-safety issue is fixed. Keep the Run #35 anomaly in the historical record; repeat decoder smoke tests during the next source changes and investigate if it recurs.
+
+
+## 2026-12-02 — Windows compile regression, Runs #46851503373 and #46855038698
+
+**Current status: failed at native compilation.** Both runs completed checkout, MSVC setup, CMake configure, vcpkg setup and project configuration. The application build failed before CTest, installation, runtime self-check or portable archive packaging. Do not treat this as a runner or dependency-install failure.
+
+- [Run #46851503373](https://github.com/dvs-studio/dynamic-media/actions/runs/46851503373), commit `81c6f01b54cde30d3ec2f9a91e5784a4f49ff7e0`: first failed compiling `dm_preview_scheduler.c` / `dm_paths.c`. MSVC reported unknown `DmFocusTier`, `DmPreviewJob`, `DM_MEDIA_MODEL` and `DM_MEDIA_OTHER`. The current headers now include `dm_types.h` through `dm_preview_scheduler.h` and `dm_paths.h`, and the following run progressed beyond these translation units. Treat these as earlier header/type visibility failures that are no longer the active blocker; do not change the enum names or duplicate their definitions.
+- [Run #46855038698](https://github.com/dvs-studio/dynamic-media/actions/runs/46855038698), commit `28fccadc1ff8780ab17335c84f62b327b08857df`: CMake configure passed; MSVC stopped at `native/src/dm_model_thumb.c.obj`.
+
+### Confirmed current blockers and exact source-level repairs
+
+1. **Wrong ufbx API field — fatal C2039 at `dm_model_thumb.c:475`.**
+   - Current line assigns `opts.memory_limit = 64u * 1024u * 1024u`.
+   - The vendored ufbx header is pinned at `third_party/ufbx/PINNED_COMMIT.txt` = `5955c5c0b042ac2dc6f32955ab206aaec0620cfc`. Its actual `ufbx_load_opts` declaration has no `memory_limit` member.
+   - **Fix:** remove the unsupported assignment; do not upgrade or patch the vendored library just to invent this field. Keep the existing input-file byte limit (`DM_MODEL_MAX_FILE_BYTES`) and post-load geometry budgets. If a hard parser-allocation cap is still required, implement it through the allocator callbacks/options actually exposed by this pinned ufbx version and test allocation failure cleanup. File-size and triangle limits alone are not a strict parser-memory cap.
+   - Keep the parser options restricted to fields present in the checked-in header; use compile-time review against that header whenever changing vendored-library options.
+
+2. **UTF-8 file helper is private under a different name — warnings C4013/C4047 at lines 150 and 234.**
+   - `dm_model_thumb.c` calls `dm_fopen_utf8()`, but no declaration or definition with that name exists in the current tree.
+   - `dm_paths.c` already implements the required UTF-8-aware helper as **static** `dm_paths_fopen_utf8()`; it converts UTF-8 paths to wide strings and uses `_wfopen()` on Windows.
+   - **Fix:** expose one shared helper from `dm_paths.c` (for example, rename the static implementation to `dm_fopen_utf8`, declare it in `dm_paths.h`, and include `<stdio.h>` there for `FILE`) or add an equivalent private UTF-8 helper in `dm_model_thumb.c`. Prefer the shared helper to avoid duplicate Windows path logic. Do not cast away the warning: implicit-int assumptions can corrupt the returned `FILE *` and later cause a link/runtime failure.
+
+3. **Missing path-extension helper — warning C4013 at `dm_model_thumb.c:749`.**
+   - `dm_model_thumb.c` calls `dm_path_extension()`, but that function is not declared in `dm_paths.h` or implemented in `dm_paths.c`.
+   - **Fix:** add a documented shared helper to both the header and source, returning the extension including its leading dot (or update the caller to extract it safely from `dm_path_basename()`). It must ignore dots in parent directories, handle no extension and trailing dots, and never return a pointer to temporary storage. Add tests for `.glb`, `.gltf`, `.fbx`, `.obj`, no extension, dotfiles and dotted parent directories.
+
+4. **Another latent missing resampler API call — warning C4013 at `dm_seq_export.c:1278`.**
+   - The call is `dm_resample_bgra_hq(cropped, sw, sh, scaled, dw, dh)`, but `dm_resampler.h` exposes pointer-returning `dm_resample_bgra_auto(src, sw, sh, dw, dh)`; there is no `dm_resample_bgra_hq` declaration/definition. The existing API allocates and returns the destination buffer; it does not accept a caller-owned destination pointer.
+   - **Fix:** do not simply rename the call while retaining the six-argument form. Either call `dm_resample_bgra_auto(cropped, sw, sh, dw, dh)`, assign its returned allocation to `scaled` (and preserve the existing null/error cleanup), or implement and declare a true HQ destination-buffer API with the exact six-argument contract and tests. The first option matches the current documented resampler behaviour (area downscale, bilinear upscale, copy at 1:1); if the export path requires a higher-quality filter, implement that deliberately rather than naming the auto-resampler “HQ”.
+   - Audit all C4013 implicit-function warnings in the full build log. Treat them as real defects even if MSVC continues compiling that object.
+
+5. **Non-blocking warning:** `dm_seq_export.c:2005` reports C4457 because a local `msg` shadows a function parameter. Rename the local variable to keep /W4 output useful. This is not the current build-stopping error.
+
+### Additional model-thumbnail safety recommendation
+
+`load_ufbx_triangles()` currently enables `opts.load_external_files = true`. FBX/OBJ inputs can reference external files. For a thumbnail-only parser, prefer disabling implicit external file loading unless the application explicitly needs external material/geometry assets. If it is required, use the ufbx open-file callback to constrain reads to validated files beneath the model directory; do not trust arbitrary paths embedded in user models. Keep `ignore_missing_external_files` consistent with the selected policy.
+
+### Repair order
+
+1. Remove the unsupported `memory_limit` assignment.
+2. Resolve `dm_fopen_utf8` by sharing the existing UTF-8 implementation.
+3. Implement or replace `dm_path_extension`.
+4. Resolve `dm_resample_bgra_hq` using a real declared API and correct ownership semantics.
+5. Rename the shadowing `msg` local.
+6. Build with MSVC /W4 and ensure there are **zero C4013 implicit-function warnings** in project sources before running tests.
+
+### Required verification
+
+On Windows x64 with the pinned vcpkg manifest and vendored ufbx revision:
+
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix build/install
+build/install/bin/DynamicMedia.exe --self-check
+```
+
+Use the exact install path produced by the current workflow if it differs. Then run the complete GitHub Actions workflow and require compile, all CTest suites, install, self-check, package checks, portable ZIP creation and artifact upload to pass on the repaired commit. Add unit coverage for the new path helpers and resampler call path. Do not mark the build green based on CMake configure alone.
+
+**Diagnosis scope:** this entry records the CI evidence and source/API mismatches. It does not claim that the source has been repaired or that a subsequent build has passed.
