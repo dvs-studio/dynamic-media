@@ -414,3 +414,36 @@ The active UI/cache code and shared structures had drifted apart. Added `DmFocus
 ### Verification required
 
 The source edits are committed to `main`, but no Windows build has yet verified them. The next CI run must be inspected for newly exposed compile errors, then require all CTest suites, install, packaged runtime self-check, docs/defaults check, portable ZIP creation and artifact upload. A green compile alone is not a green release workflow. Do not infer test or runtime success from Run #68.
+
+
+## 2026-12-03 — Run #78: Windows native build, tests and packaging all passed
+
+- **Workflow:** [Windows Build Run #78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349)
+- **Run ID:** `47100764349`; verified commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e`
+- **Job:** `Build Dynamic Media (Windows x64)`; job ID `144234177316`
+- **Toolchain:** Windows x64, MSVC, CMake + Ninja, vcpkg `x64-windows`
+- **CMake/vcpkg configure:** passed
+- **Native compile/link:** passed
+- **CTest:** **5/5 suites passed**
+- **Install:** passed
+- **Runtime dependency verification and `DynamicMedia.exe --self-check`:** passed
+- **Packaged docs and gallery preview defaults:** passed
+- **Portable release ZIP creation:** passed
+- **Windows build artifact upload:** passed
+- **CI diagnostics upload:** passed
+
+### Follow-up failures found and repaired
+
+Run #69 (commit `22dc658`) proved the missing-structure/member and const-assignment compiler errors were repaired: native build passed. Its tests exposed a scheduler test stack overflow, a mistaken LRU expectation, and incomplete FFmpeg concat path escaping. Run #76 confirmed the path-escaping repair (decoder smoke test passed), while the remaining two test fixes were then committed. Run #78 verifies all corrections together.
+
+1. **Windows test stack overflow:** `DmPreviewScheduler` has a 2,048-entry queue and is multi-megabyte. `test_settings_and_layout` previously declared it as an automatic local, exceeding the default Windows test-thread stack. The test now allocates it on the heap and frees it at completion.
+2. **LRU assertion:** `dm_db_get_video_preview()` updates `last_accessed_at`. The test read clip1 before pruning, making clip1 the most recently used entry. The test now correctly expects clip2 to be evicted.
+3. **FFmpeg concat path escaping:** `dm_seq_escape_concat_path()` now escapes literal backslashes as well as single quotes, matching concat-demuxer escaping requirements.
+
+### Verified artifact
+
+- Artifact: `Dynamic-Media-Windows-x64` (10,741,193 bytes)
+- Diagnostic artifact: `dynamic-media-ci-diagnostics-78` (7,706 bytes)
+- Both artifacts are available from the Run #78 Actions page.
+
+**Status:** Windows x64 CI build/test/install/self-check/package path is green for commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e`. This does not replace manual Windows desktop interaction, visual/DPI checks, or user acceptance testing.
