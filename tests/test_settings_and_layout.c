@@ -230,55 +230,57 @@ int main(void) {
     DM_CHECK(lay.overflow_count > 0);
 
     /* 3. Bounded Preview Scheduler, selection priority, memory reservation, stale-token rejection, loop modes */
-    DmPreviewScheduler sched;
-    dm_scheduler_init(&sched, 2, DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES);
+    /* The scheduler has a 2,048-entry queue; keep this multi-megabyte object off the 1 MiB Windows stack. */
+    DmPreviewScheduler *sched = (DmPreviewScheduler *)calloc(1, sizeof(*sched));
+    DM_CHECK(sched != NULL);
+    dm_scheduler_init(sched, 2, DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES);
 
     uint64_t r1 = 0, r2 = 0, r3 = 0;
-    DM_CHECK(dm_scheduler_enqueue(&sched, 0, "C:\\dir\\a.mp4", false, 320, 15, &r1));
-    DM_CHECK(dm_scheduler_enqueue(&sched, 1, "C:\\dir\\b.mp4", false, 320, 15, &r2));
-    DM_CHECK(dm_scheduler_enqueue(&sched, 2, "C:\\dir\\c.mp4", true,  320, 15, &r3));
+    DM_CHECK(dm_scheduler_enqueue(sched, 0, "C:\\dir\\a.mp4", false, 320, 15, &r1));
+    DM_CHECK(dm_scheduler_enqueue(sched, 1, "C:\\dir\\b.mp4", false, 320, 15, &r2));
+    DM_CHECK(dm_scheduler_enqueue(sched, 2, "C:\\dir\\c.mp4", true,  320, 15, &r3));
 
     DmPreviewJob j1, j2, j3;
-    DM_CHECK(dm_scheduler_pop_next(&sched, &j1));
+    DM_CHECK(dm_scheduler_pop_next(sched, &j1));
     DM_CHECK(j1.entry_index == 2); /* Selected card takes highest priority */
     DM_CHECK(j1.reserved_bytes > 0);
-    DM_CHECK(dm_scheduler_pop_next(&sched, &j2));
-    DM_CHECK(!dm_scheduler_pop_next(&sched, &j3)); /* Concurrency cap = 2 respected */
+    DM_CHECK(dm_scheduler_pop_next(sched, &j2));
+    DM_CHECK(!dm_scheduler_pop_next(sched, &j3)); /* Concurrency cap = 2 respected */
 
-    dm_scheduler_release_reservation(&sched, j1.reserved_bytes);
-    dm_scheduler_job_finished(&sched);
-    DM_CHECK(dm_scheduler_pop_next(&sched, &j3));
-    dm_scheduler_release_reservation(&sched, j2.reserved_bytes);
-    dm_scheduler_release_reservation(&sched, j3.reserved_bytes);
-    dm_scheduler_job_finished(&sched);
-    dm_scheduler_job_finished(&sched);
+    dm_scheduler_release_reservation(sched, j1.reserved_bytes);
+    dm_scheduler_job_finished(sched);
+    DM_CHECK(dm_scheduler_pop_next(sched, &j3));
+    dm_scheduler_release_reservation(sched, j2.reserved_bytes);
+    dm_scheduler_release_reservation(sched, j3.reserved_bytes);
+    dm_scheduler_job_finished(sched);
+    dm_scheduler_job_finished(sched);
 
     /* Tight memory budget reservation blocks pop cleanly until memory is released */
     size_t est = dm_scheduler_estimate_job_bytes(320, 15, 5000);
     DM_CHECK(est > 1024);
-    dm_scheduler_init(&sched, 2, est + 1024);
-    DM_CHECK(dm_scheduler_enqueue(&sched, 0, "C:\\dir\\m1.mp4", false, 320, 15, &r1));
-    DM_CHECK(dm_scheduler_enqueue(&sched, 1, "C:\\dir\\m2.mp4", false, 320, 15, &r2));
-    DM_CHECK(dm_scheduler_pop_next(&sched, &j1));
-    DM_CHECK(!dm_scheduler_pop_next(&sched, &j2)); /* Blocked by memory budget despite 2-job concurrency */
-    dm_scheduler_release_reservation(&sched, j1.reserved_bytes);
-    dm_scheduler_job_finished(&sched);
-    DM_CHECK(dm_scheduler_pop_next(&sched, &j2));
-    dm_scheduler_release_reservation(&sched, j2.reserved_bytes);
-    dm_scheduler_job_finished(&sched);
+    dm_scheduler_init(sched, 2, est + 1024);
+    DM_CHECK(dm_scheduler_enqueue(sched, 0, "C:\\dir\\m1.mp4", false, 320, 15, &r1));
+    DM_CHECK(dm_scheduler_enqueue(sched, 1, "C:\\dir\\m2.mp4", false, 320, 15, &r2));
+    DM_CHECK(dm_scheduler_pop_next(sched, &j1));
+    DM_CHECK(!dm_scheduler_pop_next(sched, &j2)); /* Blocked by memory budget despite 2-job concurrency */
+    dm_scheduler_release_reservation(sched, j1.reserved_bytes);
+    dm_scheduler_job_finished(sched);
+    DM_CHECK(dm_scheduler_pop_next(sched, &j2));
+    dm_scheduler_release_reservation(sched, j2.reserved_bytes);
+    dm_scheduler_job_finished(sched);
 
     /* 3-factor stale rejection */
-    DM_CHECK(dm_scheduler_should_accept_result(&sched, sched.folder_generation, r2, "C:\\dir\\m2.mp4", r2, "C:\\dir\\m2.mp4"));
-    DM_CHECK(!dm_scheduler_should_accept_result(&sched, sched.folder_generation - 1, r2, "C:\\dir\\m2.mp4", r2, "C:\\dir\\m2.mp4"));
-    DM_CHECK(!dm_scheduler_should_accept_result(&sched, sched.folder_generation, r1, "C:\\dir\\m2.mp4", r2, "C:\\dir\\m2.mp4"));
-    DM_CHECK(!dm_scheduler_should_accept_result(&sched, sched.folder_generation, r2, "C:\\dir\\other.mp4", r2, "C:\\dir\\m2.mp4"));
+    DM_CHECK(dm_scheduler_should_accept_result(sched, sched->folder_generation, r2, "C:\\dir\\m2.mp4", r2, "C:\\dir\\m2.mp4"));
+    DM_CHECK(!dm_scheduler_should_accept_result(sched, sched->folder_generation - 1, r2, "C:\\dir\\m2.mp4", r2, "C:\\dir\\m2.mp4"));
+    DM_CHECK(!dm_scheduler_should_accept_result(sched, sched->folder_generation, r1, "C:\\dir\\m2.mp4", r2, "C:\\dir\\m2.mp4"));
+    DM_CHECK(!dm_scheduler_should_accept_result(sched, sched->folder_generation, r2, "C:\\dir\\other.mp4", r2, "C:\\dir\\m2.mp4"));
 
     /* Memory budget tracking */
-    dm_scheduler_init(&sched, 2, 1024);
-    dm_scheduler_account_alloc(&sched, 2048);
-    DM_CHECK(dm_scheduler_over_budget(&sched));
-    dm_scheduler_account_free(&sched, 1500);
-    DM_CHECK(!dm_scheduler_over_budget(&sched));
+    dm_scheduler_init(sched, 2, 1024);
+    dm_scheduler_account_alloc(sched, 2048);
+    DM_CHECK(dm_scheduler_over_budget(sched));
+    dm_scheduler_account_free(sched, 1500);
+    DM_CHECK(!dm_scheduler_over_budget(sched));
 
     /* Video 5s non-loop under DM_LOOP_SOURCE vs infinite predecoded wrap under DM_LOOP_INFINITE & paused */
     DmCardPreviewState vp;
@@ -498,35 +500,35 @@ int main(void) {
     DM_CHECK(dm_ui_card_focus_tier(&flay, 0) == DM_FOCUS_COLD);
 
     /* Enqueue 12 HOT + WARM items cleanly (no 4-card cap) & COLD ignored */
-    dm_scheduler_init(&sched, 2, DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES);
+    dm_scheduler_init(sched, 2, DM_DEFAULT_CACHE_MEMORY_BUDGET_BYTES);
     uint64_t cold_id = 999;
-    DM_CHECK(!dm_scheduler_enqueue_tiered(&sched, 99, "C:\\dir\\cold.mp4", false, DM_FOCUS_COLD, 320, 15, &cold_id));
+    DM_CHECK(!dm_scheduler_enqueue_tiered(sched, 99, "C:\\dir\\cold.mp4", false, DM_FOCUS_COLD, 320, 15, &cold_id));
     for (size_t i = 0; i < 12; ++i) {
         char fbuf[64];
         snprintf(fbuf, sizeof(fbuf), "C:\\dir\\clip_%02zu.mp4", i);
         uint64_t rid = 0;
         DmFocusTier tier = (i < 8) ? DM_FOCUS_HOT : DM_FOCUS_WARM;
         bool is_sel = (i == 6);
-        DM_CHECK(dm_scheduler_enqueue_tiered(&sched, i, fbuf, is_sel, tier, 320, 15, &rid));
+        DM_CHECK(dm_scheduler_enqueue_tiered(sched, i, fbuf, is_sel, tier, 320, 15, &rid));
         DM_CHECK(rid > 0);
     }
-    DM_CHECK(sched.queue_count == 12);
+    DM_CHECK(sched->queue_count == 12);
 
     /* Pop order: selected HOT (6), remaining HOT before WARM */
     DmPreviewJob tjob;
-    DM_CHECK(dm_scheduler_pop_next(&sched, &tjob));
+    DM_CHECK(dm_scheduler_pop_next(sched, &tjob));
     DM_CHECK(tjob.entry_index == 6);
-    dm_scheduler_release_reservation(&sched, tjob.reserved_bytes);
-    dm_scheduler_job_finished(&sched);
+    dm_scheduler_release_reservation(sched, tjob.reserved_bytes);
+    dm_scheduler_job_finished(sched);
 
     size_t popped_warm_at = 0;
     for (size_t k = 1; k < 12; ++k) {
-        DM_CHECK(dm_scheduler_pop_next(&sched, &tjob));
+        DM_CHECK(dm_scheduler_pop_next(sched, &tjob));
         if (tjob.focus_tier == DM_FOCUS_WARM && popped_warm_at == 0) {
             popped_warm_at = k;
         }
-        dm_scheduler_release_reservation(&sched, tjob.reserved_bytes);
-        dm_scheduler_job_finished(&sched);
+        dm_scheduler_release_reservation(sched, tjob.reserved_bytes);
+        dm_scheduler_job_finished(sched);
     }
     DM_CHECK(popped_warm_at == 8);
 
@@ -593,6 +595,7 @@ int main(void) {
     dm_settings_apply_video_cache_preset(&s, DM_VCACHE_HIGH);
     DM_CHECK(s.video_cache_fps == 15 && s.video_cache_max_dim_px == 480);
 
+    free(sched);
     printf("test_settings_and_layout: PASSED\n");
     return 0;
 }
