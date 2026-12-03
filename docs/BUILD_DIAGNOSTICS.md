@@ -387,3 +387,30 @@ Use the exact install path produced by the current workflow if it differs. Then 
 3. **Shared path-extension helper (`native/include/dm_paths.h`, `native/src/dm_paths.c`, `tests/test_paths_and_formats.c`)**: Added `bool dm_path_extension(const char *path, char *out, size_t out_cap);` returning the extension including its leading dot while ignoring dots in parent folders, rejecting dotfiles (`.gitignore`), trailing dots, trailing slashes/drive roots, and undersized buffers. Added unit tests for `.glb`, `.glTF`, `.FBX`, `.obj`, dotted parent folders, dotfiles, trailing dots, buffer bounds, and `dm_fopen_utf8`.
 4. **Resampler API ownership & shadowing fix (`native/src/dm_seq_export.c`)**: Replaced the undeclared six-argument `dm_resample_bgra_hq()` call and redundant pre-allocation with `uint8_t *scaled = dm_resample_bgra_auto(cropped, sw, sh, dw, dh);` plus null/cleanup handling, and renamed the shadowing local `msg` in `seq_progress_proc()` to `browse_err`.
 5. **Cross-codebase `C4013` / `-Wshadow` audit**: Verified zero undeclared `dm_*` calls or missing header includes across all 268 declared APIs in `native/include/*.h`, clean GCC `-std=c17 -Wall -Wextra -Wshadow -Werror -fsanitize=address,undefined` syntax across pure-C17 sources + `ufbx.c` + `dm_model_thumb.c` (syntax-checked), and passing ASan/UBSan execution for `test_paths_and_formats`, `test_navigation_quicklook`, and `test_settings_and_layout` on Linux. Windows MSVC x64 compilation, `test_db_and_xcache`, `test_decoder_smoke`, `--self-check`, and portable ZIP packaging remain pending push.
+
+
+## 2026-12-03 — Windows Run #68: native C compilation regression
+
+- **Workflow:** [Windows Build Run #68](https://github.com/dvs-studio/dynamic-media/actions/runs/47098479679)
+- **Run ID:** `47098479679`; commit `88ba12bd7fb47e1606369804f2d12eec22854ebf`
+- **Job:** `Build Dynamic Media (Windows x64)`; job ID `144225661486`
+- **Toolchain:** Windows x64, MSVC, CMake + Ninja, vcpkg `x64-windows`
+- **Configure:** passed (CMake, vcpkg, project configuration all completed)
+- **Failed stage:** native C compilation, `Build application`
+- **Downstream:** CTest, install, runtime self-check, package-doc verification, portable ZIP and application artifact upload were skipped. CI diagnostics were uploaded.
+
+### Exact compiler diagnostics
+
+- `native/src/dm_dialogs.c(935)`: C2166, l-value specifies const object.
+- `native/src/dm_main.c(1130)`: C2039, `DmCardPreviewState` has no member `focus_tier`.
+- `native/src/dm_main.c(1204-1205)`, `(1895-1945)`, `(4550-4557)`: C2039, `DmMediaEntry` has no members `video_cache_ready`, `video_cache_failed`, or `video_cache_path`; follow-on C2198 diagnostics occur at affected `dm_copy_str()` call sites.
+- `native/src/dm_main.c(1754)`: C2039, `DmModelThumbRecord` has no member `xpng_file`; the canonical record member is `cache_file`. The resulting invalid argument expression also produces follow-on `dm_path_join()` argument diagnostics.
+- Nonfatal C4457 warnings: local `msg` declarations shadow enclosing function parameters in `dm_dialogs.c` and `dm_main.c`.
+
+### Root cause and applied correction
+
+The active UI/cache code and shared structures had drifted apart. Added `DmFocusTier focus_tier` to `DmCardPreviewState`; added per-entry video-cache ready/failed/path fields to `DmMediaEntry`; changed the model thumbnail access to the declared `mrec.cache_file`; and removed the unnecessary write through a `const DmSettings *` in the read-only Explorer settings-page builder (the UI already uses the live `reg3d` value for its status and checkbox). Renamed the two shadowing message buffers to `test_msg` and `reveal_msg`.
+
+### Verification required
+
+The source edits are committed to `main`, but no Windows build has yet verified them. The next CI run must be inspected for newly exposed compile errors, then require all CTest suites, install, packaged runtime self-check, docs/defaults check, portable ZIP creation and artifact upload. A green compile alone is not a green release workflow. Do not infer test or runtime success from Run #68.
