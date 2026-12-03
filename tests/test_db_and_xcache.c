@@ -219,8 +219,9 @@ int main(void) {
     DM_CHECK(dm_db_prune_video_previews_lru(db, 150000, NULL));
     DM_CHECK(dm_db_get_video_cache_stats(db, &vp_cnt, &vp_bytes));
     DM_CHECK(vp_cnt == 1);
-    DM_CHECK(dm_db_get_video_preview(db, "C:\\Projects\\clip1.mp4", &vp_loaded, &vp_found) && !vp_found);
-    DM_CHECK(dm_db_get_video_preview(db, "C:\\Projects\\clip2.mp4", &vp_loaded, &vp_found) && vp_found);
+    /* The preceding lookup touched clip1, so LRU pruning must evict the older clip2. */
+    DM_CHECK(dm_db_get_video_preview(db, "C:\\Projects\\clip1.mp4", &vp_loaded, &vp_found) && vp_found);
+    DM_CHECK(dm_db_get_video_preview(db, "C:\\Projects\\clip2.mp4", &vp_loaded, &vp_found) && !vp_found);
     DM_CHECK(dm_db_clear_all_video_previews(db, NULL));
 
     /* 3D model_thumbs CRUD & custom override preservation across non-override clear */
