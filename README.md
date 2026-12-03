@@ -112,3 +112,8 @@ src/              Separate React/Vite setup & inspection console
 - [docs/SETTINGS_MENU_SPEC.md](docs/SETTINGS_MENU_SPEC.md) — Settings schema, defaults precedence, and persistence keys
 - [docs/GUI_RETOUCHING.md](docs/GUI_RETOUCHING.md) — Win32 styling tokens, layout metrics, and UI interaction guide
 - [docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md) — Source-audited status and CI boundary
+
+
+## Windows build status — 2026-12-03
+
+Windows x64 CI [Run #78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349) passed for commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e`: native MSVC compile/link, all five CTest suites, install, runtime dependency/self-check, packaged docs/defaults verification, portable ZIP creation and artifact upload. The portable artifact is `Dynamic-Media-Windows-x64`. Manual Windows desktop, DPI and user acceptance checks remain pending. See [docs/BUILD_DIAGNOSTICS.md](docs/BUILD_DIAGNOSTICS.md).
