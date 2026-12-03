@@ -199,6 +199,7 @@ typedef struct DmAudioWaveform {
 
 typedef struct DmCardPreviewState {
     uint64_t active_request_id;
+    DmFocusTier focus_tier;
     bool loading;
     bool failed;
     bool ready;
@@ -232,6 +233,10 @@ typedef struct DmMediaEntry {
     bool custom_thumb_override;
     bool live_updated;
     bool selected;
+    /* Folder-wide compressed video preview cache state for this source item. */
+    bool video_cache_ready;
+    bool video_cache_failed;
+    char video_cache_path[DM_MAX_PATH];
     DmCardPreviewState preview;
     DmAudioWaveform audio_wave;
     uint32_t vu_phase;

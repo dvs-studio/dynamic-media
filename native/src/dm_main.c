@@ -1751,7 +1751,7 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
                     char full_xpng[DM_MAX_PATH];
                     uint8_t *mbgra = NULL;
                     int32_t mw = 0, mh = 0;
-                    if (dm_path_join(dm_db_model_thumbs_dir(cdb), mrec.xpng_file, full_xpng, sizeof(full_xpng)) &&
+                    if (dm_path_join(dm_db_model_thumbs_dir(cdb), mrec.cache_file, full_xpng, sizeof(full_xpng)) &&
                         dm_model_read_png_bgra(full_xpng, 0, &mbgra, &mw, &mh)) {
                         ent->thumb_bgra = mbgra;
                         ent->thumb_width = mw;
@@ -4810,9 +4810,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     app->selected_vis_index = ci;
                     app->selection_anchor_vis = ci;
                     LeaveCriticalSection(&app->media_lock);
-                    char msg[256] = "";
-                    dm_shell_reveal_path_in_explorer(rev_path, msg, sizeof(msg));
-                    dm_copy_str(app->status_text, sizeof(app->status_text), msg);
+                    char reveal_msg[256] = "";
+                    dm_shell_reveal_path_in_explorer(rev_path, reveal_msg, sizeof(reveal_msg));
+                    dm_copy_str(app->status_text, sizeof(app->status_text), reveal_msg);
                     invalidate_dm_rect(hwnd, app->layout.status_bar_rect);
                     invalidate_dm_rect(hwnd, app->layout.gallery_rect);
                     invalidate_dm_rect(hwnd, app->layout.inspector_rect);

@@ -932,7 +932,6 @@ static void build_category_page(DmSettingsDlgState *st) {
         case DM_SCAT_EXPLORER: {
             bool installed = dm_shell_is_context_menu_installed();
             bool reg3d = dm_shell_is_3d_provider_registered();
-            d->shell_register_3d_thumbnail_provider = reg3d;
             wchar_t est[256];
             _snwprintf(est, 256,
                        L"Context Menu: %ls  |  3D Thumbnail COM: %ls",
@@ -1841,12 +1840,12 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             }
             if (id == IDC_QL_TEST) {
                 read_current_page_into_draft(st);
-                char msg[256] = "No active test callback.";
+                char test_msg[256] = "No active test callback.";
                 if (st->host.on_test_quicklook) {
-                    st->host.on_test_quicklook(&st->draft, msg, sizeof(msg), st->host.user_data);
+                    st->host.on_test_quicklook(&st->draft, test_msg, sizeof(test_msg), st->host.user_data);
                 }
                 wchar_t wmsg[256];
-                dlg_u8_to_w(msg, wmsg, 256);
+                dlg_u8_to_w(test_msg, wmsg, 256);
                 SetDlgItemTextW(st->content_pane, IDC_QL_STATUS, wmsg);
                 return 0;
             }
