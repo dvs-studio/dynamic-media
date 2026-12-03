@@ -472,8 +472,9 @@ static bool load_gltf_triangles(const char *path, const char *dir, DmModelTriLis
 static bool load_ufbx_triangles(const char *path, DmModelTriList *list, char *err, size_t err_cap) {
     ufbx_load_opts opts;
     memset(&opts, 0, sizeof(opts));
-    opts.memory_limit = 64u * 1024u * 1024u;
-    opts.load_external_files = true;
+    opts.temp_allocator.memory_limit = 64u * 1024u * 1024u;
+    opts.result_allocator.memory_limit = 64u * 1024u * 1024u;
+    opts.load_external_files = false;
     opts.ignore_missing_external_files = true;
     opts.generate_missing_normals = true;
     opts.target_axes = ufbx_axes_right_handed_y_up;

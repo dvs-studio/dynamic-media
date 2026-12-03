@@ -13,7 +13,10 @@
 #include <unistd.h>
 #endif
 
-static FILE *dm_paths_fopen_utf8(const char *path, const char *mode) {
+FILE *dm_fopen_utf8(const char *path, const char *mode) {
+    if (!path || !*path || !mode || !*mode) {
+        return NULL;
+    }
 #ifdef _WIN32
     wchar_t wpath[DM_MAX_PATH];
     wchar_t wmode[16];
@@ -156,7 +159,7 @@ bool dm_probe_png_is_apng(const char *path) {
     if (!path || !*path) {
         return false;
     }
-    FILE *fp = dm_paths_fopen_utf8(path, "rb");
+    FILE *fp = dm_fopen_utf8(path, "rb");
     if (!fp) {
         return false;
     }
@@ -371,6 +374,33 @@ bool dm_path_basename(const char *path, char *out, size_t out_cap) {
         name = norm;
     }
     dm_copy_str(out, out_cap, name);
+    return true;
+}
+
+bool dm_path_extension(const char *path, char *out, size_t out_cap) {
+    if (out && out_cap > 0) {
+        out[0] = '\0';
+    }
+    if (!path || !*path || !out || out_cap < 2) {
+        return false;
+    }
+    size_t plen = strlen(path);
+    if (path[plen - 1] == '/' || path[plen - 1] == '\\') {
+        return false;
+    }
+    char base[DM_MAX_PATH];
+    if (!dm_path_basename(path, base, sizeof(base)) || !base[0]) {
+        return false;
+    }
+    const char *dot = strrchr(base, '.');
+    if (!dot || dot == base || dot[1] == '\0') {
+        return false;
+    }
+    size_t ext_len = strlen(dot);
+    if (ext_len >= out_cap) {
+        return false;
+    }
+    memcpy(out, dot, ext_len + 1);
     return true;
 }
 

@@ -320,3 +320,13 @@ All previously open implementation specs (`FOCUS_PLAYBACK_AUDIO_BAKING_AND_THEME
 ### Honest Verification Boundary
 - **Verified locally on Linux (`gcc -std=c17 -Wall -Wextra -Werror -fsanitize=address,undefined`)**: Pure-C17 syntax across all 16 non-Win32/media modules + `third_party/ufbx/ufbx.c` clean; `test_paths_and_formats`, `test_navigation_quicklook`, and `test_settings_and_layout` compiled and passed under ASan/UBSan. React/Vite web console compiles and lints cleanly.
 - **Pending Windows x64 CI & Manual Desktop Verification**: Push to GitHub Actions to run MSVC 2022 + Ninja compilation (`DynamicMedia.exe`, `DynamicMediaThumbProvider.dll`, all 5 CTest binaries including `test_db_and_xcache` and `test_decoder_smoke`), `--self-check`, and portable ZIP packaging, followed by interactive Windows desktop testing (child-control theme repaint, WASAPI audio hover, async Explorer Copy/Move drag-drop, 3D model `.xpng` Explorer thumbnails, and FFmpeg image-sequence export).
+
+## 15. Windows Compile Regression Repairs (2026-12-03)
+
+Following MSVC failures in Runs `#46851503373` and `#46855038698` (`docs/BUILD_DIAGNOSTICS.md`), all five confirmed compiler/API mismatches have been repaired in source:
+
+- `native/src/dm_model_thumb.c`: Replaced invalid `ufbx_load_opts.memory_limit` with `temp_allocator.memory_limit` + `result_allocator.memory_limit` (`64 MiB` each) and set `load_external_files = false`.
+- `native/include/dm_paths.h`, `native/src/dm_paths.c`, `native/src/dm_decoder.c`: Declared and exported shared `dm_fopen_utf8()` (removing `dm_decoder.c`'s private duplicate) and added `dm_path_extension()`.
+- `native/src/dm_seq_export.c`: Updated `render_frame_to_canvas_bgra()` to use `dm_resample_bgra_auto()` and renamed shadowing local `msg` to `browse_err`.
+- `tests/test_paths_and_formats.c`: Added `dm_path_extension` (3D extensions, dotted parent directories, dotfiles, trailing dots/slashes, buffer bounds) and `dm_fopen_utf8` roundtrip tests.
+- **Verification**: Cross-codebase check confirmed zero undeclared `dm_*` calls across all 268 prototypes; Linux GCC `-std=c17 -Wall -Wextra -Werror -fsanitize=address,undefined` passed on all three standalone C17 suites plus `ufbx.c` / `dm_model_thumb.c` syntax checks. Windows MSVC CI verification awaits the next push.

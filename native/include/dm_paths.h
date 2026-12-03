@@ -2,6 +2,7 @@
 #define DM_PATHS_H
 
 #include "dm_types.h"
+#include <stdio.h>
 
 DmMediaKind dm_detect_media_kind(const char *path);
 DmMediaKind dm_classify_file_kind(const char *path, bool include_other_files);
@@ -16,8 +17,10 @@ bool dm_is_other_kind(DmMediaKind kind);
 bool dm_probe_png_is_apng(const char *path);
 const char *dm_media_kind_label(DmMediaKind kind);
 
+FILE *dm_fopen_utf8(const char *path, const char *mode);
 bool dm_normalize_path(const char *input, char *out, size_t out_cap);
 bool dm_path_basename(const char *path, char *out, size_t out_cap);
+bool dm_path_extension(const char *path, char *out, size_t out_cap);
 bool dm_path_parent(const char *path, char *out, size_t out_cap);
 bool dm_path_join(const char *base, const char *leaf, char *out, size_t out_cap);
 bool dm_path_is_absolute(const char *path);

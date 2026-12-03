@@ -1263,10 +1263,7 @@ static void render_frame_to_canvas_bgra(
     dm_seq_compute_fit_rect(src_w, src_h, dst_w, dst_h, fit, &dx, &dy, &dw, &dh, &sx, &sy, &sw, &sh);
 
     uint8_t *cropped = (uint8_t *)malloc((size_t)sw * (size_t)sh * 4u);
-    uint8_t *scaled = (uint8_t *)malloc((size_t)dw * (size_t)dh * 4u);
-    if (!cropped || !scaled) {
-        free(cropped);
-        free(scaled);
+    if (!cropped) {
         return;
     }
     for (int32_t y = 0; y < sh; ++y) {
@@ -1275,7 +1272,11 @@ static void render_frame_to_canvas_bgra(
                (size_t)sw * 4u);
     }
 
-    dm_resample_bgra_hq(cropped, sw, sh, scaled, dw, dh);
+    uint8_t *scaled = dm_resample_bgra_auto(cropped, sw, sh, dw, dh);
+    if (!scaled) {
+        free(cropped);
+        return;
+    }
     for (int32_t y = 0; y < dh; ++y) {
         const uint8_t *srow = scaled + (size_t)y * (size_t)dw * 4u;
         uint8_t *drow = canvas_bgra + ((size_t)(dy + y) * (size_t)dst_w + (size_t)dx) * 4u;
@@ -2002,8 +2003,8 @@ static LRESULT CALLBACK seq_prog_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 return 0;
             }
             if (id == IDC_SP_OPEN_DIR && st->succeeded) {
-                char msg[128];
-                dm_browse_open_location(st->cfg.output_path, msg, sizeof(msg));
+                char browse_err[128];
+                dm_browse_open_location(st->cfg.output_path, browse_err, sizeof(browse_err));
                 return 0;
             }
             if (id == IDC_SP_CLOSE) {

@@ -268,6 +268,52 @@ int main(void) {
     dm_shell_extract_extension_label("C:\\Assets\\spec.tar.gz", ext_lbl, sizeof(ext_lbl));
     DM_CHECK(strcmp(ext_lbl, "GZ") == 0);
 
+    /* dm_path_extension contract */
+    char pext[16];
+    DM_CHECK(dm_path_extension("C:\\Assets\\hero.glb", pext, sizeof(pext)));
+    DM_CHECK(strcmp(pext, ".glb") == 0);
+    DM_CHECK(dm_path_extension("C:/Assets/scene.glTF", pext, sizeof(pext)));
+    DM_CHECK(strcmp(pext, ".glTF") == 0);
+    DM_CHECK(dm_path_extension("rig.FBX", pext, sizeof(pext)));
+    DM_CHECK(strcmp(pext, ".FBX") == 0);
+    DM_CHECK(dm_path_extension("mesh.obj", pext, sizeof(pext)));
+    DM_CHECK(strcmp(pext, ".obj") == 0);
+    DM_CHECK(dm_path_extension("C:\\v1.2\\dir.bak\\hero.glb", pext, sizeof(pext)));
+    DM_CHECK(strcmp(pext, ".glb") == 0);
+    DM_CHECK(!dm_path_extension("C:\\v1.2\\dir.bak\\README", pext, sizeof(pext)));
+    DM_CHECK(pext[0] == '\0');
+    DM_CHECK(!dm_path_extension("C:\\Assets\\.gitignore", pext, sizeof(pext)));
+    DM_CHECK(pext[0] == '\0');
+    DM_CHECK(!dm_path_extension(".git", pext, sizeof(pext)));
+    DM_CHECK(pext[0] == '\0');
+    DM_CHECK(!dm_path_extension("trailing.", pext, sizeof(pext)));
+    DM_CHECK(pext[0] == '\0');
+    DM_CHECK(!dm_path_extension("C:\\v1.2\\dir\\", pext, sizeof(pext)));
+    DM_CHECK(pext[0] == '\0');
+    DM_CHECK(!dm_path_extension("C:\\", pext, sizeof(pext)));
+    DM_CHECK(!dm_path_extension("", pext, sizeof(pext)));
+    DM_CHECK(!dm_path_extension(NULL, pext, sizeof(pext)));
+    char tiny_ext[4];
+    DM_CHECK(!dm_path_extension("scene.gltf", tiny_ext, sizeof(tiny_ext)));
+    DM_CHECK(tiny_ext[0] == '\0');
+
+    /* Shared UTF-8 fopen helper roundtrip */
+    char utf8_tmp[DM_MAX_PATH];
+    make_temp_file_path("utf8_\xc3\xa9.txt", utf8_tmp, sizeof(utf8_tmp));
+    FILE *wfp = dm_fopen_utf8(utf8_tmp, "wb");
+    DM_CHECK(wfp != NULL);
+    fwrite("ok", 1, 2, wfp);
+    fclose(wfp);
+    FILE *rfp = dm_fopen_utf8(utf8_tmp, "rb");
+    DM_CHECK(rfp != NULL);
+    char rbuf[4] = { 0 };
+    DM_CHECK(fread(rbuf, 1, 2, rfp) == 2);
+    DM_CHECK(strcmp(rbuf, "ok") == 0);
+    fclose(rfp);
+    remove(utf8_tmp);
+    DM_CHECK(dm_fopen_utf8(NULL, "rb") == NULL);
+    DM_CHECK(dm_fopen_utf8("", "rb") == NULL);
+
     printf("test_paths_and_formats: PASSED\n");
     return 0;
 }

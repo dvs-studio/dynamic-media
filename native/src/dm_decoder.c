@@ -23,22 +23,6 @@
 #include <windows.h>
 #endif
 
-static FILE *dm_fopen_utf8(const char *path, const char *mode) {
-#ifdef _WIN32
-    wchar_t wpath[DM_MAX_PATH];
-    wchar_t wmode[16];
-    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, DM_MAX_PATH) <= 0) {
-        return NULL;
-    }
-    if (MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, 16) <= 0) {
-        return NULL;
-    }
-    return _wfopen(wpath, wmode);
-#else
-    return fopen(path, mode);
-#endif
-}
-
 static bool dm_read_entire_file(const char *path, uint8_t **out_data, size_t *out_size) {
     *out_data = NULL;
     *out_size = 0;

@@ -80,7 +80,7 @@ Then verify the installed executable, required third-party DLLs, `resources/defa
 
 ## Current CI status
 
-Windows x64 Run [#32](https://github.com/dvs-studio/dynamic-media/actions/runs/46396132125) passed 5/5 CTest suites, `--self-check`, and portable ZIP packaging on commit `457cd4f8ceda3bc0b07367f9d52b5a9acf8b0bb1`. Post-#32 P0/P1/P2 backlog additions are now implemented locally (pure-C17 tests passing on Linux + ASan/UBSan) and await a fresh Windows CI run on push. Read [docs/BUILD_DIAGNOSTICS.md](docs/BUILD_DIAGNOSTICS.md) and [docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md) before further work.
+Windows x64 Run [#32](https://github.com/dvs-studio/dynamic-media/actions/runs/46396132125) passed 5/5 CTest suites on baseline `457cd4f8ceda3bc0b07367f9d52b5a9acf8b0bb1`, and Run [#36](https://github.com/dvs-studio/dynamic-media/actions/runs/46458713252) passed 5/5 on `ad2b8a97e79ffa8853b5e821e62cc15aaaf026ce`. Later feature additions encountered Windows MSVC compile regressions in Runs [#46851503373](https://github.com/dvs-studio/dynamic-media/actions/runs/46851503373) and [#46855038698](https://github.com/dvs-studio/dynamic-media/actions/runs/46855038698); source fixes for those compile errors and `C4013`/`C4457` warnings are now implemented locally (pure-C17 Linux tests passing) and await a fresh Windows CI run on push. Read [docs/BUILD_DIAGNOSTICS.md](docs/BUILD_DIAGNOSTICS.md) and [docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md](docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md) before further work.
 
 ## Desktop UI, navigation and media-preview changes
 
@@ -316,3 +316,4 @@ Agents must read docs/IMAGE_SEQUENCE_TO_VIDEO_SPEC.md. Add a right-click Render 
 - Treat every MSVC C4013 warning as a defect, not harmless noise. Verify declarations, definitions, signatures and allocation ownership before compiling.
 - For model thumbnail generation, avoid implicitly loading external FBX/OBJ files unless required; if required, constrain the ufbx open callback to the model directory.
 - Do not report CI green until build, CTest, install, self-check and portable packaging all pass on the current main commit.
+- **2026-12-03 repair status:** All five items from Run `#46855038698` (`ufbx` `temp_allocator`/`result_allocator` limits + `load_external_files = false`, shared `dm_fopen_utf8`, `dm_path_extension` + tests, `dm_resample_bgra_auto` call/ownership, and `seq_progress_proc` shadowing fix) are now implemented locally with zero remaining undeclared `dm_*` calls across `native/` and `tests/`. Windows MSVC CI verification remains pending push.

@@ -211,3 +211,12 @@ All native C17 feature modules and test expansions requested in the handover spe
   - `test_paths_and_formats`, `test_navigation_quicklook`, and `test_settings_and_layout` compile and pass on Linux with `-std=c17 -Wall -Wextra -Werror -fsanitize=address,undefined`.
   - `test_db_and_xcache` and `test_decoder_smoke` expanded with `video_previews` LRU, `model_thumbs` override preservation, transparent PNG alpha compositing, `dm_video_cache` checks, synthetic OBJ & GLB `.xpng` renders, and `dm_seq_export` planner checks (await Windows CI linking FFmpeg/libpng/sqlite3).
 - **Remaining action on push**: trigger Windows x64 CI (`windows-build.yml`) to verify MSVC 2022 + Ninja build, 5/5 CTest pass, `DynamicMediaThumbProvider.dll` + `DynamicMedia.exe --self-check`, and manually verify Win32 desktop interactions.
+
+---
+
+## 2026-12-03 — Windows MSVC Compile Regression Repairs (Runs #46851503373 & #46855038698)
+
+- **Resolved `C2039` (`native/src/dm_model_thumb.c`)**: Replaced non-existent `opts.memory_limit` with `opts.temp_allocator.memory_limit = 64u * 1024u * 1024u` and `opts.result_allocator.memory_limit = 64u * 1024u * 1024u` (independent per-allocator caps), and disabled implicit external file reads (`opts.load_external_files = false`) for safe thumbnail parsing.
+- **Resolved `C4013` / `C4047` (`native/include/dm_paths.h`, `native/src/dm_paths.c`, `native/src/dm_decoder.c`)**: Exposed shared `dm_fopen_utf8()` (removing private duplicate in `dm_decoder.c`) and implemented `dm_path_extension()` with leading-dot return and edge-case safety.
+- **Resolved latent `C4013` & `C4457` (`native/src/dm_seq_export.c`)**: Replaced `dm_resample_bgra_hq()` + unused buffer with `dm_resample_bgra_auto()` and renamed shadowing local `msg` to `browse_err`.
+- **Audit & Testing**: Verified zero remaining undeclared `dm_*` calls across all 268 prototypes; added `dm_path_extension` and `dm_fopen_utf8` coverage in `tests/test_paths_and_formats.c`; confirmed `test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`, and `ufbx.c` / `dm_model_thumb.c` syntax pass cleanly under GCC `-std=c17 -Wall -Wextra -Werror` (`-fsanitize=address,undefined`). Windows MSVC CI run remains pending push.

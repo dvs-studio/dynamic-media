@@ -1,7 +1,7 @@
 # Windows CI Build Diagnostics — Dynamic Media
 
-**Current status:** MSVC/Ninja compilation verified; Run #31 passed 4/5 CTest suites after two Windows test fixes; APNG decoder was absent from the FFmpeg build. The vcpkg zlib feature is being enabled; not release-verified.  
-**Last inspected:** 2026-11-30  
+**Current status:** Windows compile regressions from Runs `#46851503373` and `#46855038698` have source fixes **implemented** locally and verified with pure-C17 Linux checks; **Windows MSVC x64 CI verification remains pending** the next GitHub push.  
+**Last inspected:** 2026-12-03  
 **Branch:** `main`
 
 ## Failed run
@@ -378,4 +378,12 @@ build/install/bin/DynamicMedia.exe --self-check
 
 Use the exact install path produced by the current workflow if it differs. Then run the complete GitHub Actions workflow and require compile, all CTest suites, install, self-check, package checks, portable ZIP creation and artifact upload to pass on the repaired commit. Add unit coverage for the new path helpers and resampler call path. Do not mark the build green based on CMake configure alone.
 
-**Diagnosis scope:** this entry records the CI evidence and source/API mismatches. It does not claim that the source has been repaired or that a subsequent build has passed.
+**Diagnosis scope:** this entry records the CI evidence and source/API mismatches.
+
+### Implemented source-level repairs (2026-12-03, awaiting Windows CI)
+
+1. **`ufbx_load_opts` allocator limits & external-file safety (`native/src/dm_model_thumb.c`)**: Replaced invalid `opts.memory_limit` with separate `opts.temp_allocator.memory_limit = 64u * 1024u * 1024u;` and `opts.result_allocator.memory_limit = 64u * 1024u * 1024u;` per `ufbx_allocator_opts` (documented as independent per-allocator limits rather than an aggregate cap), and set `opts.load_external_files = false;` so untrusted FBX/OBJ files cannot implicitly open arbitrary filesystem paths during thumbnail generation.
+2. **Shared UTF-8 file opener (`native/include/dm_paths.h`, `native/src/dm_paths.c`, `native/src/dm_decoder.c`)**: Exported `FILE *dm_fopen_utf8(const char *path, const char *mode);` (with `<stdio.h>` in `dm_paths.h`), replacing private `dm_paths_fopen_utf8` in `dm_paths.c` and removing the duplicate static `dm_fopen_utf8` from `dm_decoder.c`.
+3. **Shared path-extension helper (`native/include/dm_paths.h`, `native/src/dm_paths.c`, `tests/test_paths_and_formats.c`)**: Added `bool dm_path_extension(const char *path, char *out, size_t out_cap);` returning the extension including its leading dot while ignoring dots in parent folders, rejecting dotfiles (`.gitignore`), trailing dots, trailing slashes/drive roots, and undersized buffers. Added unit tests for `.glb`, `.glTF`, `.FBX`, `.obj`, dotted parent folders, dotfiles, trailing dots, buffer bounds, and `dm_fopen_utf8`.
+4. **Resampler API ownership & shadowing fix (`native/src/dm_seq_export.c`)**: Replaced the undeclared six-argument `dm_resample_bgra_hq()` call and redundant pre-allocation with `uint8_t *scaled = dm_resample_bgra_auto(cropped, sw, sh, dw, dh);` plus null/cleanup handling, and renamed the shadowing local `msg` in `seq_progress_proc()` to `browse_err`.
+5. **Cross-codebase `C4013` / `-Wshadow` audit**: Verified zero undeclared `dm_*` calls or missing header includes across all 268 declared APIs in `native/include/*.h`, clean GCC `-std=c17 -Wall -Wextra -Wshadow -Werror -fsanitize=address,undefined` syntax across pure-C17 sources + `ufbx.c` + `dm_model_thumb.c` (syntax-checked), and passing ASan/UBSan execution for `test_paths_and_formats`, `test_navigation_quicklook`, and `test_settings_and_layout` on Linux. Windows MSVC x64 compilation, `test_db_and_xcache`, `test_decoder_smoke`, `--self-check`, and portable ZIP packaging remain pending push.
