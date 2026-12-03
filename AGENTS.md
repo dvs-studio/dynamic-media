@@ -322,3 +322,8 @@ Agents must read docs/IMAGE_SEQUENCE_TO_VIDEO_SPEC.md. Add a right-click Render 
 ## Latest Windows compile repair — Run #68 (2026-12-03)
 
 Run [#68](https://github.com/dvs-studio/dynamic-media/actions/runs/47098479679) passed CMake/vcpkg configuration but failed MSVC compilation due to source/header drift. The current repair adds `DmCardPreviewState.focus_tier`, adds the per-entry video-cache status/path fields to `DmMediaEntry`, uses `DmModelThumbRecord.cache_file` rather than nonexistent `xpng_file`, and removes a write through the const settings pointer in the Explorer settings-page builder. Two shadowing locals were renamed. These changes are pushed to `main` but await a fresh Windows CI run. Inspect `docs/BUILD_DIAGNOSTICS.md`; do not claim compilation or downstream tests/package checks pass until the new run proves them.
+
+
+## Verified Windows build — Run #78 (2026-12-03)
+
+The latest Windows x64 CI run [#78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349), commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e`, passed CMake/vcpkg configuration, native MSVC compilation/link, all five CTest suites, install, runtime dependency verification, `--self-check`, packaged docs/defaults, portable ZIP creation, and artifact upload. The run validates the source/header repair and the follow-up scheduler-stack, LRU-test, and FFmpeg concat escaping corrections. Portable artifact: `Dynamic-Media-Windows-x64`. Do not confuse CI verification with manual Windows desktop/DPI/user acceptance. Detailed evidence is in `docs/BUILD_DIAGNOSTICS.md`.
