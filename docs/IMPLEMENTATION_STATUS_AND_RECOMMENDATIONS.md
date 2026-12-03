@@ -335,3 +335,8 @@ Following MSVC failures in Runs `#46851503373` and `#46855038698` (`docs/BUILD_D
 ## Latest CI update — 2026-12-03 (Run #68)
 
 The latest source revision tested by Windows CI is `88ba12bd7fb47e1606369804f2d12eec22854ebf` in [Run #68](https://github.com/dvs-studio/dynamic-media/actions/runs/47098479679). CMake and dependency configuration passed, but native MSVC compilation failed because the scheduler/video-cache code referenced members missing from `DmCardPreviewState` and `DmMediaEntry`, the model thumbnail code used the stale `xpng_file` name instead of `cache_file`, and the Explorer settings page attempted to mutate a const settings view. Those source mismatches have now been corrected on `main`. The corrected source has not yet been tested by a new Windows run; CTest, installation, runtime self-check and release packaging remain unverified. See `docs/BUILD_DIAGNOSTICS.md` for exact compiler diagnostics and fixes.
+
+
+## Latest verified Windows CI — Run #78 (2026-12-03)
+
+Windows x64 CI is green for [Run #78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349), commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e). The native application compiled and linked; all **5/5** CTest suites passed; installation, runtime dependency checks, executable self-check, packaged documentation/defaults verification, portable ZIP creation and artifact upload passed. This supersedes the pending/failed Run #68 diagnosis and its intermediate Run #69/#76 test failures. The corresponding source and test repairs are committed to `main`. Manual desktop UI, DPI, display, Explorer integration and real-media acceptance remain outstanding and should be checked on a Windows machine. Details and artifact names are in `docs/BUILD_DIAGNOSTICS.md`.
