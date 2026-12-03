@@ -317,3 +317,8 @@ Agents must read docs/IMAGE_SEQUENCE_TO_VIDEO_SPEC.md. Add a right-click Render 
 - For model thumbnail generation, avoid implicitly loading external FBX/OBJ files unless required; if required, constrain the ufbx open callback to the model directory.
 - Do not report CI green until build, CTest, install, self-check and portable packaging all pass on the current main commit.
 - **2026-12-03 repair status:** All five items from Run `#46855038698` (`ufbx` `temp_allocator`/`result_allocator` limits + `load_external_files = false`, shared `dm_fopen_utf8`, `dm_path_extension` + tests, `dm_resample_bgra_auto` call/ownership, and `seq_progress_proc` shadowing fix) are now implemented locally with zero remaining undeclared `dm_*` calls across `native/` and `tests/`. Windows MSVC CI verification remains pending push.
+
+
+## Latest Windows compile repair — Run #68 (2026-12-03)
+
+Run [#68](https://github.com/dvs-studio/dynamic-media/actions/runs/47098479679) passed CMake/vcpkg configuration but failed MSVC compilation due to source/header drift. The current repair adds `DmCardPreviewState.focus_tier`, adds the per-entry video-cache status/path fields to `DmMediaEntry`, uses `DmModelThumbRecord.cache_file` rather than nonexistent `xpng_file`, and removes a write through the const settings pointer in the Explorer settings-page builder. Two shadowing locals were renamed. These changes are pushed to `main` but await a fresh Windows CI run. Inspect `docs/BUILD_DIAGNOSTICS.md`; do not claim compilation or downstream tests/package checks pass until the new run proves them.
