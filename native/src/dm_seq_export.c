@@ -196,6 +196,14 @@ bool dm_seq_escape_concat_path(const char *path, char *out_buf, size_t out_cap) 
             out_buf[pos++] = '\\';
             out_buf[pos++] = '\'';
             out_buf[pos++] = '\'';
+        } else if (*p == '\\') {
+            /* FFmpeg concat syntax requires literal backslashes to be escaped. */
+            if (pos + 3 >= out_cap) {
+                out_buf[0] = '\0';
+                return false;
+            }
+            out_buf[pos++] = '\\';
+            out_buf[pos++] = '\\';
         } else {
             if (pos + 2 >= out_cap) {
                 out_buf[0] = '\0';
