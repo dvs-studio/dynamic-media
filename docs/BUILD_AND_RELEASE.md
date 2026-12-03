@@ -129,3 +129,8 @@ This run proves the Windows CI build/test/package path, not visual correctness o
 ## Compile-only verification path
 
 For a native source change that needs compilation verification without running the product test suite, use `[compile-only]` in the pushed commit message. The Windows workflow skips its normal build/test/package job and runs a dedicated MSVC x64 configuration with `BUILD_TESTING=OFF`, then compiles and links only the `DynamicMedia` target. This path does not run CTest, installation, package checks, archive creation or runtime self-check. Ordinary commits and pull requests retain the full Windows CI path.
+
+
+## Latest Windows native compile status — Run #68 (2026-12-03)
+
+[Run #68](https://github.com/dvs-studio/dynamic-media/actions/runs/47098479679) used Windows x64 MSVC + Ninja + vcpkg. CMake configuration passed; native compilation failed on stale/missing members and a const settings mutation. The source repair is now committed to `main`: shared preview/media structs match the active scheduler and video-cache code, model thumbnail path lookup uses `cache_file`, and the read-only Explorer settings page no longer mutates its const settings view. The run skipped CTest, install, self-check and portable ZIP/artifact creation. A fresh run after the repair must pass all of those stages before release readiness can be claimed. Detailed diagnostics: [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
