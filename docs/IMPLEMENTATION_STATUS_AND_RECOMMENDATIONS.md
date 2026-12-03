@@ -330,3 +330,8 @@ Following MSVC failures in Runs `#46851503373` and `#46855038698` (`docs/BUILD_D
 - `native/src/dm_seq_export.c`: Updated `render_frame_to_canvas_bgra()` to use `dm_resample_bgra_auto()` and renamed shadowing local `msg` to `browse_err`.
 - `tests/test_paths_and_formats.c`: Added `dm_path_extension` (3D extensions, dotted parent directories, dotfiles, trailing dots/slashes, buffer bounds) and `dm_fopen_utf8` roundtrip tests.
 - **Verification**: Cross-codebase check confirmed zero undeclared `dm_*` calls across all 268 prototypes; Linux GCC `-std=c17 -Wall -Wextra -Werror -fsanitize=address,undefined` passed on all three standalone C17 suites plus `ufbx.c` / `dm_model_thumb.c` syntax checks. Windows MSVC CI verification awaits the next push.
+
+
+## Latest CI update — 2026-12-03 (Run #68)
+
+The latest source revision tested by Windows CI is `88ba12bd7fb47e1606369804f2d12eec22854ebf` in [Run #68](https://github.com/dvs-studio/dynamic-media/actions/runs/47098479679). CMake and dependency configuration passed, but native MSVC compilation failed because the scheduler/video-cache code referenced members missing from `DmCardPreviewState` and `DmMediaEntry`, the model thumbnail code used the stale `xpng_file` name instead of `cache_file`, and the Explorer settings page attempted to mutate a const settings view. Those source mismatches have now been corrected on `main`. The corrected source has not yet been tested by a new Windows run; CTest, installation, runtime self-check and release packaging remain unverified. See `docs/BUILD_DIAGNOSTICS.md` for exact compiler diagnostics and fixes.
