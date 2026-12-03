@@ -225,3 +225,8 @@ All native C17 feature modules and test expansions requested in the handover spe
 ## Latest native Windows build status — Run #68 (2026-12-03)
 
 The latest Windows workflow [#68](https://github.com/dvs-studio/dynamic-media/actions/runs/47098479679) passed CMake and vcpkg configuration, then failed during MSVC native C compilation. The failure was source/header drift: `DmCardPreviewState` lacked `focus_tier`; `DmMediaEntry` lacked video-cache ready/failed/path state; `DmModelThumbRecord` uses `cache_file`, not `xpng_file`; and the Explorer settings-page builder wrote through a const settings pointer. Those source issues have been corrected on `main`, along with two local variable shadow warnings. The repair has not yet been validated by a new Windows run. CTest, install, self-check and portable package steps were skipped on Run #68. See `BUILD_DIAGNOSTICS.md` for exact diagnostics and acceptance checks.
+
+
+## Verified Windows CI — Run #78 (2026-12-03)
+
+The current Windows x64 build pipeline is green for commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e`: [Run #78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349). CMake/vcpkg configuration, native MSVC compile/link, all five CTest suites, install, runtime dependency verification, executable self-check, packaged docs/defaults, portable ZIP and artifact upload all passed. The repairs include synchronizing shared preview/media structs with active code, using `DmModelThumbRecord.cache_file`, removing the const settings mutation, heap-allocating the large test scheduler, correcting the LRU test's expected victim, and escaping backslashes in FFmpeg concat paths. Artifact: `Dynamic-Media-Windows-x64`. Manual desktop visual/DPI and interaction validation remains separate.
