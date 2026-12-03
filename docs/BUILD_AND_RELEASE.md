@@ -134,3 +134,8 @@ For a native source change that needs compilation verification without running t
 ## Latest Windows native compile status — Run #68 (2026-12-03)
 
 [Run #68](https://github.com/dvs-studio/dynamic-media/actions/runs/47098479679) used Windows x64 MSVC + Ninja + vcpkg. CMake configuration passed; native compilation failed on stale/missing members and a const settings mutation. The source repair is now committed to `main`: shared preview/media structs match the active scheduler and video-cache code, model thumbnail path lookup uses `cache_file`, and the read-only Explorer settings page no longer mutates its const settings view. The run skipped CTest, install, self-check and portable ZIP/artifact creation. A fresh run after the repair must pass all of those stages before release readiness can be claimed. Detailed diagnostics: [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
+
+
+## Verified Windows release pipeline — Run #78 (2026-12-03)
+
+[Run #78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349), commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e`, passed the complete Windows x64 CI pipeline: MSVC/Ninja compile, all five CTest suites, install, runtime dependency/self-check, packaged docs/defaults verification, portable ZIP creation and artifact upload. The uploaded portable artifact is `Dynamic-Media-Windows-x64`. This is CI build/package verification, not a substitute for manual desktop, DPI, display, Explorer integration and real-media acceptance testing. See [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
