@@ -1,3 +1,18 @@
+## Native Windows interaction and media-preview update — 2026-12-10
+
+The current native engineering change adds the following behaviours (Windows CI is the acceptance gate for this batch):
+
+- **Double-click / Enter:** open selected files with the Windows default file association. Folders continue to navigate inside Dynamic Media.
+- **Space:** send the selected non-folder file path to QuickLook/Bridge, independent of the app's media-kind classification. QuickLook's own installed plugins determine which formats it can render.
+- **Right-click:** compose the real Windows Shell `IContextMenu` with Dynamic Media actions such as QuickLook, Open with, Reveal, DJV and model-thumbnail commands.
+- **Audio Inspector:** drag-adjustable hover delay (100–2000 ms), persistent Loop toggle and Play/Stop control. Settings apply immediately and are saved; audio can loop until the pointer leaves or playback is stopped.
+- **Navigation:** internal Quick Access home participates in Back/Forward history. A dedicated Windows Quick Access row opens Explorer's `shell:QuickAccess` namespace (with `shell:Home` fallback).
+- **3D thumbnails:** the geometry-only rasterizer supports existing GLB/glTF, FBX and OBJ plus binary/ASCII STL and ASCII PLY. Texture/material data is optional for the thumbnail path; unsupported or missing materials use a neutral studio material.
+- **Settings dialog:** its own panel timer refreshes dynamic cache/appearance status labels without rebuilding the main application or discarding the current page's edits.
+
+FTP is intentionally not implemented in this native change. See [AI Studio FTP integration contract](docs/AI_STUDIO_FTP_INTEGRATION_CONTRACT.md): AI Studio owns FTP authentication, enumeration, streaming and local preview-cache baking.
+
+
 # Dynamic Media
 
 A low-lag native **Windows x64** media browser and studio workspace written in **strict ISO C17 and Win32** (zero C++). Built for fast folder browsing, viewport-focused animated previews, persistent `.Xcache` thumbnail and video caching, audio waveform auditioning, 3D model thumbnail generation, image sequence rendering, and seamless Windows Shell integration.

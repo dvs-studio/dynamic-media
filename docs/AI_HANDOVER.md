@@ -1,3 +1,20 @@
+## Active native engineering update — 2026-12-10
+
+The current source change covers Windows shell handoff, audio audition controls, navigation history, model geometry fallback and settings-panel refresh:
+
+- Gallery double-click and Enter use `ShellExecuteW(..., "open", ...)` for the Windows default association. Space remains the QuickLook/Bridge action and receives the selected full file path for any non-folder media kind.
+- Right-click composes a native Shell `IContextMenu` (including `IContextMenu2/3` menu-message forwarding) and a Dynamic Media submenu. The app submenu includes an explicit Open with dialog.
+- The Inspector audio controls expose hover delay, loop and manual Play/Stop. Loop is a persisted `audio.preview_loop` setting applied to the FFmpeg/WASAPI service; delay changes reschedule a pending hover dwell.
+- Internal `__HOME__` is a real navigation-history destination. The Navigation pane also provides a Windows Quick Access launcher.
+- Existing glTF/GLB and ufbx FBX/OBJ loaders remain geometry-first and do not require texture extraction. The new parser adds binary/ASCII STL and ASCII PLY geometry-only thumbnails.
+- A 1.5-second settings-window timer updates only dynamic page labels/content; it does not recreate the dialog or restart/reload the main app.
+- New CTest coverage exercises ASCII STL, binary STL, ASCII PLY, Quick Access history and audio-loop setting persistence.
+
+**FTP boundary:** Dynamic Media does not implement FTP transport. AI Studio owns FTP connection/authentication, Explorer transfer integration, directory listing, stream sampling and preview-cache creation. The integration contract is in `docs/AI_STUDIO_FTP_INTEGRATION_CONTRACT.md`. Pass a credential-free remote URI plus opaque connection reference or, preferably, a local preview-cache path and metadata. Never place FTP credentials in a URI, command line or log.
+
+**Verification status:** source updates and CTest additions are prepared. Do not mark the Windows build or tests successful until the post-change Windows Actions run completes successfully. Physical Windows Shell menu, file-association and audio-device behaviour still require manual acceptance.
+
+
 # AI Handover Guide — Dynamic Media
 
 ## Repository layout and dual-target structure

@@ -226,6 +226,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_decoder_smoke PRIVATE dm_core)
     set_target_properties(test_decoder_smoke PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME test_decoder_smoke COMMAND test_decoder_smoke)
+
+    add_executable(test_model_geometry tests/test_model_geometry.c)
+    target_link_libraries(test_model_geometry PRIVATE dm_core)
+    set_target_properties(test_model_geometry PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME test_model_geometry COMMAND test_model_geometry)
 endif()
 
 # Install rules for clean portable Windows x64 package
@@ -258,6 +263,7 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/AI_HANDOVER.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/BUILD_AND_RELEASE.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/DEPENDENCIES.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/AI_STUDIO_FTP_INTEGRATION_CONTRACT.md"
     DESTINATION docs
 )
 

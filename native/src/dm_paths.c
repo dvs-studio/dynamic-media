@@ -138,7 +138,7 @@ bool dm_is_model_ext(const char *path) {
     }
     const char *ext = dot + 1;
     static const char *const kModelExts[] = {
-        "glb", "gltf", "fbx", "obj"
+        "glb", "gltf", "fbx", "obj", "stl", "ply"
     };
     for (size_t i = 0; i < sizeof(kModelExts) / sizeof(kModelExts[0]); ++i) {
         if (dm_strcasecmp_ascii(ext, kModelExts[i]) == 0) {

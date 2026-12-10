@@ -355,6 +355,7 @@ static void init_gallery(DmSettings *s) {
     s->video_cache_concurrent_jobs = 1;
 
     s->audio_hover_preview_enabled = true;
+    s->audio_preview_loop = false;
     s->audio_preview_volume_pct = 30;
     s->audio_hover_delay_ms = 300;
     s->audio_stop_fade_ms = 100;
@@ -816,6 +817,7 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
     /* Audio Hover Preview */
     if (strcmp(key, "settings.audio_delay_v2") == 0 && parse_bool_strict(value, &bval)) { s->saw_audio_delay_v2 = bval; return true; }
     if (strcmp(key, "audio.hover_preview_enabled") == 0 && parse_bool_strict(value, &bval)) { s->audio_hover_preview_enabled = bval; return true; }
+    if (strcmp(key, "audio.preview_loop") == 0 && parse_bool_strict(value, &bval)) { s->audio_preview_loop = bval; return true; }
     if (strcmp(key, "audio.preview_duration_ms") == 0) return true; /* Legacy key ignored: audio now plays to EOF. */
     if (strcmp(key, "audio.preview_volume_pct") == 0 && parse_int_strict(value, &ival)) { s->audio_preview_volume_pct = ival; dm_settings_validate(s); return true; }
     if (strcmp(key, "audio.hover_delay_ms") == 0 && parse_int_strict(value, &ival)) { s->audio_hover_delay_ms = ival; dm_settings_validate(s); return true; }
@@ -1270,6 +1272,7 @@ bool dm_settings_save_store(const DmSettings *s, DmSettingSetFn set_fn, void *ct
 
     SET_B("settings.audio_delay_v2", true);
     SET_B("audio.hover_preview_enabled", s->audio_hover_preview_enabled);
+    SET_B("audio.preview_loop", s->audio_preview_loop);
     SET_I("audio.preview_volume_pct", s->audio_preview_volume_pct);
     SET_I("audio.hover_delay_ms", s->audio_hover_delay_ms);
     SET_I("audio.stop_fade_ms", s->audio_stop_fade_ms);

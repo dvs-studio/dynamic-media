@@ -7,6 +7,7 @@
 #include "dm_resampler.h"
 
 #include <png.h>
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -567,6 +568,269 @@ static uint8_t clamp_u8(float x) {
     return (uint8_t)(x + 0.5f);
 }
 
+
+static float read_le_float32(const uint8_t bytes[4]) {
+    uint32_t bits = (uint32_t)bytes[0] |
+                    ((uint32_t)bytes[1] << 8) |
+                    ((uint32_t)bytes[2] << 16) |
+                    ((uint32_t)bytes[3] << 24);
+    float value = 0.0f;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static bool load_stl_triangles(const char *path, DmModelTriList *list, char *err, size_t err_cap) {
+    int64_t file_size = 0;
+    if (!file_stat_utf8(path, &file_size) || file_size < 15 ||
+        (uint64_t)file_size > DM_MODEL_MAX_FILE_BYTES) {
+        if (err && err_cap) dm_copy_str(err, err_cap, "STL file is missing or outside the supported size limit");
+        return false;
+    }
+    FILE *fp = dm_fopen_utf8(path, "rb");
+    if (!fp) {
+        if (err && err_cap) dm_copy_str(err, err_cap, "Could not open STL file");
+        return false;
+    }
+
+    static const float neutral[3] = { 0.72f, 0.75f, 0.80f };
+    bool parsed = false;
+    uint8_t header[84];
+    if (file_size >= (int64_t)sizeof(header) && fread(header, 1, sizeof(header), fp) == sizeof(header)) {
+        uint32_t count = (uint32_t)header[80] |
+                         ((uint32_t)header[81] << 8) |
+                         ((uint32_t)header[82] << 16) |
+                         ((uint32_t)header[83] << 24);
+        uint64_t expected = 84u + (uint64_t)count * 50u;
+        bool binary_candidate = count > 0 && count <= DM_MODEL_MAX_TRIANGLES &&
+                                expected <= (uint64_t)file_size &&
+                                expected >= (uint64_t)file_size - ((uint64_t)file_size > 4096u ? 4096u : 0u);
+        if (binary_candidate) {
+            parsed = true;
+            for (uint32_t i = 0; i < count; ++i) {
+                uint8_t record[50];
+                if (fread(record, 1, sizeof(record), fp) != sizeof(record)) {
+                    parsed = false;
+                    break;
+                }
+                float v[3][3];
+                for (int vi = 0; vi < 3; ++vi) {
+                    const uint8_t *src = record + 12 + vi * 12;
+                    for (int axis = 0; axis < 3; ++axis) {
+                        v[vi][axis] = read_le_float32(src + axis * 4);
+                    }
+                }
+                if (!tri_list_push(list, v[0], v[1], v[2], neutral)) {
+                    parsed = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (!parsed) {
+        if (fseek(fp, 0, SEEK_SET) != 0) {
+            fclose(fp);
+            if (err && err_cap) dm_copy_str(err, err_cap, "Could not rewind ASCII STL file");
+            return false;
+        }
+        char word[32];
+        float vertices[3][3];
+        int vertex_count = 0;
+        bool read_error = false;
+        while (fscanf(fp, "%31s", word) == 1) {
+            if (strcmp(word, "vertex") != 0) continue;
+            float vx, vy, vz;
+            if (fscanf(fp, "%f %f %f", &vx, &vy, &vz) != 3 ||
+                !isfinite(vx) || !isfinite(vy) || !isfinite(vz)) {
+                read_error = true;
+                break;
+            }
+            vertices[vertex_count][0] = vx;
+            vertices[vertex_count][1] = vy;
+            vertices[vertex_count][2] = vz;
+            if (++vertex_count == 3) {
+                if (!tri_list_push(list, vertices[0], vertices[1], vertices[2], neutral)) {
+                    read_error = true;
+                    break;
+                }
+                vertex_count = 0;
+            }
+        }
+        parsed = !read_error && list->count > 0;
+    }
+    fclose(fp);
+    if (!parsed && err && err_cap) {
+        dm_copy_str(err, err_cap, "STL contains no valid mesh triangles (supported: binary STL and ASCII STL)");
+    }
+    return parsed;
+}
+
+static bool model_next_token(char **cursor, char *out, size_t out_cap) {
+    if (!cursor || !*cursor || !out || out_cap < 2) return false;
+    char *p = *cursor;
+    while (*p && isspace((unsigned char)*p)) ++p;
+    if (!*p || *p == '#') {
+        *cursor = p + strlen(p);
+        return false;
+    }
+    size_t n = 0;
+    while (*p && !isspace((unsigned char)*p)) {
+        if (n + 1 < out_cap) out[n++] = *p;
+        ++p;
+    }
+    out[n] = '\0';
+    *cursor = p;
+    return n > 0;
+}
+
+static bool model_token_float(char **cursor, float *out) {
+    char token[64];
+    if (!out || !model_next_token(cursor, token, sizeof(token))) return false;
+    char *end = NULL;
+    float value = strtof(token, &end);
+    if (!end || end == token || *end != '\0' || !isfinite(value)) return false;
+    *out = value;
+    return true;
+}
+
+static bool model_token_index(char **cursor, size_t *out) {
+    char token[64];
+    if (!out || !model_next_token(cursor, token, sizeof(token))) return false;
+    if (token[0] == '-') return false;
+    char *end = NULL;
+    unsigned long long value = strtoull(token, &end, 10);
+    if (!end || end == token || *end != '\0' || value > SIZE_MAX) return false;
+    *out = (size_t)value;
+    return true;
+}
+
+static bool load_ascii_ply_triangles(const char *path, DmModelTriList *list, char *err, size_t err_cap) {
+    int64_t file_size = 0;
+    if (!file_stat_utf8(path, &file_size) || file_size <= 0 ||
+        (uint64_t)file_size > DM_MODEL_MAX_FILE_BYTES) {
+        if (err && err_cap) dm_copy_str(err, err_cap, "PLY file is missing or outside the supported size limit");
+        return false;
+    }
+    FILE *fp = dm_fopen_utf8(path, "rb");
+    if (!fp) {
+        if (err && err_cap) dm_copy_str(err, err_cap, "Could not open PLY file");
+        return false;
+    }
+
+    char line[1024];
+    bool is_ascii = false, has_header = false, in_vertex = false;
+    size_t vertex_count = 0, face_count = 0, vertex_prop_count = 0;
+    int x_prop = -1, y_prop = -1, z_prop = -1;
+    bool vertex_list_property = false;
+
+    while (fgets(line, sizeof(line), fp)) {
+        char first[64] = "", second[64] = "", third[64] = "";
+        if (sscanf(line, "%63s %63s %63s", first, second, third) <= 0) continue;
+        if (strcmp(first, "format") == 0) {
+            is_ascii = (strcmp(second, "ascii") == 0);
+        } else if (strcmp(first, "element") == 0) {
+            in_vertex = (strcmp(second, "vertex") == 0);
+            if (in_vertex) {
+                char *end = NULL;
+                unsigned long long n = strtoull(third, &end, 10);
+                if (!end || end == third || *end != '\0' || n < 3 || n > DM_MODEL_MAX_VERTICES) {
+                    fclose(fp);
+                    if (err && err_cap) dm_copy_str(err, err_cap, "PLY vertex count is invalid or exceeds the geometry limit");
+                    return false;
+                }
+                vertex_count = (size_t)n;
+            } else if (strcmp(second, "face") == 0) {
+                char *end = NULL;
+                unsigned long long n = strtoull(third, &end, 10);
+                if (!end || end == third || *end != '\0' || n > DM_MODEL_MAX_TRIANGLES) {
+                    fclose(fp);
+                    if (err && err_cap) dm_copy_str(err, err_cap, "PLY face count exceeds the geometry limit");
+                    return false;
+                }
+                face_count = (size_t)n;
+            }
+        } else if (strcmp(first, "property") == 0 && in_vertex) {
+            if (strcmp(second, "list") == 0) {
+                vertex_list_property = true;
+            } else {
+                if (strcmp(third, "x") == 0) x_prop = (int)vertex_prop_count;
+                else if (strcmp(third, "y") == 0) y_prop = (int)vertex_prop_count;
+                else if (strcmp(third, "z") == 0) z_prop = (int)vertex_prop_count;
+                ++vertex_prop_count;
+            }
+        } else if (strcmp(first, "end_header") == 0) {
+            has_header = true;
+            break;
+        }
+    }
+
+    if (!has_header || !is_ascii || vertex_list_property ||
+        vertex_count < 3 || face_count == 0 ||
+        vertex_prop_count == 0 || x_prop < 0 || y_prop < 0 || z_prop < 0 ||
+        vertex_prop_count > 64) {
+        fclose(fp);
+        if (err && err_cap) dm_copy_str(err, err_cap, "Only ASCII PLY with scalar x/y/z vertex properties and polygon faces is supported");
+        return false;
+    }
+
+    float (*vertices)[3] = (float (*)[3])calloc(vertex_count, sizeof(float[3]));
+    if (!vertices) {
+        fclose(fp);
+        if (err && err_cap) dm_copy_str(err, err_cap, "Could not allocate PLY vertex buffer");
+        return false;
+    }
+
+    bool ok = true;
+    for (size_t i = 0; i < vertex_count && ok; ++i) {
+        if (!fgets(line, sizeof(line), fp)) { ok = false; break; }
+        char *cursor = line;
+        for (size_t prop = 0; prop < vertex_prop_count; ++prop) {
+            float value = 0.0f;
+            if (!model_token_float(&cursor, &value)) { ok = false; break; }
+            if ((int)prop == x_prop) vertices[i][0] = value;
+            else if ((int)prop == y_prop) vertices[i][1] = value;
+            else if ((int)prop == z_prop) vertices[i][2] = value;
+        }
+    }
+
+    static const float neutral[3] = { 0.72f, 0.75f, 0.80f };
+    for (size_t face = 0; face < face_count && ok; ++face) {
+        if (!fgets(line, sizeof(line), fp)) { ok = false; break; }
+        char *cursor = line;
+        size_t polygon_count = 0;
+        if (!model_token_index(&cursor, &polygon_count) || polygon_count < 3 ||
+            polygon_count > DM_MODEL_MAX_VERTICES) {
+            ok = false;
+            break;
+        }
+        size_t first = 0, previous = 0;
+        for (size_t v = 0; v < polygon_count; ++v) {
+            size_t index = 0;
+            if (!model_token_index(&cursor, &index) || index >= vertex_count) {
+                ok = false;
+                break;
+            }
+            if (v == 0) first = index;
+            else if (v == 1) previous = index;
+            else {
+                if (!tri_list_push(list, vertices[first], vertices[previous], vertices[index], neutral)) {
+                    ok = false;
+                    break;
+                }
+                previous = index;
+            }
+        }
+    }
+
+    free(vertices);
+    fclose(fp);
+    if (!ok || list->count == 0) {
+        if (err && err_cap) dm_copy_str(err, err_cap, "PLY data ended early or contains invalid polygon indices");
+        return false;
+    }
+    return true;
+}
+
 static bool rasterize_studio_thumbnail(
     const DmModelTriList *list,
     int32_t size_px,
@@ -758,6 +1022,10 @@ bool dm_model_parse_and_render(
         parsed = load_gltf_triangles(model_path, dir, &list, out_error, err_cap);
     } else if (dm_strcasecmp_ascii(ext, ".fbx") == 0 || dm_strcasecmp_ascii(ext, ".obj") == 0) {
         parsed = load_ufbx_triangles(model_path, &list, out_error, err_cap);
+    } else if (dm_strcasecmp_ascii(ext, ".stl") == 0) {
+        parsed = load_stl_triangles(model_path, &list, out_error, err_cap);
+    } else if (dm_strcasecmp_ascii(ext, ".ply") == 0) {
+        parsed = load_ascii_ply_triangles(model_path, &list, out_error, err_cap);
     } else {
         if (out_error) dm_copy_str(out_error, err_cap, "Unsupported 3D model extension");
     }

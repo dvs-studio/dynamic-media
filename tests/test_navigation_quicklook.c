@@ -72,6 +72,21 @@ int main(void) {
     DM_CHECK(strcmp(loc, "C:/D") == 0);
 #endif
 
+    /* Synthetic Quick Access destination participates in normal Back/Forward history. */
+    dm_nav_history_clear(&hist);
+    DM_CHECK(dm_nav_history_push(&hist, "__HOME__"));
+    DM_CHECK(dm_nav_history_push(&hist, "C:\\Quick Access Demo"));
+    DM_CHECK(dm_nav_history_can_back(&hist));
+    DM_CHECK(dm_nav_history_back(&hist, loc, sizeof(loc)));
+    DM_CHECK(strcmp(loc, "__HOME__") == 0);
+    DM_CHECK(dm_nav_history_can_forward(&hist));
+    DM_CHECK(dm_nav_history_forward(&hist, loc, sizeof(loc)));
+#ifdef _WIN32
+    DM_CHECK(strcmp(loc, "C:\\Quick Access Demo") == 0);
+#else
+    DM_CHECK(strcmp(loc, "C:/Quick Access Demo") == 0);
+#endif
+
     /* Enforce max_entries clamping (limit 5) */
     DM_CHECK(dm_nav_history_push(&hist, "C:\\E"));
     DM_CHECK(dm_nav_history_push(&hist, "C:\\F"));

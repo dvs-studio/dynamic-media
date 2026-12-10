@@ -16,6 +16,7 @@ uint64_t dm_audio_preview_start(
 
 void dm_audio_preview_stop(DmAudioPreviewService *svc, bool fade_out);
 void dm_audio_preview_set_volume(DmAudioPreviewService *svc, int volume_pct);
+void dm_audio_preview_set_loop(DmAudioPreviewService *svc, bool enabled);
 void dm_audio_preview_shutdown(DmAudioPreviewService *svc);
 
 DmAudioSpeakerStatus dm_audio_preview_get_status(

@@ -1,3 +1,13 @@
+## Inspector audio controls and looping — 2026-12-10
+
+The selected-audio Inspector now exposes:
+- Hover preview delay slider from 100 to 2000 ms. Dragging updates the timer immediately; release persists the new delay. A pending hover audition is rescheduled to the new delay.
+- Loop toggle, persisted as `audio.preview_loop`. The setting is applied to the audio service immediately and is shared by hover audition and manual Inspector playback.
+- Play/Stop button for the currently selected audio file.
+
+When Loop is enabled, the FFmpeg audio worker seeks back to the stream start and flushes the decoder/resampler when it reaches EOF. Leaving the hovered audio item or pressing Stop cancels the loop. Hover playback still uses the original media file; it does not create a permanent audio cache.
+
+
 # Audio Hover Playback & Native UI Retuning
 
 **Date:** 2026-12-01  

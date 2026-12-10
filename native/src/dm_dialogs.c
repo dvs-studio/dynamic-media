@@ -109,6 +109,7 @@ enum {
     IDC_GAL_AUDIO_VOL = 3414,
     IDC_GAL_AUDIO_DWELL = 3415,
     IDC_GAL_AUDIO_FADE = 3416,
+    IDC_GAL_AUDIO_LOOP = 3422,
     IDC_GAL_VCACHE_ENABLE = 3417,
     IDC_GAL_VCACHE_PRESET = 3418,
     IDC_GAL_VCACHE_DIM = 3419,
@@ -800,7 +801,8 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_combo(st, IDC_GAL_VCACHE_JOBS, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kVCacheJobs, 4, vcj); y += row_h + 8;
 
             /* Audio Hover Preview (audio files only) */
-            add_checkbox(st, IDC_GAL_AUDIO_HOVER, L"Enable audio hover playback (Audio files only; plays until hover ends or file ends)", left, y, col_w, row_h, d->audio_hover_preview_enabled); y += row_h + 4;
+            add_checkbox(st, IDC_GAL_AUDIO_HOVER, L"Enable audio hover playback (Audio files only; loops while hovered when Loop is enabled)", left, y, col_w, row_h, d->audio_hover_preview_enabled); y += row_h + 4;
+            add_checkbox(st, IDC_GAL_AUDIO_LOOP, L"Loop audio preview until hover ends or playback is stopped", left, y, col_w, row_h, d->audio_preview_loop); y += row_h + 4;
             {
                 wchar_t vbuf[16], dbuf[16], fbuf[16];
                 _snwprintf(vbuf, 16, L"%d", d->audio_preview_volume_pct);
@@ -1164,6 +1166,7 @@ static void read_current_page_into_draft(DmSettingsDlgState *st) {
             d->video_cache_concurrent_jobs = combo_sel(p, IDC_GAL_VCACHE_JOBS) + 1;
 
             d->audio_hover_preview_enabled = is_checked(p, IDC_GAL_AUDIO_HOVER);
+            d->audio_preview_loop = is_checked(p, IDC_GAL_AUDIO_LOOP);
             GetDlgItemTextW(p, IDC_GAL_AUDIO_VOL, wnum, 32);
             d->audio_preview_volume_pct = _wtoi(wnum);
             GetDlgItemTextW(p, IDC_GAL_AUDIO_DWELL, wnum, 32);
@@ -1519,6 +1522,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             st = (DmSettingsDlgState *)cs->lpCreateParams;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)st);
             st->hwnd = hwnd;
+            SetTimer(hwnd, 0xD350u, 1500u, NULL);
 
             st->cat_list = CreateWindowExW(
                 0, L"LISTBOX", L"",
@@ -1606,6 +1610,19 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             }
             break;
         }
+
+        case WM_TIMER:
+            if (st && wParam == 0xD350u) {
+                /* Refresh dynamic settings content only; never rebuild or restart the main app. */
+                if (st->active_cat == DM_SCAT_CACHE) refresh_cache_stats_label(st);
+                if (st->active_cat == DM_SCAT_APPEARANCE) update_contrast_status_label(st);
+                if (st->content_pane) {
+                    InvalidateRect(st->content_pane, NULL, FALSE);
+                    UpdateWindow(st->content_pane);
+                }
+                return 0;
+            }
+            break;
 
         case WM_SIZE:
             if (st) {
@@ -2006,6 +2023,10 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 refresh_dlg_theme_resources(st);
                 RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_UPDATENOW);
             }
+            return 0;
+
+        case WM_DESTROY:
+            KillTimer(hwnd, 0xD350u);
             return 0;
 
         case WM_CLOSE:

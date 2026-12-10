@@ -109,7 +109,8 @@ enum {
     IDM_CTX_DJV_SEQUENCE    = 5507,
     IDM_CTX_MODEL_CUSTOM    = 5508,
     IDM_CTX_MODEL_RESET     = 5509,
-    IDM_CTX_RENDER_SEQUENCE = 5510
+    IDM_CTX_RENDER_SEQUENCE = 5510,
+    IDM_CTX_OPEN_WITH       = 5511
 };
 
 #define DM_WND_CLASS L"DynamicMediaMainWindowClass"
@@ -205,6 +206,10 @@ typedef struct DmAppState {
     DmRect insp_btn_browse;
     DmRect insp_btn_djv;
     DmRect insp_btn_everything;
+    DmRect insp_audio_delay_track_rect;
+    DmRect insp_audio_loop_rect;
+    DmRect insp_audio_play_rect;
+    bool dragging_audio_delay;
 
     /* Gallery Drag/Click State */
     bool card_mouse_down;
@@ -735,6 +740,7 @@ static void rebuild_tree(DmAppState *app) {
     app->tree_count = 0;
 
     append_tree_row(app, 0, true, false, false, false, "Quick Access", NULL);
+    append_tree_row(app, 1, false, false, false, false, "Windows Quick Access", "__WINDOWS_QUICK_ACCESS__");
     append_tree_row(app, 1, false, false, false, true, "Bookmarks Homepage", "__HOME__");
     for (size_t i = 0; i < app->bookmark_count && i < 24; ++i) {
         append_tree_row(
@@ -1594,6 +1600,7 @@ static void cancel_preparation(DmAppState *app) {
 }
 
 static void open_folder(DmAppState *app, const char *folder_path, bool record_history) {
+    bool from_home = app && app->view_mode == DM_VIEW_HOME;
     char norm[DM_MAX_PATH];
     if (!dm_normalize_path(folder_path, norm, sizeof(norm))) {
         return;
@@ -1664,6 +1671,7 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
 
     if (record_history) {
         dm_nav_history_set_limit(&app->nav_history, (size_t)app->settings.history_limit);
+        if (from_home) dm_nav_history_push(&app->nav_history, "__HOME__");
         dm_nav_history_push(&app->nav_history, norm);
     }
     dm_nav_split_breadcrumbs(norm, app->breadcrumbs, DM_NAV_MAX_BREADCRUMBS, &app->breadcrumb_count);
@@ -1856,6 +1864,7 @@ static void host_apply_settings(const DmSettings *new_s, bool persist, void *use
                          app->settings.font_size_pct != new_s->font_size_pct ||
                          app->settings.font_bold_ui != new_s->font_bold_ui);
 
+    int old_audio_hover_delay = app->settings.audio_hover_delay_ms;
     bool old_vcache_enabled = app->settings.video_cache_enabled;
     int32_t old_vcache_fps = app->settings.video_cache_fps;
     int32_t old_vcache_dim = app->settings.video_cache_max_dim_px;
@@ -1871,6 +1880,11 @@ static void host_apply_settings(const DmSettings *new_s, bool persist, void *use
     refresh_theme_and_fonts(app, font_changed);
     if (app->audio_svc) {
         dm_audio_preview_set_volume(app->audio_svc, app->settings.audio_preview_volume_pct);
+        dm_audio_preview_set_loop(app->audio_svc, app->settings.audio_preview_loop);
+    }
+    if (old_audio_hover_delay != app->settings.audio_hover_delay_ms && app->pending_audio_path[0]) {
+        KillTimer(app->hwnd, ID_TIMER_AUDIO_DWELL);
+        SetTimer(app->hwnd, ID_TIMER_AUDIO_DWELL, (UINT)app->settings.audio_hover_delay_ms, NULL);
     }
     dm_nav_history_set_limit(&app->nav_history, (size_t)app->settings.history_limit);
     dm_scheduler_set_limits(&app->scheduler, app->settings.concurrent_jobs, active_mem_budget_bytes(app));
@@ -2136,6 +2150,46 @@ static void trigger_quicklook_selected(DmAppState *app) {
     app->quicklook_prompt_banner = !ok;
     dm_copy_str(app->status_text, sizeof(app->status_text), msg);
     invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+}
+
+static void trigger_open_default_selected(DmAppState *app) {
+    char path[DM_MAX_PATH] = "";
+    DmMediaKind kind = DM_MEDIA_UNKNOWN;
+    if (!get_selected_file_path(app, path, sizeof(path), &kind)) {
+        snprintf(app->status_text, sizeof(app->status_text), "Select a file to open with its Windows default application.");
+        invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+        return;
+    }
+    if (kind == DM_MEDIA_FOLDER) {
+        open_folder(app, path, true);
+        return;
+    }
+    char message[256] = "";
+    dm_shell_open_path_default(path, message, sizeof(message));
+    dm_copy_str(app->status_text, sizeof(app->status_text), message);
+    invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+}
+
+static void open_windows_quick_access(DmAppState *app) {
+    HINSTANCE result = ShellExecuteW(app->hwnd, L"open", L"explorer.exe",
+                                     L"shell:QuickAccess", NULL, SW_SHOWNORMAL);
+    if ((INT_PTR)result <= 32) {
+        result = ShellExecuteW(app->hwnd, L"open", L"explorer.exe",
+                               L"shell:Home", NULL, SW_SHOWNORMAL);
+    }
+    snprintf(app->status_text, sizeof(app->status_text), "%s",
+             (INT_PTR)result > 32 ? "Opened Windows Quick Access in File Explorer."
+                                  : "Windows Quick Access could not be opened.");
+    invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+}
+
+static void navigate_home(DmAppState *app, bool record_history) {
+    if (!app) return;
+    if (record_history && app->view_mode == DM_VIEW_FOLDER && app->active_folder[0]) {
+        dm_nav_history_set_limit(&app->nav_history, (size_t)app->settings.history_limit);
+        dm_nav_history_push(&app->nav_history, "__HOME__");
+    }
+    go_home(app);
 }
 
 static void trigger_browse_location(DmAppState *app) {
@@ -2526,7 +2580,9 @@ static void drop_context_resolve_cb(
                 out_ctx->zone = DM_DROP_ZONE_BOOKMARKS;
                 return;
             }
-            if (!r->is_section && r->full_path[0] && strcmp(r->full_path, "__HOME__") != 0) {
+            if (!r->is_section && r->full_path[0] &&
+                strcmp(r->full_path, "__HOME__") != 0 &&
+                strcmp(r->full_path, "__WINDOWS_QUICK_ACCESS__") != 0) {
                 out_ctx->zone = DM_DROP_ZONE_TREE;
                 out_ctx->dest_is_folder = true;
                 dm_copy_str(out_ctx->dest_folder, sizeof(out_ctx->dest_folder), r->full_path);
@@ -2725,14 +2781,16 @@ static void execute_command(DmAppState *app, DmCommandId cmd, int anchor_x, int 
         case DM_CMD_BACK: {
             char target[DM_MAX_PATH];
             if (dm_nav_history_back(&app->nav_history, target, sizeof(target))) {
-                open_folder(app, target, false);
+                if (strcmp(target, "__HOME__") == 0) go_home(app);
+                else open_folder(app, target, false);
             }
             break;
         }
         case DM_CMD_FORWARD: {
             char target[DM_MAX_PATH];
             if (dm_nav_history_forward(&app->nav_history, target, sizeof(target))) {
-                open_folder(app, target, false);
+                if (strcmp(target, "__HOME__") == 0) go_home(app);
+                else open_folder(app, target, false);
             }
             break;
         }
@@ -2742,13 +2800,13 @@ static void execute_command(DmAppState *app, DmCommandId cmd, int anchor_x, int 
                 if (dm_path_parent(app->active_folder, parent, sizeof(parent))) {
                     open_folder(app, parent, true);
                 } else {
-                    go_home(app);
+                    navigate_home(app, true);
                 }
             }
             break;
         }
         case DM_CMD_HOME:
-            go_home(app);
+            navigate_home(app, true);
             break;
         case DM_CMD_BOOKMARK: {
             if (app->view_mode == DM_VIEW_FOLDER && app->active_folder[0]) {
@@ -3617,12 +3675,65 @@ static void draw_gallery_pane(HDC hdc, DmAppState *app) {
     DeleteObject(clip);
 }
 
+
+static void update_inspector_audio_delay(DmAppState *app, int mouse_x) {
+    if (!app || app->insp_audio_delay_track_rect.right <= app->insp_audio_delay_track_rect.left) return;
+    DmRect track = app->insp_audio_delay_track_rect;
+    double t = (double)(mouse_x - track.left) / (double)(track.right - track.left);
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+    int delay_ms = 100 + (int)(t * 1900.0 + 0.5);
+    if (delay_ms == app->settings.audio_hover_delay_ms) return;
+    app->settings.audio_hover_delay_ms = delay_ms;
+    if (app->pending_audio_path[0]) {
+        KillTimer(app->hwnd, ID_TIMER_AUDIO_DWELL);
+        SetTimer(app->hwnd, ID_TIMER_AUDIO_DWELL, (UINT)delay_ms, NULL);
+    }
+    invalidate_dm_rect(app->hwnd, app->layout.inspector_rect);
+}
+
+static void toggle_inspector_audio_loop(DmAppState *app) {
+    if (!app) return;
+    app->settings.audio_preview_loop = !app->settings.audio_preview_loop;
+    if (app->audio_svc) dm_audio_preview_set_loop(app->audio_svc, app->settings.audio_preview_loop);
+    dm_settings_save_store(&app->settings, db_set_cb, app->db);
+    app->saved_settings.audio_preview_loop = app->settings.audio_preview_loop;
+    invalidate_dm_rect(app->hwnd, app->layout.inspector_rect);
+}
+
+static void toggle_inspector_audio_playback(DmAppState *app) {
+    if (!app || !app->audio_svc) return;
+    char path[DM_MAX_PATH] = "";
+    DmMediaKind kind = DM_MEDIA_UNKNOWN;
+    if (!get_selected_file_path(app, path, sizeof(path), &kind) || kind != DM_MEDIA_AUDIO) return;
+    if (app->audio_status == DM_SPEAKER_PLAYING &&
+        dm_strcasecmp_ascii(app->playing_audio_path, path) == 0) {
+        stop_hover_audio(app, true);
+        app->audio_status = DM_SPEAKER_IDLE;
+        app->playing_audio_path[0] = '\0';
+        snprintf(app->status_text, sizeof(app->status_text), "Audio preview stopped.");
+    } else {
+        stop_hover_audio(app, false);
+        dm_audio_preview_set_volume(app->audio_svc, app->settings.audio_preview_volume_pct);
+        dm_audio_preview_set_loop(app->audio_svc, app->settings.audio_preview_loop);
+        dm_audio_preview_start(app->audio_svc, path, app->settings.audio_preview_volume_pct,
+                               app->settings.audio_stop_fade_ms);
+        snprintf(app->status_text, sizeof(app->status_text), "Playing audio preview%s.",
+                 app->settings.audio_preview_loop ? " · loop enabled" : "");
+    }
+    invalidate_dm_rect(app->hwnd, app->layout.inspector_rect);
+    invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+}
+
 static void draw_inspector_pane(HDC hdc, DmAppState *app) {
     if (!app->layout.inspector_visible) {
         app->insp_btn_quicklook = (DmRect){ 0, 0, 0, 0 };
         app->insp_btn_browse = (DmRect){ 0, 0, 0, 0 };
         app->insp_btn_djv = (DmRect){ 0, 0, 0, 0 };
         app->insp_btn_everything = (DmRect){ 0, 0, 0, 0 };
+        app->insp_audio_delay_track_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_audio_loop_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_audio_play_rect = (DmRect){ 0, 0, 0, 0 };
         return;
     }
     const DmThemePalette *pal = &app->theme_pal;
@@ -3684,6 +3795,71 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
         }
 
         int y = st_rc.bottom + 12;
+        bool show_audio_controls = (ent->kind == DM_MEDIA_AUDIO &&
+                                    (btn_top - y) >= dm_ui_scale_px(126, (int32_t)app->dpi, app->settings.ui_scale_pct));
+        int audio_controls_top = show_audio_controls
+            ? btn_top - dm_ui_scale_px(70, (int32_t)app->dpi, app->settings.ui_scale_pct) - 6
+            : btn_top;
+        if (show_audio_controls) {
+            int sh = dm_ui_scale_px(9, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            int label_h = dm_ui_scale_px(18, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            app->insp_audio_delay_track_rect = (DmRect){ lx, audio_controls_top + label_h + 2, rx, audio_controls_top + label_h + sh + 4 };
+            int control_top = audio_controls_top + dm_ui_scale_px(34, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            int half = (rx - lx - dm_ui_scale_px(6, (int32_t)app->dpi, app->settings.ui_scale_pct)) / 2;
+            int control_h = dm_ui_scale_px(27, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            app->insp_audio_loop_rect = (DmRect){ lx, control_top, lx + half, control_top + control_h };
+            app->insp_audio_play_rect = (DmRect){ lx + half + dm_ui_scale_px(6, (int32_t)app->dpi, app->settings.ui_scale_pct),
+                                                  control_top, rx, control_top + control_h };
+
+            wchar_t delay_label[96];
+            _snwprintf(delay_label, 96, L"Hover preview delay: %d ms", app->settings.audio_hover_delay_ms);
+            SelectObject(hdc, app->font_small);
+            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_secondary));
+            RECT label_rc = { lx, audio_controls_top, rx, audio_controls_top + label_h };
+            DrawTextW(hdc, delay_label, -1, &label_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+            DmRect track = app->insp_audio_delay_track_rect;
+            fill_solid(hdc, track, (COLORREF)dm_rgb_to_colorref(pal->surface_3));
+            int track_w = track.right - track.left;
+            int fill_w = (int)((double)track_w * (app->settings.audio_hover_delay_ms - 100) / 1900.0);
+            if (fill_w < 0) fill_w = 0;
+            if (fill_w > track_w) fill_w = track_w;
+            if (fill_w > 0) {
+                DmRect fill = { track.left, track.top, track.left + fill_w, track.bottom };
+                fill_solid(hdc, fill, (COLORREF)dm_rgb_to_colorref(pal->accent));
+            }
+            int knob_x = track.left + fill_w;
+            DmRect knob = { knob_x - dm_ui_scale_px(5, (int32_t)app->dpi, app->settings.ui_scale_pct),
+                            track.top - dm_ui_scale_px(3, (int32_t)app->dpi, app->settings.ui_scale_pct),
+                            knob_x + dm_ui_scale_px(5, (int32_t)app->dpi, app->settings.ui_scale_pct),
+                            track.bottom + dm_ui_scale_px(3, (int32_t)app->dpi, app->settings.ui_scale_pct) };
+            RECT knob_rc = to_win_rect(knob);
+            HBRUSH kb = CreateSolidBrush(dm_rgb_to_colorref(pal->accent));
+            HGDIOBJ old_brush = SelectObject(hdc, kb);
+            Ellipse(hdc, knob_rc.left, knob_rc.top, knob_rc.right, knob_rc.bottom);
+            SelectObject(hdc, old_brush);
+            DeleteObject(kb);
+
+            DmRect audio_btns[2] = { app->insp_audio_loop_rect, app->insp_audio_play_rect };
+            wchar_t audio_labels[2][40];
+            _snwprintf(audio_labels[0], 40, L"Loop: %ls", app->settings.audio_preview_loop ? L"On" : L"Off");
+            bool playing_this_audio = (app->audio_status == DM_SPEAKER_PLAYING &&
+                                       dm_strcasecmp_ascii(app->playing_audio_path, ent->file_path) == 0);
+            _snwprintf(audio_labels[1], 40, L"%ls", playing_this_audio ? L"Stop Preview" : L"Play Preview");
+            for (int ai = 0; ai < 2; ++ai) {
+                draw_rounded_panel_button(hdc, audio_btns[ai],
+                    (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->accent, ai == 0 && app->settings.audio_preview_loop ? 24 : 8)),
+                    (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->border, 34)));
+                RECT wr = to_win_rect(audio_btns[ai]);
+                SelectObject(hdc, app->font_small);
+                SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
+                DrawTextW(hdc, audio_labels[ai], -1, &wr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+        } else {
+            app->insp_audio_delay_track_rect = (DmRect){ 0, 0, 0, 0 };
+            app->insp_audio_loop_rect = (DmRect){ 0, 0, 0, 0 };
+            app->insp_audio_play_rect = (DmRect){ 0, 0, 0, 0 };
+        }
         wchar_t wname[DM_MAX_NAME], wpath[DM_MAX_PATH], wcodec[64];
         utf8_to_wide(ent->file_name, wname, DM_MAX_NAME);
         utf8_to_wide(ent->file_path, wpath, DM_MAX_PATH);
@@ -3734,7 +3910,7 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
         }
         SelectObject(hdc, app->font_mono);
         SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
-        RECT drc = { lx, y, rx, btn_top - 8 };
+        RECT drc = { lx, y, rx, (show_audio_controls ? audio_controls_top : btn_top) - 8 };
         DrawTextW(hdc, det, -1, &drc, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
 
         int gap = 5;
@@ -3768,6 +3944,9 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
         app->insp_btn_browse = (DmRect){ 0, 0, 0, 0 };
         app->insp_btn_djv = (DmRect){ 0, 0, 0, 0 };
         app->insp_btn_everything = (DmRect){ 0, 0, 0, 0 };
+        app->insp_audio_delay_track_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_audio_loop_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_audio_play_rect = (DmRect){ 0, 0, 0, 0 };
         SelectObject(hdc, app->font_ui);
         SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
         DrawTextW(hdc, L"Select a file or folder", -1, &stage_win, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -4056,7 +4235,7 @@ static void handle_keydown(DmAppState *app, WPARAM vk) {
             DmMediaKind k = DM_MEDIA_UNKNOWN;
             if (get_selected_file_path(app, sel, sizeof(sel), &k)) {
                 if (k == DM_MEDIA_FOLDER) open_folder(app, sel, true);
-                else trigger_quicklook_selected(app);
+                else trigger_open_default_selected(app);
             }
         }
     }
@@ -4064,6 +4243,10 @@ static void handle_keydown(DmAppState *app, WPARAM vk) {
 
 static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     DmAppState *app = (DmAppState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    LRESULT shell_menu_result = 0;
+    if (dm_shell_context_menu_handle_message(msg, wParam, lParam, &shell_menu_result)) {
+        return shell_menu_result;
+    }
 
     switch (msg) {
         case WM_CREATE: {
@@ -4097,6 +4280,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             app->drop_target = dm_dragdrop_register_ex(hwnd, app, drop_context_resolve_cb, drop_feedback_cb, drop_commit_cb);
             return 0;
         }
+
+        case WM_CAPTURECHANGED:
+            if (app) app->dragging_audio_delay = false;
+            break;
 
         case WM_ERASEBKGND:
             return 1;
@@ -4199,6 +4386,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 apply_filter_and_sort(app, NULL);
                 pump_visible_previews(app);
                 invalidate_dm_rect(hwnd, app->layout.gallery_rect);
+                return 0;
+            }
+            if (id == IDM_CTX_OPEN_WITH) {
+                char selected[DM_MAX_PATH] = "";
+                DmMediaKind selected_kind = DM_MEDIA_UNKNOWN;
+                if (get_selected_file_path(app, selected, sizeof(selected), &selected_kind) &&
+                    selected_kind != DM_MEDIA_FOLDER) {
+                    char message[256] = "";
+                    dm_shell_open_with_dialog(hwnd, selected, message, sizeof(message));
+                    dm_copy_str(app->status_text, sizeof(app->status_text), message);
+                    invalidate_dm_rect(hwnd, app->layout.status_bar_rect);
+                }
                 return 0;
             }
             if (id == IDM_CTX_QUICKLOOK) {
@@ -4697,6 +4896,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             int mx = GET_X_LPARAM(lParam);
             int my = GET_Y_LPARAM(lParam);
 
+            if (app->dragging_audio_delay) {
+                update_inspector_audio_delay(app, mx);
+                return 0;
+            }
             if (app->card_mouse_down && app->view_mode == DM_VIEW_FOLDER) {
                 int tx = GetSystemMetrics(SM_CXDRAG);
                 int ty = GetSystemMetrics(SM_CYDRAG);
@@ -4782,6 +4985,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
         case WM_LBUTTONUP: {
             if (!app) break;
+            if (app->dragging_audio_delay) {
+                app->dragging_audio_delay = false;
+                ReleaseCapture();
+                dm_settings_save_store(&app->settings, db_set_cb, app->db);
+                app->saved_settings.audio_hover_delay_ms = app->settings.audio_hover_delay_ms;
+                invalidate_dm_rect(hwnd, app->layout.inspector_rect);
+                return 0;
+            }
             if (app->dragging_nav_split || app->dragging_insp_split) {
                 app->dragging_nav_split = false;
                 app->dragging_insp_split = false;
@@ -4876,58 +5087,75 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                         already_sel = app->entries[app->visible_indices[ci]].selected;
                     }
                     LeaveCriticalSection(&app->media_lock);
-                    if (!already_sel) {
-                        select_visible_index(app, ci);
-                    }
+                    if (!already_sel) select_visible_index(app, ci);
                 }
-                char sel_path[DM_MAX_PATH] = "";
-                DmMediaKind k = DM_MEDIA_UNKNOWN;
-                bool has_sel = get_selected_file_path(app, sel_path, sizeof(sel_path), &k);
-                HMENU m = CreatePopupMenu();
-                if (has_sel && k != DM_MEDIA_FOLDER) {
-                    AppendMenuW(m, MF_STRING, IDM_CTX_QUICKLOOK, L"QuickLook (Space)");
-                    if (dm_is_animatable_kind(k)) {
-                        AppendMenuW(m, MF_STRING, IDM_CTX_TOGGLE_PAUSE, L"Play / Pause Preview");
-                        AppendMenuW(m, MF_STRING, IDM_CTX_CYCLE_LOOP, L"Cycle Loop Mode");
+
+                char selected_path[DM_MAX_PATH] = "";
+                DmMediaKind selected_kind = DM_MEDIA_UNKNOWN;
+                bool has_selection = get_selected_file_path(app, selected_path, sizeof(selected_path), &selected_kind);
+                HMENU app_menu = CreatePopupMenu();
+                if (!app_menu) return 0;
+
+                if (has_selection && selected_kind != DM_MEDIA_FOLDER) {
+                    AppendMenuW(app_menu, MF_STRING, IDM_CTX_QUICKLOOK, L"QuickLook Preview  (Space)");
+                    AppendMenuW(app_menu, MF_STRING, IDM_CTX_OPEN_WITH, L"Open with\u2026");
+                    if (dm_is_animatable_kind(selected_kind)) {
+                        AppendMenuW(app_menu, MF_STRING, IDM_CTX_TOGGLE_PAUSE, L"Play / Pause Preview");
+                        AppendMenuW(app_menu, MF_STRING, IDM_CTX_CYCLE_LOOP, L"Cycle Loop Mode");
                     }
-                    AppendMenuW(m, MF_STRING, IDM_CTX_DJV, L"Open in DJV");
-                    DmImageSequenceInfo seq_chk;
-                    memset(&seq_chk, 0, sizeof(seq_chk));
-                    bool model_ovr = false;
+                    AppendMenuW(app_menu, MF_STRING, IDM_CTX_DJV, L"Open in DJV");
+                    DmImageSequenceInfo sequence_info;
+                    memset(&sequence_info, 0, sizeof(sequence_info));
+                    bool has_model_override = false;
                     EnterCriticalSection(&app->media_lock);
                     if (app->selected_vis_index >= 0 && (size_t)app->selected_vis_index < app->visible_count) {
-                        size_t sidx = app->visible_indices[app->selected_vis_index];
-                        dm_djv_detect_image_sequence(app->entries, app->entry_count, sidx, &seq_chk);
-                        model_ovr = app->entries[sidx].custom_thumb_override;
+                        size_t entry_index = app->visible_indices[app->selected_vis_index];
+                        dm_djv_detect_image_sequence(app->entries, app->entry_count, entry_index, &sequence_info);
+                        has_model_override = app->entries[entry_index].custom_thumb_override;
                     }
                     LeaveCriticalSection(&app->media_lock);
-                    if (seq_chk.is_sequence) {
-                        AppendMenuW(m, MF_STRING, IDM_CTX_DJV_SEQUENCE, L"Open Image Sequence in DJV...");
+                    if (sequence_info.is_sequence) {
+                        AppendMenuW(app_menu, MF_STRING, IDM_CTX_DJV_SEQUENCE, L"Open Image Sequence in DJV\u2026");
                     }
-                    DmSeqPlan seq_plan;
-                    if (build_sequence_plan_from_gallery(app, &seq_plan)) {
-                        AppendMenuW(m, MF_STRING, IDM_CTX_RENDER_SEQUENCE, L"Render Image Sequence to Video...");
-                        dm_seq_plan_free(&seq_plan);
+                    DmSeqPlan sequence_plan;
+                    if (build_sequence_plan_from_gallery(app, &sequence_plan)) {
+                        AppendMenuW(app_menu, MF_STRING, IDM_CTX_RENDER_SEQUENCE, L"Render Image Sequence to Video\u2026");
+                        dm_seq_plan_free(&sequence_plan);
                     }
-                    if (k == DM_MEDIA_MODEL) {
-                        AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-                        AppendMenuW(m, MF_STRING, IDM_CTX_MODEL_CUSTOM, L"Set Custom Thumbnail...");
-                        if (model_ovr) {
-                            AppendMenuW(m, MF_STRING, IDM_CTX_MODEL_RESET, L"Reset to Generated Thumbnail");
+                    if (selected_kind == DM_MEDIA_MODEL) {
+                        AppendMenuW(app_menu, MF_SEPARATOR, 0, NULL);
+                        AppendMenuW(app_menu, MF_STRING, IDM_CTX_MODEL_CUSTOM, L"Set Custom Thumbnail\u2026");
+                        if (has_model_override) {
+                            AppendMenuW(app_menu, MF_STRING, IDM_CTX_MODEL_RESET, L"Reset to Generated Thumbnail");
                         }
                     }
-                    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
-                } else if (has_sel && k == DM_MEDIA_FOLDER) {
-                    AppendMenuW(m, MF_STRING, IDM_CTX_BOOKMARK_DIR,
-                                is_folder_bookmarked(app, sel_path) ? L"Unpin Folder Bookmark" : L"Pin Folder to Bookmarks");
-                    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+                } else if (has_selection && selected_kind == DM_MEDIA_FOLDER) {
+                    AppendMenuW(app_menu, MF_STRING, IDM_CTX_BOOKMARK_DIR,
+                                is_folder_bookmarked(app, selected_path) ? L"Unpin Folder Bookmark" : L"Pin Folder to Bookmarks");
                 }
-                AppendMenuW(m, MF_STRING, IDM_CTX_REVEAL_EXP, L"Show in File Explorer");
-                AppendMenuW(m, MF_STRING, IDM_CTX_EVERYTHING, L"Search Folder in Everything...");
-                POINT pt = { mx, my };
-                ClientToScreen(hwnd, &pt);
-                TrackPopupMenu(m, TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, 0, hwnd, NULL);
-                DestroyMenu(m);
+                if (has_selection) {
+                    AppendMenuW(app_menu, MF_SEPARATOR, 0, NULL);
+                    AppendMenuW(app_menu, MF_STRING, IDM_CTX_REVEAL_EXP, L"Show in File Explorer");
+                    AppendMenuW(app_menu, MF_STRING, IDM_CTX_EVERYTHING, L"Search Folder in Everything\u2026");
+                }
+
+                POINT screen_point = { mx, my };
+                ClientToScreen(hwnd, &screen_point);
+                UINT selected_command = 0;
+                char menu_status[256] = "";
+                bool shell_menu_shown = has_selection &&
+                    dm_shell_show_native_context_menu(hwnd, selected_path, screen_point,
+                                                      app_menu, &selected_command,
+                                                      menu_status, sizeof(menu_status));
+                if (shell_menu_shown) {
+                    if (selected_command) {
+                        SendMessageW(hwnd, WM_COMMAND, MAKEWPARAM(selected_command, 0), 0);
+                    }
+                } else {
+                    TrackPopupMenu(app_menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
+                                   screen_point.x, screen_point.y, 0, hwnd, NULL);
+                    DestroyMenu(app_menu);
+                }
                 return 0;
             }
             break;
@@ -4938,6 +5166,22 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             SetFocus(hwnd);
             int mx = GET_X_LPARAM(lParam);
             int my = GET_Y_LPARAM(lParam);
+
+            if (app->dragging_audio_delay) return 0;
+            if (dm_ui_rect_contains(app->insp_audio_loop_rect, mx, my)) {
+                toggle_inspector_audio_loop(app);
+                return 0;
+            }
+            if (dm_ui_rect_contains(app->insp_audio_play_rect, mx, my)) {
+                toggle_inspector_audio_playback(app);
+                return 0;
+            }
+            if (dm_ui_rect_contains(app->insp_audio_delay_track_rect, mx, my)) {
+                app->dragging_audio_delay = true;
+                SetCapture(hwnd);
+                update_inspector_audio_delay(app, mx);
+                return 0;
+            }
 
             if (app->quicklook_prompt_banner && dm_ui_rect_contains(app->layout.status_bar_rect, mx, my) &&
                 mx >= app->layout.client_w - 170) {
@@ -5060,8 +5304,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                             toggle_path_expanded(app, r.full_path);
                             rebuild_tree(app);
                             invalidate_dm_rect(hwnd, app->layout.nav_rect);
+                        } else if (strcmp(r.full_path, "__WINDOWS_QUICK_ACCESS__") == 0) {
+                            open_windows_quick_access(app);
                         } else if (strcmp(r.full_path, "__HOME__") == 0) {
-                            go_home(app);
+                            navigate_home(app, true);
                         } else {
                             open_folder(app, r.full_path, true);
                         }
@@ -5179,7 +5425,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     if (k == DM_MEDIA_FOLDER) {
                         open_folder(app, sel, true);
                     } else {
-                        trigger_quicklook_selected(app);
+                        trigger_open_default_selected(app);
                     }
                 }
             }
@@ -5377,6 +5623,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 
     dm_still_cache_init(&app->still_cache);
     app->audio_svc = dm_audio_preview_create();
+    dm_audio_preview_set_loop(app->audio_svc, app->settings.audio_preview_loop);
     dm_nav_history_init(&app->nav_history, (size_t)app->settings.history_limit);
     dm_scheduler_init(&app->scheduler, app->settings.concurrent_jobs, active_mem_budget_bytes(app));
 

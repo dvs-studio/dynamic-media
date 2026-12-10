@@ -1,3 +1,15 @@
+## 2026-12-10 — Native open behaviour, Shell menu, audio Inspector, navigation and geometry fallback
+
+- Changed gallery double-click and Enter to open through Windows' default file association; Space remains the generic QuickLook/Bridge path handoff.
+- Added Windows Shell `IContextMenu` composition with a Dynamic Media submenu and an explicit Open with dialog.
+- Added Inspector audio hover-delay, loop and manual Play/Stop controls. Added persisted `audio.preview_loop` setting and FFmpeg/WASAPI end-of-stream looping.
+- Included the internal Quick Access home in navigation history and added a Windows Explorer Quick Access launcher.
+- Added geometry-only binary/ASCII STL and ASCII PLY thumbnail parsing; the GLB/glTF, FBX and OBJ geometry paths continue to use neutral shading without requiring texture data.
+- Added CTest fixtures for the new geometry formats, plus history and audio-loop setting regression checks.
+- Added settings-dialog-local dynamic status refresh.
+- Documented FTP as an AI Studio-owned feature and added a credential-safe cached-preview handoff contract. No FTP client or remote-streaming implementation is added to Dynamic Media.
+
+
 ## 2026-12-01 — Category navigation palette correction
 
 - Category navigation rows now darken the unselected panel surface slightly and derive their subtle edge from the RGB palette value (not a Win32 BGR `COLORREF`). The selected row continues to use the accent, and both states honour the selected text-colour mode.

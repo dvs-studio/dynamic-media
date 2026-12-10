@@ -34,7 +34,7 @@ bool dm_model_read_png_bgra(
     int32_t *out_h
 );
 
-/* Parses GLB/glTF/FBX/OBJ and CPU-rasterizes a deterministic studio 3/4 thumbnail in straight-alpha BGRA. */
+/* Parses GLB/glTF/FBX/OBJ/binary+ASCII STL/ASCII PLY and CPU-rasterizes a geometry-only studio thumbnail. Texture maps are optional; missing material/texture data uses the neutral studio material. */
 bool dm_model_parse_and_render(
     const char *model_path,
     int32_t size_px,

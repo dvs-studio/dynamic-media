@@ -42,6 +42,7 @@ struct DmAudioPreviewService {
     volatile LONG shutdown_requested;
     volatile LONG fade_requested;
     volatile LONG volume_pct;
+    volatile LONG loop_enabled;
 
     uint64_t token;
     char requested_path[DM_MAX_PATH];
@@ -341,6 +342,21 @@ static void dm_audio_play_job(DmAudioPreviewService *svc, const char *path, uint
         }
 
         if (eof && ring_count == 0 && padding == 0) {
+            bool loop_enabled = (InterlockedCompareExchange(&svc->loop_enabled, 0, 0) != 0);
+            if (loop_enabled && !svc->stop_requested && !svc->shutdown_requested &&
+                svc->token == my_token) {
+                int64_t seek_ts = fmt->streams[aidx]->start_time;
+                if (seek_ts == AV_NOPTS_VALUE) seek_ts = 0;
+                if (av_seek_frame(fmt, aidx, seek_ts, AVSEEK_FLAG_BACKWARD) >= 0) {
+                    avcodec_flush_buffers(dec);
+                    avformat_flush(fmt);
+                    swr_close(swr);
+                    if (swr_init(swr) >= 0) {
+                        eof = false;
+                        continue;
+                    }
+                }
+            }
             break;
         }
         Sleep(12);
@@ -487,7 +503,12 @@ void dm_audio_preview_set_volume(DmAudioPreviewService *svc, int volume_pct) {
     }
     if (volume_pct < 0) volume_pct = 0;
     if (volume_pct > 100) volume_pct = 100;
-    svc->volume_pct = volume_pct;
+    InterlockedExchange(&svc->volume_pct, volume_pct);
+}
+
+void dm_audio_preview_set_loop(DmAudioPreviewService *svc, bool enabled) {
+    if (!svc) return;
+    InterlockedExchange(&svc->loop_enabled, enabled ? 1 : 0);
 }
 
 void dm_audio_preview_shutdown(DmAudioPreviewService *svc) {
@@ -540,6 +561,7 @@ DmAudioSpeakerStatus dm_audio_preview_get_status(
 struct DmAudioPreviewService {
     uint64_t token;
     int volume_pct;
+    bool loop_enabled;
     char active_path[DM_MAX_PATH];
     DmAudioSpeakerStatus status;
 };
@@ -580,6 +602,10 @@ void dm_audio_preview_stop(DmAudioPreviewService *svc, bool fade_out) {
 
 void dm_audio_preview_set_volume(DmAudioPreviewService *svc, int volume_pct) {
     if (svc) svc->volume_pct = volume_pct;
+}
+
+void dm_audio_preview_set_loop(DmAudioPreviewService *svc, bool enabled) {
+    if (svc) svc->loop_enabled = enabled;
 }
 
 void dm_audio_preview_shutdown(DmAudioPreviewService *svc) {

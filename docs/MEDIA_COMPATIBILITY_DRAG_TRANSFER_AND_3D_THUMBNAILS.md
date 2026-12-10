@@ -1,3 +1,16 @@
+## Implementation update — 2026-12-10
+
+The native media-open and geometry-thumbnail work now includes these implemented paths:
+
+- Double-click/Enter use Windows default file associations. Space sends the selected file path to QuickLook/Bridge for any non-folder file.
+- The gallery right-click menu is composed with the Windows Shell `IContextMenu`, preserving native shell actions while adding Dynamic Media-specific actions.
+- Existing GLB/glTF, FBX and OBJ parsers already extract mesh triangles without requiring texture decoding. Missing material/image data therefore does not block the geometry thumbnail.
+- Binary STL, ASCII STL and ASCII PLY now feed the same deterministic geometry rasterizer using neutral studio material values. Binary PLY, COLLADA, 3DS and other formats remain outside the direct parser until implemented.
+- Geometry regression fixtures are included in `test_model_geometry`.
+
+QuickLook is an external application handoff, not an internal universal decoder. The app now sends a generic full path; actual format support depends on the QuickLook/Bridge plugins installed on Windows.
+
+
 
 # DM-DESKTOP — Final Media Compatibility and Preview Completion Specification
 

@@ -1,3 +1,24 @@
+## Native interaction and preview update — 2026-12-10
+
+The following requested fixes are now implemented in the native source change and await the corresponding Windows CI result:
+
+| Area | Implementation |
+|---|---|
+| Double-click / Enter | Open with Windows default file association; folder navigation remains in-app |
+| Spacebar QuickLook | Generic selected-file path handoff for non-folder media, not a video-kind-only dispatch |
+| Right-click | Windows Shell `IContextMenu` plus app-specific submenu and Open with dialog |
+| Audio Inspector | Hover delay slider, persistent loop toggle, manual Play/Stop; immediately applied and saved |
+| Navigator | Internal Quick Access destination is recorded in Back/Forward history; Windows Quick Access Explorer launcher |
+| Model thumbnails | Geometry-only GLB/glTF, FBX, OBJ, binary/ASCII STL and ASCII PLY |
+| Settings dialog | Panel-local periodic refresh for dynamic status labels, without application reload |
+
+QuickLook itself still depends on the installed QuickLook/Bridge version and plugins for the actual file-format renderer. Dynamic Media now sends the selected path generically; it does not claim to decode formats that the external preview handler does not support.
+
+The model thumbnail path uses neutral material shading when textures or material data are absent. STL and ASCII PLY use the same deterministic CPU rasterizer as the existing glTF/FBX paths. Binary PLY and other unlisted formats are not claimed as supported by this parser.
+
+FTP is not part of this implementation. AI Studio owns FTP networking, credentials, streaming, cache baking and Windows Explorer/client exchange. The proposed boundary is defined in `docs/AI_STUDIO_FTP_INTEGRATION_CONTRACT.md`.
+
+
 # Implementation Status and Recommendations — Dynamic Media
 
 **Audit date:** 2026-11-29  

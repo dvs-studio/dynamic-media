@@ -1,3 +1,10 @@
+## New native regression target — 2026-12-10
+
+The CTest suite now includes `test_model_geometry`, which creates local geometry-only fixtures and exercises binary STL, ASCII STL and ASCII PLY through the production model-thumbnail parser. Existing settings and navigation tests also include audio-loop persistence and the synthetic Quick Access history destination.
+
+The Windows build remains MSVC x64 + Ninja + vcpkg. The source change must pass the existing Windows Actions workflow (including CTest, install, package verification and artifact upload) before being treated as build-verified.
+
+
 # Build and Release Guide — Dynamic Media (Windows x64)
 
 ## Selected Windows CI build strategy

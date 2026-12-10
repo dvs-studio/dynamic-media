@@ -573,12 +573,14 @@ int main(void) {
     MockStore adv_store;
     memset(&adv_store, 0, sizeof(adv_store));
     adv_store.pairs[adv_store.count++] = (MockKvPair){ "audio.hover_delay_ms", "1500" };
+    adv_store.pairs[adv_store.count++] = (MockKvPair){ "audio.preview_loop", "1" };
     adv_store.pairs[adv_store.count++] = (MockKvPair){ "video.cache_preset", "economy" };
     adv_store.pairs[adv_store.count++] = (MockKvPair){ "navigation.show_other_files", "1" };
     adv_store.pairs[adv_store.count++] = (MockKvPair){ "models.thumb_size_px", "768" };
     adv_store.pairs[adv_store.count++] = (MockKvPair){ "integrations.djv_sequence_fps", "60" };
     DM_CHECK(dm_settings_load_all(&s, NULL, mock_get_fn, &adv_store));
     DM_CHECK(s.audio_hover_delay_ms == 300); /* legacy 1500ms migrated cleanly to 300ms */
+    DM_CHECK(s.audio_preview_loop == true);
     DM_CHECK(s.video_cache_preset == DM_VCACHE_ECONOMY);
     DM_CHECK(s.show_other_files == true);
     DM_CHECK(s.models_thumb_size_px == 768);

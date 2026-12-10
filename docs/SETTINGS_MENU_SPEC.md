@@ -1,3 +1,10 @@
+## Audio loop and settings-panel refresh — 2026-12-10
+
+- Gallery & Playback now includes `Loop audio preview until hover ends or playback is stopped`, persisted as `audio.preview_loop`.
+- The selected-audio Inspector exposes the same loop setting and applies it live to the audio preview service.
+- A settings-window-owned 1.5-second timer refreshes dynamic cache and appearance status labels on the active settings page. It invalidates only the settings content pane and does not rebuild the dialog or reload the main application. The timer is stopped when the settings window is destroyed.
+
+
 # Dynamic Media — Complete Native Settings Menu Specification
 
 **Purpose:** Detailed design contract for the Settings interface in the native Windows desktop application.
