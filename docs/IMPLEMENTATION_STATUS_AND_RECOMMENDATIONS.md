@@ -373,3 +373,14 @@ The latest source revision tested by Windows CI is `88ba12bd7fb47e1606369804f2d1
 ## Latest verified Windows CI — Run #78 (2026-12-03)
 
 Windows x64 CI is green for [Run #78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349), commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e). The native application compiled and linked; all **5/5** CTest suites passed; installation, runtime dependency checks, executable self-check, packaged documentation/defaults verification, portable ZIP creation and artifact upload passed. This supersedes the pending/failed Run #68 diagnosis and its intermediate Run #69/#76 test failures. The corresponding source and test repairs are committed to `main`. Manual desktop UI, DPI, display, Explorer integration and real-media acceptance remain outstanding and should be checked on a Windows machine. Details and artifact names are in `docs/BUILD_DIAGNOSTICS.md`.
+
+
+## AI Studio handoff — 2026-12-11: native theme, 3D preview and Settings repaint
+
+A new source-audited task handoff is available at [AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md](AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md). It is the current implementation brief for three outstanding issues:
+
+1. **Windows title-bar theme matching:** current theme code sets immersive dark mode and system backdrop but does not set DWM caption, caption-text and border colours from the app palette. Windows 11 supports per-window DWM colour attributes; arbitrary matching on Windows 10 requires a custom non-client frame or a documented fallback.
+2. **Reliable geometry-only model thumbnails:** current GLB/glTF parser accepts TRIANGLES only and depends on readable geometry buffers. Khronos glTF also permits triangle strips/fans and compressed mesh extensions. The existing neutral geometry renderer is already independent of texture decoding, but unsupported topology/compression and incomplete fallback handling can still leave a valid-looking asset without a preview. Required outcome is mesh silhouette/shape for identification, not full PBR. Lines/points/bounds should be fallback levels where usable geometry data exists.
+3. **Settings automatic repaint:** the 1500 ms Settings timer exists, but its timer handler refreshes only selected status labels and invalidates the content pane. It does not explicitly invalidate and immediately repaint all affected descendant controls. This matches the reported stale text-colour symptom; use a shared descendant invalidation/repaint helper on timer/status and theme-change paths.
+
+**Status:** documentation and AI Studio task definition only. No native code fix, Windows CI run or manual desktop verification is claimed for these three issues. Follow the ordered workflow and acceptance criteria in the handoff before updating feature status.
