@@ -1,3 +1,23 @@
+# Final Dynamic Media closeout scope — 2026-12-11
+
+The authoritative implementation sequence is [AI_STUDIO_FINAL_EXECUTION_PLAN.md](AI_STUDIO_FINAL_EXECUTION_PLAN.md). It consolidates the two detailed handoffs and is the active AI Studio coding contract.
+
+**Open work packages (specified, not source-complete):**
+- WP1: Windows 11 DWM titlebar/caption-text/border palette matching across all app-owned top-level windows; verified Windows 10 fallback decision.
+- WP2: reliable geometry-first model thumbnail baking, topology support, shape fallbacks, diagnostics, cache and cancellation behavior.
+- WP3: Inspector Built-in | Blender thumbnail renderer toggle and optional real Windows Shell thumbnail source.
+- WP4: static 3DS/3MF/DAE via Assimp C API; USD/USDZ via optional Blender importer; BVH skeleton reference thumbnail.
+- WP5: FBX/BVH/GLB skeleton/action metadata, static bones thumbnails, explicit animation opt-in and action thumbnails.
+- WP6: Bone Presenter and optional fullscreen FBX/BVH Three.js/WebView2 inspection; GLB full model remains Open With.
+- WP7: immediate Settings descendant repaint after theme/font changes.
+- WP8: full Windows CI, manual Windows 10/11 acceptance, packaging, artifact verification and documentation closeout.
+
+**Baseline:** the prior native interaction batch is Windows-CI-verified by run [#48714096519](https://github.com/dvs-studio/dynamic-media/actions/runs/48714096519), commit `ff18baef1814eaabdca2f463538432005b6452be`, including MSVC build, CTest 6/6 and packaging/upload checks. That result does not verify the open WP1–WP8 work. The new research/plan documents are documentation only.
+
+**Current status:** WP1–WP8 remain specified / awaiting implementation and relevant tests unless a later source commit and evidence are recorded below. Do not infer completion from the handoff. FTP remains a separate task. Do not begin Seamless-Cam until Dynamic Media meets the final plan's release gates; keep repositories separate.
+
+---
+
 ## Windows follow-up correction — 2026-12-11
 
 The 2026-12-10 implementation was present in the native source, but its first full Windows CI run exposed a settings-store omission: `audio.preview_loop` was handled by the key parser and save routine but was absent from the persisted-key iteration list. The loop value therefore did not reload. The key is now included in that list, and the existing CTest fixture which loads the value `1` now exercises the corrected path.
