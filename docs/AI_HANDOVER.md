@@ -1,17 +1,28 @@
-## Active AI Studio handoff — 2026-12-11
+## Final AI Studio execution handoff — Dynamic Media closeout
 
-Three follow-up native Windows tasks are specified for AI Studio in [AI Studio Theme, Model Preview & Settings Refresh Handoff](AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md):
+The authoritative coding and release contract is [AI_STUDIO_FINAL_EXECUTION_PLAN.md](AI_STUDIO_FINAL_EXECUTION_PLAN.md). It consolidates all outstanding Dynamic Media work into ordered work packages and release gates. Read it before making further changes.
 
-- **Windows title bar and border:** mirror Dynamic Media's selected palette into each app-owned Windows title bar, caption text and border. Use documented DWM caption/border/text attributes on Windows 11 22000+; decide between a fully tested custom non-client frame and a clearly documented native-frame fallback on Windows 10. Do not alter global Windows colours.
-- **3D thumbnails:** diagnose why some otherwise valid GLB/glTF and related models produce no thumbnail. Decouple geometry from textures/materials; show a neutral mesh preview, then wire/point/bounds shape fallback where possible. Keep file selection and immediate rename usable.
-- **Settings repaint:** fix stale transparent child text after font/palette changes. The Settings dialogue must repaint descendants immediately without scroll/hover/click/resize; retain its timer only for dynamic status labels.
+Detailed technical references:
+- [AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md](AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md) — Windows titlebar/caption/border theme, geometry-first thumbnail reliability, Settings immediate repaint.
+- [AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md](AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md) — 3DS/3MF/DAE/USD/USDZ/BVH, Assimp/Blender/Shell strategy, skeleton thumbnails, FBX/BVH/GLB animation, Bone Presenter and optional fullscreen preview.
 
-This is an **AI Studio implementation handoff**, not a claim that the three fixes are implemented. FTP remains outside this task. Read the linked handoff and current source before coding.
+### Remaining implementation sequence
 
-## Active AI Studio extension — expanded 3D formats and bone animation
+1. Establish a clean baseline, regression fixtures and current Windows CI status.
+2. Implement Windows 11 DWM palette matching for every app-owned top-level window; choose and validate Windows 10 custom-frame or native-frame fallback.
+3. Finish reliable geometry-first background thumbnail baking, topology handling, diagnostics, cache/cancellation and override preservation.
+4. Add the Inspector Built-in | Blender renderer toggle; probe Windows Shell only as an optional real-thumbnail source.
+5. Add Assimp-backed 3DS/3MF/DAE static geometry and Blender-backed USD/USDZ thumbnails; document exact importer limitations.
+6. Add FBX/BVH/GLB skeleton and action metadata, bones-only static thumbnails and explicit animation opt-in/action selection.
+7. Add simple Bone Presenter and optional Three.js/WebView2 fullscreen FBX/BVH preview; GLB full model remains Open With.
+8. Fix immediate Settings descendant repaint after theme/font changes.
+9. Pass full Windows CI, real Windows 10/11 acceptance, install/runtime/package checks and final artifact upload; synchronize all docs.
 
-The researched recommendation for additional model formats and animation inspection is in [AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md](AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md). It separates lightweight cached geometry thumbnails from an opt-in bones-only/animation Presenter and a separate fullscreen FBX/BVH viewer. It recommends Assimp's C API for 3DS/3MF/DAE, Blender as an optional USD/USDZ route, and Three.js in an optional WebView2 helper for interactive inspection; GLB full preview remains a Windows Open With handoff. This is documentation/research only: these formats, bone detection, animation UI and viewer are not yet implemented.
+**Project boundary:** Do not begin Seamless-Cam while Dynamic Media has open work-package or release gates. Once Dynamic Media is release-verified, stop in this repository and wait for the user's separate Seamless-Cam instruction. Do not cross-edit or combine the two repositories.
 
+**FTP boundary:** FTP networking remains separately assigned and is not part of this closeout plan. Follow `docs/AI_STUDIO_FTP_INTEGRATION_CONTRACT.md`; do not embed credentials in URIs, command lines, logs or cache metadata.
+
+**Status:** this is a consolidated coding handoff, not evidence that the remaining features are implemented. Consult the implementation-status document and actual source/CI evidence before changing any item to complete.
 
 ## Active native engineering update — 2026-12-10
 
