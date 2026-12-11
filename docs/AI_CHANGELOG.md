@@ -316,3 +316,12 @@ Run [#78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349),
 - Defined the normal-render-then-geometry-fallback order, with wire/point/bounds fallback when triangle construction fails but positions remain readable.
 - Audited current direct parser dispatch: GLB, glTF, FBX, OBJ, binary/ASCII STL, and ASCII PLY. Binary PLY and other listed CAD/scene formats are not direct-native support today. Optional configured Blender import fallback covers GLB/glTF/FBX/OBJ only.
 - Explicitly recorded that the current native renderer itself is geometry-only (not full textured/PBR), while Blender is optional and disabled unless configured. This is a source-status distinction, not a claim that full appearance rendering is already available.
+
+
+## 2026-12-11 — Expanded 3D format and bone-animation research handoff
+
+- Added [AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md](AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md) with source-audited current support and format-specific recommendations for 3DS, 3MF, DAE, USD, USDZ and BVH.
+- Recommended Assimp's C API as a possible strict-C17 adapter for static 3DS/3MF/DAE geometry; keep USD/USDZ on an optional Blender path initially because Assimp's USD importer is experimental and Blender 5 removed the core COLLADA importer.
+- Specified an Inspector Built-in/Blender renderer toggle, with Windows Shell thumbnail retrieval treated as an independent optional installed-provider path.
+- Defined separate static mesh/rest-skeleton thumbnails, explicit animation enablement, action selection, simple Bone Presenter, and an optional Three.js/WebView2 fullscreen FBX/BVH preview. GLB full preview remains Open With.
+- **Documentation/research only:** no parser, dependency, native UI, animation playback or viewer implementation is claimed; no CI was run for this docs-only update.
