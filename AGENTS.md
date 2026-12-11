@@ -22,15 +22,16 @@ Read the documents relevant to the task before editing:
 
 Inspect the actual source, CMake configuration, manifest, and workflow for the affected subsystem. Do not treat documentation as proof that a feature or build has been verified.
 
-## Active AI Studio task — theme chrome, model thumbnails and Settings repaint
+## Final AI Studio execution contract — Dynamic Media closeout
 
-When working on the three open native UI tasks, use docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md as the implementation contract. Keep the work in three independently testable changesets:
+The authoritative combined implementation order and release gate is `docs/AI_STUDIO_FINAL_EXECUTION_PLAN.md`. Read it together with the two detailed technical handoffs:
+- `docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md`
+- `docs/AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md`
 
-1. **Windows shell theme mirroring:** Windows 11 DWM caption/border/text colours first; apply to every Dynamic Media top-level HWND. Decide and document whether Windows 10 uses a carefully tested custom non-client frame or an honest native-frame fallback. Never change global Windows personalization settings.
-2. **3D file identification thumbnails:** geometry first, appearance optional. A missing texture/material must not hide a valid mesh. Add topology and format coverage only with fixtures; provide line/point/bounds fallback when vertex positions are available. Preserve immediate file selection/rename and custom thumbnail overrides.
-3. **Settings repaint:** make the Settings dialogue repaint affected descendant controls immediately after palette/font changes; scrolling, hovering, clicking or resizing must not be required. Keep periodic status refresh separate from palette-change repaint.
+The final plan covers baseline/fixtures; Windows titlebar/caption/border palette matching; reliable geometry-first cached thumbnails; the Inspector's Built-in | Blender selector and optional Windows Shell thumbnails; 3DS/3MF/DAE/USD/USDZ/BVH support; FBX/BVH/GLB skeleton/action detection and opt-in playback; Bone Presenter; optional FBX/BVH Three.js/WebView2 fullscreen preview; immediate Settings descendant repaint; Windows CI, manual acceptance and release packaging.
 
-Do not fold FTP transport into these tasks; it remains separately assigned. Do not mark the tasks complete based on documentation or CTest alone: record Windows CI and manual Windows 10/11 acceptance independently.
+**Do not move to Seamless-Cam until Dynamic Media meets every required closeout gate in the final plan.** Do not edit or mix the separate `dvs-studio/seamless-cam` repository while working here. FTP remains outside this scope and follows `docs/AI_STUDIO_FTP_INTEGRATION_CONTRACT.md`.
+
 
 ## Architecture boundaries
 
