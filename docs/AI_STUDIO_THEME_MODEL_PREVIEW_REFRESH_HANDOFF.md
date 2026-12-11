@@ -41,6 +41,35 @@ Use `dm_rgb_to_colorref()` / `dm_rgb_to_colorref`-equivalent conversion consiste
 
 **Windows 10:** arbitrary per-window DWM caption colours are not available through these Windows 11 attributes. Dark-mode frame hinting is not the same as arbitrary theme matching. If exact title-bar matching is required on Windows 10, evaluate a custom non-client/title-bar implementation using `WM_NCCALCSIZE`, `WM_NCPAINT`, `WM_NCACTIVATE`, `WM_NCHITTEST` and `WM_GETMINMAXINFO`, or provide a clearly documented native-frame fallback. A custom frame must preserve resize borders, caption buttons, system menu/Alt+Space, keyboard navigation, accessibility, Snap Layout hover affordance, DPI changes and maximized-window work-area behaviour. Do not implement a custom frame casually.
 
+### Windows shell integration options and recommended decision
+
+The requested scope is per-application window chrome, not changing Windows' global accent colour or taskbar/system theme.
+
+| Option | Windows support | Result | Recommendation |
+|---|---|---|---|
+| A. Native DWM caption attributes | Windows 11 Build 22000+ | OS-drawn title bar, caption text and border use the selected app palette | **Preferred**: exact solid colour match while preserving native caption buttons, resize, Snap Layout and accessibility |
+| B. Custom non-client frame | Windows 10 and 11 | App draws its own caption/title area and border using the same palette tokens | Use only if exact matching is mandatory on Windows 10; high maintenance and accessibility/input risk |
+| C. Native frame fallback | All supported Windows versions | Keep OS caption colours; apply dark-mode hint where supported and retain themed client area | Safe fallback if custom frame is not approved; explicitly document that Windows 10 cannot exactly match arbitrary app colours |
+
+**Option A implementation details**
+
+- Resolve DwmSetWindowAttribute dynamically as the existing code does; do not hard-fail startup if an attribute is unavailable.
+- Use DWMWA_BORDER_COLOR (34), DWMWA_CAPTION_COLOR (35), and DWMWA_TEXT_COLOR (36) on Windows 11 Build 22000+. Values are COLORREFs; convert palette 0xRRGGBB to Win32 COLORREF ordering with RGB(r,g,b). Do not pass the packed palette integer unchanged.
+- Bind caption to palette.window_bg (or a dedicated caption_bg token if introduced), border to palette.border, and caption text to palette.text_primary. Use a titlebar-specific contrast colour if its contrast calculation differs from body text.
+- Keep DWMWA_USE_IMMERSIVE_DARK_MODE (20) and DWMWA_SYSTEMBACKDROP_TYPE (38) independent. Dark mode is a frame rendering hint, not a replacement for explicit caption/border/text colours.
+- Apply after each top-level HWND is created and after every theme/palette change. Cover the main frame, Settings, toolbar customizer, top-level dialogs and future owned windows through a shared registration/apply helper.
+- Reapply border state on WM_ACTIVATE/activation changes because DWM documents that the app is responsible for updating border colour when window state changes. Keep the same palette colour unless a deliberate inactive-state token is defined.
+- Check every HRESULT. On unsupported OS/build or failed attributes, retain the native frame and themed client UI; log a bounded diagnostic and continue.
+
+**Option B implementation details**
+
+Use the documented Win32 custom-frame approach, not undocumented titlebar hacks. Prototype and test WM_NCCALCSIZE, WM_NCPAINT/client painting, WM_NCACTIVATE, WM_NCHITTEST, WM_GETMINMAXINFO, system-menu handling and DPI transitions. Preserve caption-button semantics, Alt+Space, keyboard access, accessibility/UI Automation, resize hit targets, Windows 11 Snap Layout hover affordance, maximized work-area bounds and multi-monitor DPI. If any regress, use Option C rather than shipping a partially working frame.
+
+**Explicit exclusions**
+
+- Do not write Windows personalization registry keys or change global accent/system colours.
+- Do not assume Mica/Acrylic transparency can be pixel-identical to a solid theme swatch. The caption token can match exactly; backdrop materials remain independently composited.
+- Do not claim exact Windows 10 titlebar matching under Option C.
 ### Scope and acceptance
 
 - Theme change updates main window, Settings, toolbar customizer and every other Dynamic Media-owned top-level window.
