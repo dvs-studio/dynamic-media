@@ -1,5 +1,8 @@
 # AI Studio Recommendation — Expanded 3D Formats, Bone Animation & Full Preview
 
+> **Combined execution order:** The authoritative combined work-package order, repository boundary and final release gates are in [`AI_STUDIO_FINAL_EXECUTION_PLAN.md`](AI_STUDIO_FINAL_EXECUTION_PLAN.md). Use this document for the detailed technical decisions within its relevant work packages.
+
+
 **Date:** 2026-12-11  
 **Repository:** `dvs-studio/dynamic-media`  
 **Target:** Windows x64, native strict C17/Win32  
