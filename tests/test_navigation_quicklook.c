@@ -185,7 +185,7 @@ int main(void) {
     char resolved_exe[DM_MAX_PATH];
     s.quicklook_method = DM_QL_METHOD_AUTO;
     DM_CHECK(dm_quicklook_resolve_method(&s, &m, resolved_exe, sizeof(resolved_exe)));
-    DM_CHECK(m == DM_QL_METHOD_BRIDGE); /* Auto prefers Bridge when both configured */
+    DM_CHECK(m == DM_QL_METHOD_EXE); /* Auto uses the generic QuickLook host first */
 
     s.quicklook_bridge_path[0] = '\0';
     DM_CHECK(dm_quicklook_resolve_method(&s, &m, resolved_exe, sizeof(resolved_exe)));
@@ -201,6 +201,16 @@ int main(void) {
     ));
     DM_CHECK(strstr(cmdline, "\"C:\\Tools\\QuickLook\\QuickLook.exe\"") != NULL);
     DM_CHECK(strstr(cmdline, "\"C:\\Projects\\My Clip (4K) & Test\\frame 01.mp4\"") != NULL);
+
+    /* The handoff is path-generic: non-video formats are passed unchanged too. */
+    DM_CHECK(dm_quicklook_build_command_line(
+        DM_QL_METHOD_EXE,
+        s.quicklook_exe_path,
+        "C:\\Projects\\Textures\\surface material.psd",
+        cmdline,
+        sizeof(cmdline)
+    ));
+    DM_CHECK(strstr(cmdline, "surface material.psd") != NULL);
 
     /* Relative file path must be rejected */
     DM_CHECK(!dm_quicklook_build_command_line(

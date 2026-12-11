@@ -4214,7 +4214,10 @@ static void handle_keydown(DmAppState *app, WPARAM vk) {
         if (vk == VK_UP) { execute_command(app, DM_CMD_UP, 0, 0); return; }
     }
 
-    if (vk == VK_SPACE && !ctrl && !alt && GetFocus() == app->hwnd) {
+    HWND focused = GetFocus();
+    bool focus_inside_app = focused == app->hwnd || (focused && IsChild(app->hwnd, focused));
+    bool focus_is_text_entry = focused == app->addr_edit || focused == app->search_edit;
+    if (vk == VK_SPACE && !ctrl && !alt && focus_inside_app && !focus_is_text_entry) {
         if (app->view_mode == DM_VIEW_FOLDER) {
             trigger_quicklook_selected(app);
         }

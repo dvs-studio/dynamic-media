@@ -1,3 +1,12 @@
+## 2026-12-11 — Follow-up regression fixes for Windows interactions
+
+- Added `audio.preview_loop` to the persisted settings load-key list; it was previously written by settings save but omitted from load, causing the CTest regression and resetting the loop toggle on restart.
+- Changed QuickLook Automatic resolution to prefer the generic QuickLook.exe host, with Bridge as a compatibility fallback. Added a non-video PSD path-handoff regression check.
+- Expanded the QuickLook Space shortcut to work when focus is on a non-text child control inside Dynamic Media, while keeping Space available for text entry in address/search controls.
+- Added `CMF_EXTENDEDVERBS` to the Windows Shell context-menu request so additional registered Explorer verbs can appear.
+- Windows CI run 48588418722 exposed the missing audio-loop load key; source correction is committed in the follow-up and requires a fresh full Windows run.
+
+
 ## 2026-12-10 — Native open behaviour, Shell menu, audio Inspector, navigation and geometry fallback
 
 - Changed gallery double-click and Enter to open through Windows' default file association; Space remains the generic QuickLook/Bridge path handoff.

@@ -1,3 +1,15 @@
+## Windows follow-up correction — 2026-12-11
+
+The 2026-12-10 implementation was present in the native source, but its first full Windows CI run exposed a settings-store omission: `audio.preview_loop` was handled by the key parser and save routine but was absent from the persisted-key iteration list. The loop value therefore did not reload. The key is now included in that list, and the existing CTest fixture which loads the value `1` now exercises the corrected path.
+
+Additional follow-up changes:
+- QuickLook Automatic now selects QuickLook.exe before Bridge, preserving generic file-path dispatch for non-video extensions; a PSD handoff test was added.
+- Spacebar now handles focus on non-text child controls without hijacking the address/search edit fields.
+- Native Shell context menus request extended verbs.
+
+The previous Windows run 48588418722 compiled the code and passed five of six CTest tests; `test_settings_and_layout` failed specifically on the missing audio-loop persistence. The current correction must be verified by a new full Windows workflow run before this batch is marked green. FTP remains delegated to AI Studio per `docs/AI_STUDIO_FTP_INTEGRATION_CONTRACT.md`.
+
+
 ## Native interaction and preview update — 2026-12-10
 
 The following requested fixes are now implemented in the native source change and await the corresponding Windows CI result:

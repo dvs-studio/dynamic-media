@@ -85,15 +85,16 @@ bool dm_quicklook_resolve_method(
         return true;
     }
 
-    /* Automatic: prefer Bridge when configured, else compatible QuickLook.exe */
-    if (has_bridge) {
-        *out_method = DM_QL_METHOD_BRIDGE;
-        dm_copy_str(out_exe_path, exe_cap, settings->quicklook_bridge_path);
-        return true;
-    }
+    /* Automatic: prefer the main QuickLook host so every installed format plugin
+       gets the same generic path handoff. Bridge is a fallback for older installs. */
     if (has_exe) {
         *out_method = DM_QL_METHOD_EXE;
         dm_copy_str(out_exe_path, exe_cap, settings->quicklook_exe_path);
+        return true;
+    }
+    if (has_bridge) {
+        *out_method = DM_QL_METHOD_BRIDGE;
+        dm_copy_str(out_exe_path, exe_cap, settings->quicklook_bridge_path);
         return true;
     }
     return false;

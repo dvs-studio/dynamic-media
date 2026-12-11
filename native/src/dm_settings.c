@@ -1016,6 +1016,7 @@ static const char *const kPersistedKeys[] = {
     "video.cache_concurrent_jobs",
     "settings.audio_delay_v2",
     "audio.hover_preview_enabled",
+    "audio.preview_loop",
     "audio.preview_volume_pct",
     "audio.hover_delay_ms",
     "audio.stop_fade_ms",

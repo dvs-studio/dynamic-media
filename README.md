@@ -1,3 +1,14 @@
+## Native Windows follow-up — 2026-12-11
+
+The Windows interaction update now also:
+- Prefers the main QuickLook.exe host in Automatic mode, using Bridge only as a fallback, and passes non-video paths through the same generic QuickLook handoff.
+- Routes Spacebar QuickLook from any non-text child focus inside the app, while preserving normal typing in the address and search fields.
+- Requests extended Windows Shell context-menu verbs in addition to the standard verbs.
+- Fixes audio-loop persistence by including `audio.preview_loop` in the settings store's load-key list. The inspector's loop and hover-delay settings now survive application restart as well as applying during the current session.
+
+The current branch is awaiting a fresh Windows Actions run after this follow-up. FTP remains an AI Studio-owned integration; Dynamic Media does not implement FTP networking or streaming.
+
+
 ## Native Windows interaction and media-preview update — 2026-12-10
 
 The current native engineering change adds the following behaviours (Windows CI is the acceptance gate for this batch):

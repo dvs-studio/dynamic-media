@@ -287,7 +287,7 @@ bool dm_shell_show_native_context_menu(
     }
     const UINT shell_first = 1;
     const UINT shell_last = 4999;
-    hr = IContextMenu_QueryContextMenu(context_menu, root, 0, shell_first, shell_last, CMF_NORMAL);
+    hr = IContextMenu_QueryContextMenu(context_menu, root, 0, shell_first, shell_last, CMF_NORMAL | CMF_EXTENDEDVERBS);
     if (FAILED(hr)) {
         DestroyMenu(root);
         IContextMenu_Release(context_menu);
