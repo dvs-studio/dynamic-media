@@ -8,6 +8,11 @@ Three follow-up native Windows tasks are specified for AI Studio in [AI Studio T
 
 This is an **AI Studio implementation handoff**, not a claim that the three fixes are implemented. FTP remains outside this task. Read the linked handoff and current source before coding.
 
+## Active AI Studio extension — expanded 3D formats and bone animation
+
+The researched recommendation for additional model formats and animation inspection is in [AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md](AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md). It separates lightweight cached geometry thumbnails from an opt-in bones-only/animation Presenter and a separate fullscreen FBX/BVH viewer. It recommends Assimp's C API for 3DS/3MF/DAE, Blender as an optional USD/USDZ route, and Three.js in an optional WebView2 helper for interactive inspection; GLB full preview remains a Windows Open With handoff. This is documentation/research only: these formats, bone detection, animation UI and viewer are not yet implemented.
+
+
 ## Active native engineering update — 2026-12-10
 
 The current source change covers Windows shell handoff, audio audition controls, navigation history, model geometry fallback and settings-panel refresh:
