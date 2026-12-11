@@ -1,5 +1,8 @@
 # AI Studio Handoff — Native Window Theme, Reliable 3D Mesh Preview & Settings Repaint
 
+> **Combined execution order:** The authoritative combined work-package order, repository boundary and final release gates are in [`AI_STUDIO_FINAL_EXECUTION_PLAN.md`](AI_STUDIO_FINAL_EXECUTION_PLAN.md). Use this document for the detailed technical decisions within its relevant work packages.
+
+
 **Date:** 2026-12-11  
 **Repository:** `dvs-studio/dynamic-media`  
 **Target:** Native Windows x64, strict C17 / Win32  
