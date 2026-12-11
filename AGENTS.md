@@ -17,8 +17,19 @@ Read the documents relevant to the task before editing:
 - `docs/SETTINGS_MENU_SPEC.md` — complete native Settings menu and persistence specification
 - `docs/WORKFLOW_UPDATE_REQUEST.md` — narrow CI/package changes; preserve the existing workflow
 - `docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md` — latest source audit, CI outcome, verified features, gaps and prioritized repairs
+- `docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md` — current AI Studio task contract for Windows title-bar/border palette mirroring, geometry-first model thumbnails, and immediate Settings child-control repaint
 
 Inspect the actual source, CMake configuration, manifest, and workflow for the affected subsystem. Do not treat documentation as proof that a feature or build has been verified.
+
+## Active AI Studio task — theme chrome, model thumbnails and Settings repaint
+
+When working on the three open native UI tasks, use docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md as the implementation contract. Keep the work in three independently testable changesets:
+
+1. **Windows shell theme mirroring:** Windows 11 DWM caption/border/text colours first; apply to every Dynamic Media top-level HWND. Decide and document whether Windows 10 uses a carefully tested custom non-client frame or an honest native-frame fallback. Never change global Windows personalization settings.
+2. **3D file identification thumbnails:** geometry first, appearance optional. A missing texture/material must not hide a valid mesh. Add topology and format coverage only with fixtures; provide line/point/bounds fallback when vertex positions are available. Preserve immediate file selection/rename and custom thumbnail overrides.
+3. **Settings repaint:** make the Settings dialogue repaint affected descendant controls immediately after palette/font changes; scrolling, hovering, clicking or resizing must not be required. Keep periodic status refresh separate from palette-change repaint.
+
+Do not fold FTP transport into these tasks; it remains separately assigned. Do not mark the tasks complete based on documentation or CTest alone: record Windows CI and manual Windows 10/11 acceptance independently.
 
 ## Architecture boundaries
 
