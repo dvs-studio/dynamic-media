@@ -188,6 +188,21 @@ Recommended Inspector flow:
 
 Do not add any animation controls to ordinary gallery cards. Use clear file capability states (Mesh, Skeleton, Clips: N) so the user can see why an option is enabled or disabled.
 
+## Maya ASCII (`.ma`) scene thumbnail support
+
+Maya ASCII `.ma` can have a native scene-thumbnail sidecar. Autodesk documents 256×256 swatches stored as `.ma.swatch` files in the project `mayaSwatches` folder, alongside equivalent `.mb.swatch` and `.fbx.swatch` files. Use a valid existing `.ma.swatch` first because it avoids launching Maya. Do not assume the swatch exists or that it is up to date.
+
+For missing or stale swatches, use Maya only as an optional, external, background thumbnail worker:
+1. Detect a usable Maya executable/version on the current PC. Never bundle, redistribute or silently install Autodesk Maya, and do not make it a prerequisite for Dynamic Media's startup.
+2. Run the scene load and thumbnail render in an isolated temporary workspace with a fixed camera, fixed thumbnail resolution (256×256 initially), bounded output size, a process timeout, cancellation and deterministic cleanup.
+3. Load using Maya's Python command API with script-node execution disabled (e.g. `cmds.file(path, open=True, force=True, executeScriptNodes=False)`). Do not execute MEL script nodes, embedded commands, callbacks or arbitrary scene code during thumbnail generation.
+4. Constrain external references, textures and caches to explicitly approved local content; do not fetch network resources. Report missing references or unsupported procedural/plugin dependencies rather than hanging or pretending the result is complete.
+5. Cache the generated still thumbnail against source identity/mtime/size plus Maya version and thumbnail settings. Keep the thumbnail worker separate from gallery UI so rename, select and navigation remain responsive.
+
+Do not claim that `.ma` automatically always contains an embedded thumbnail. The Autodesk swatch is an associated sidecar, not a guarantee that every file has one. A basic text parser can provide an explicitly labelled approximation for supported simple geometry, but Maya's native scene evaluator is authoritative for full scene appearance. If Maya is absent, return a truthful unavailable state or that limited approximation; do not turn a missing optional runtime into a broken gallery.
+
+**Test fixtures:** valid `.ma` with and without a swatch, stale swatch, missing reference, script node, unsupported plugin/procedural node, malformed/truncated scene, large scene timeout, cancellation and Maya-not-installed. Verify that script nodes are not executed, timeouts terminate the worker, temporary data is removed, and cache invalidation occurs on source/version/settings changes.
+
 ## 9. Implementation order for AI Studio
 
 Keep each step independently testable. Do not begin with the fullscreen viewer.

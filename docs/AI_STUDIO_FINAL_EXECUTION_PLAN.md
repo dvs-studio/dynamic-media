@@ -145,6 +145,14 @@ Use the researched format decision in `AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE
 - Blender 5 removed the core COLLADA importer; DAE must use Assimp or a compatible installed extension. 3DS and 3MF also require extension-aware handling on current Blender.
 - Keep USD/USDZ out of the first native Assimp scope: Assimp's USD importer is experimental/off by default. A future OpenUSD helper is a separate, justified project, not a prerequisite for the first release.
 
+**Maya ASCII (`.ma`) thumbnail support:**
+- Maya ASCII files can have associated native 256×256 scene swatches stored as `.ma.swatch` files in the project `mayaSwatches` folder. When present, validate and use the sidecar image as the preferred lightweight thumbnail source; do not assume every `.ma` file has one or that it is current.
+- Add an optional Maya batch-worker fallback for `.ma` scenes with no valid swatch. When Maya is installed and licensed on the machine, open the scene in an isolated temporary workspace and render a bounded, fixed-view thumbnail. Do not bundle or redistribute Autodesk Maya or require it for Dynamic Media to launch.
+- Treat the Maya worker as an optional external importer. Detect executable/version availability; impose a process timeout, memory/file-size limits, cancellation and clean temporary-file cleanup. Return a clear “Maya unavailable/thumbnail unavailable” diagnostic when the worker cannot run.
+- Maya scenes may contain MEL script nodes. Load scenes for thumbnail generation with script-node execution disabled (e.g. Python API `cmds.file(..., executeScriptNodes=False)`) and do not execute scene scripts, callbacks or arbitrary embedded commands. Keep texture/reference loading constrained to approved local paths; no network fetches.
+- A lightweight `.ma` text parser may be used only as a low-fidelity last-resort preview path for explicitly supported primitive mesh data. Do not treat it as a complete Maya scene evaluator: references, procedural geometry, plugins, deformers, instancing and external assets can change the visible result. Label any such preview as approximate.
+- Acceptance: test `.ma` with a native swatch, without a swatch, with missing references, script nodes, procedural/plugin-dependent content, malformed/truncated text, and Maya absent. Preserve rename/selection responsiveness while the worker runs.
+
 **BVH static preview:** parse its hierarchy and offsets and bake a rest/reference-pose skeleton thumbnail. It is not a mesh file.
 
 **Acceptance:** each extension has real test fixtures and a documented supported path; malformed/unsupported cases produce clear failure states; no format is declared supported based on filename extension alone.
