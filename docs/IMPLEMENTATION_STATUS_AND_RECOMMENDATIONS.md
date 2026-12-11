@@ -394,3 +394,14 @@ The open follow-up remains three separate implementation tasks: (1) mirror the s
 ## 2026-12-11 — 3D thumbnail baking clarification
 
 The AI Studio handoff now explicitly treats thumbnail baking during folder preparation as the normal workflow, using bounded concurrent workers and persistent `.Xcache/model-thumbs` `.xpng` cache entries. Geometry-only rendering is a fallback when richer scene appearance rendering cannot complete; wire/point/bounds shape rendering is a further fallback when triangles cannot be generated but positions are available. Current direct native formats: GLB, glTF, FBX, OBJ, binary/ASCII STL, ASCII PLY. Optional configured Blender fallback: GLB, glTF, FBX, OBJ only. The native renderer currently produces geometry-only studio thumbnails rather than fully textured/PBR renders; do not overstate this capability. See `docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md`.
+
+
+## 2026-12-11 — Expanded model formats and bone-animation preview (research handoff)
+
+A format and viewer recommendation is documented in [AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md](AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md).
+
+**Current source support remains unchanged:** GLB/glTF, FBX/OBJ, binary/ASCII STL and ASCII PLY use the existing in-app geometry thumbnail path. The optional configured Blender thumbnail process currently attempts GLB/glTF, FBX and OBJ only. 3DS, 3MF, DAE, USD, USDZ and BVH are not currently wired into the native model-thumbnail dispatcher. The FBX path does not yet expose bone/action metadata or playback.
+
+**Recommended direction:** use Assimp's C API as a candidate static-geometry bridge for 3DS/3MF/DAE while retaining the strict C17 application; use Blender's optional importer path first for USD/USDZ; probe Windows Shell only for real thumbnails returned by installed handlers; and keep all gallery thumbnails static. Add skeleton-only thumbnails and an explicitly enabled FBX/BVH Bone Presenter as separate capabilities. Evaluate an optional Three.js/WebView2 fullscreen helper for FBX/BVH; GLB's full viewer remains a Windows Open With handoff.
+
+**Status:** research and handoff documentation only. No native source, dependencies, UI, parser support, animation playback, viewer, tests or Windows CI were changed/verified by this update. Do not mark the proposed extensions complete until real-file fixtures, native tests, Windows CI and manual acceptance pass.
