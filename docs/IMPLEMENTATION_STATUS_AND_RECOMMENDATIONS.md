@@ -389,3 +389,8 @@ A new source-audited task handoff is available at [AI_STUDIO_THEME_MODEL_PREVIEW
 ## 2026-12-11 — AI Studio task scope clarification
 
 The open follow-up remains three separate implementation tasks: (1) mirror the selected Dynamic Media palette into each Windows title bar, caption text and border, using Windows 11 DWM attributes first and an explicit Windows 10 custom-frame-versus-native-fallback decision; (2) make model thumbnails geometry-first so missing appearance data never suppresses a readable mesh/shape fallback; and (3) make Settings text/font colour changes repaint all affected child controls immediately without user interaction. The implementation options and coding sequence are in `docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md`; the agent workflow is linked from `AGENTS.md`. These are not yet source-implemented or manually verified.
+
+
+## 2026-12-11 — 3D thumbnail baking clarification
+
+The AI Studio handoff now explicitly treats thumbnail baking during folder preparation as the normal workflow, using bounded concurrent workers and persistent `.Xcache/model-thumbs` `.xpng` cache entries. Geometry-only rendering is a fallback when richer scene appearance rendering cannot complete; wire/point/bounds shape rendering is a further fallback when triangles cannot be generated but positions are available. Current direct native formats: GLB, glTF, FBX, OBJ, binary/ASCII STL, ASCII PLY. Optional configured Blender fallback: GLB, glTF, FBX, OBJ only. The native renderer currently produces geometry-only studio thumbnails rather than fully textured/PBR renders; do not overstate this capability. See `docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md`.
