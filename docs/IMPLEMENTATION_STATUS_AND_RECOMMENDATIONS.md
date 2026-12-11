@@ -384,3 +384,8 @@ A new source-audited task handoff is available at [AI_STUDIO_THEME_MODEL_PREVIEW
 3. **Settings automatic repaint:** the 1500 ms Settings timer exists, but its timer handler refreshes only selected status labels and invalidates the content pane. It does not explicitly invalidate and immediately repaint all affected descendant controls. This matches the reported stale text-colour symptom; use a shared descendant invalidation/repaint helper on timer/status and theme-change paths.
 
 **Status:** documentation and AI Studio task definition only. No native code fix, Windows CI run or manual desktop verification is claimed for these three issues. Follow the ordered workflow and acceptance criteria in the handoff before updating feature status.
+
+
+## 2026-12-11 — AI Studio task scope clarification
+
+The open follow-up remains three separate implementation tasks: (1) mirror the selected Dynamic Media palette into each Windows title bar, caption text and border, using Windows 11 DWM attributes first and an explicit Windows 10 custom-frame-versus-native-fallback decision; (2) make model thumbnails geometry-first so missing appearance data never suppresses a readable mesh/shape fallback; and (3) make Settings text/font colour changes repaint all affected child controls immediately without user interaction. The implementation options and coding sequence are in `docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md`; the agent workflow is linked from `AGENTS.md`. These are not yet source-implemented or manually verified.
