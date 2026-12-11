@@ -308,3 +308,11 @@ Run [#78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349),
 - Expanded `docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md` with a Windows shell decision matrix: Windows 11 DWM caption/border/text palette binding (preferred), a fully custom non-client frame for exact Windows 10 matching (higher risk), or an explicitly documented native-frame fallback.
 - Added implementation notes for COLORREF conversion, applying the palette to every top-level Dynamic Media HWND, activation-state border refresh, HRESULT fallback, and preserving native caption controls/accessibility.
 - Added the three-task implementation contract to `AGENTS.md` and surfaced it at the top of `docs/AI_HANDOVER.md`. This remains documentation/handoff only; no native source fix is claimed.
+
+
+## 2026-12-11 — 3D thumbnail baking clarified
+
+- Clarified that model thumbnails are to be baked in the background during folder preparation with bounded concurrent workers, persisted in `.Xcache/model-thumbs` as `.xpng`, and reused on later visits; this is not an on-demand 3D viewer task.
+- Defined the normal-render-then-geometry-fallback order, with wire/point/bounds fallback when triangle construction fails but positions remain readable.
+- Audited current direct parser dispatch: GLB, glTF, FBX, OBJ, binary/ASCII STL, and ASCII PLY. Binary PLY and other listed CAD/scene formats are not direct-native support today. Optional configured Blender import fallback covers GLB/glTF/FBX/OBJ only.
+- Explicitly recorded that the current native renderer itself is geometry-only (not full textured/PBR), while Blender is optional and disabled unless configured. This is a source-status distinction, not a claim that full appearance rendering is already available.
