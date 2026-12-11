@@ -18,6 +18,7 @@ Read the documents relevant to the task before editing:
 - `docs/WORKFLOW_UPDATE_REQUEST.md` — narrow CI/package changes; preserve the existing workflow
 - `docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md` — latest source audit, CI outcome, verified features, gaps and prioritized repairs
 - `docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md` — current AI Studio task contract for Windows title-bar/border palette mirroring, geometry-first model thumbnails, and immediate Settings child-control repaint
+- `docs/AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md` — research-backed design for 3DS/3MF/DAE/USD/USDZ, Built-in/Blender/Shell thumbnail selection, skeleton thumbnails, opt-in FBX/BVH/GLB bone animation, and optional Three.js/WebView2 full preview
 
 Inspect the actual source, CMake configuration, manifest, and workflow for the affected subsystem. Do not treat documentation as proof that a feature or build has been verified.
 
@@ -338,3 +339,7 @@ Run [#68](https://github.com/dvs-studio/dynamic-media/actions/runs/47098479679) 
 ## Verified Windows build — Run #78 (2026-12-03)
 
 The latest Windows x64 CI run [#78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349), commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e`, passed CMake/vcpkg configuration, native MSVC compilation/link, all five CTest suites, install, runtime dependency verification, `--self-check`, packaged docs/defaults, portable ZIP creation, and artifact upload. The run validates the source/header repair and the follow-up scheduler-stack, LRU-test, and FFmpeg concat escaping corrections. Portable artifact: `Dynamic-Media-Windows-x64`. Do not confuse CI verification with manual Windows desktop/DPI/user acceptance. Detailed evidence is in `docs/BUILD_DIAGNOSTICS.md`.
+
+## Active AI Studio extension — expanded 3D formats and bone preview
+
+Use `docs/AI_STUDIO_ADVANCED_MODEL_FORMATS_AND_BONE_PREVIEW.md` as the implementation recommendation after reading the existing theme/model-thumbnail/Settings handoff. Keep the main app strict C17. Evaluate Assimp's C API for 3DS/3MF/DAE; use Blender as an opt-in renderer for USD/USDZ and supported extension imports; treat Windows Shell thumbnails as optional installed-provider results. Keep static thumbnails separate from explicit opt-in skeleton/animation Presenter and optional fullscreen FBX/BVH inspection. GLB full preview remains Open With. This is a research handoff, not implemented functionality; do not add dependencies, viewer code, or claims of format support without separate source changes and tests.
