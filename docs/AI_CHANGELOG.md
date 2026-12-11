@@ -301,3 +301,10 @@ Run [#78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349),
 - Identified the Settings timer as present (1500 ms) but insufficient: it invalidates the content pane without explicitly forcing every affected child control to repaint.
 - Documented geometry-first 3D preview gaps: current glTF path only accepts TRIANGLES; compression extensions need decoders; missing textures must not block geometry; non-triangle mesh shape fallback and better diagnostics are required.
 - Added AI Studio coding order, regression corpus, acceptance checks and implementation-status boundaries. No native source changes are claimed in this documentation-only handoff.
+
+
+## 2026-12-11 — AI Studio handoff clarified: Windows shell theme options
+
+- Expanded `docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md` with a Windows shell decision matrix: Windows 11 DWM caption/border/text palette binding (preferred), a fully custom non-client frame for exact Windows 10 matching (higher risk), or an explicitly documented native-frame fallback.
+- Added implementation notes for COLORREF conversion, applying the palette to every top-level Dynamic Media HWND, activation-state border refresh, HRESULT fallback, and preserving native caption controls/accessibility.
+- Added the three-task implementation contract to `AGENTS.md` and surfaced it at the top of `docs/AI_HANDOVER.md`. This remains documentation/handoff only; no native source fix is claimed.
