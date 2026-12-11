@@ -1,3 +1,13 @@
+## Active AI Studio handoff — 2026-12-11
+
+Three follow-up native Windows tasks are specified for AI Studio in [AI Studio Theme, Model Preview & Settings Refresh Handoff](AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md):
+
+- **Windows title bar and border:** mirror Dynamic Media's selected palette into each app-owned Windows title bar, caption text and border. Use documented DWM caption/border/text attributes on Windows 11 22000+; decide between a fully tested custom non-client frame and a clearly documented native-frame fallback on Windows 10. Do not alter global Windows colours.
+- **3D thumbnails:** diagnose why some otherwise valid GLB/glTF and related models produce no thumbnail. Decouple geometry from textures/materials; show a neutral mesh preview, then wire/point/bounds shape fallback where possible. Keep file selection and immediate rename usable.
+- **Settings repaint:** fix stale transparent child text after font/palette changes. The Settings dialogue must repaint descendants immediately without scroll/hover/click/resize; retain its timer only for dynamic status labels.
+
+This is an **AI Studio implementation handoff**, not a claim that the three fixes are implemented. FTP remains outside this task. Read the linked handoff and current source before coding.
+
 ## Active native engineering update — 2026-12-10
 
 The current source change covers Windows shell handoff, audio audition controls, navigation history, model geometry fallback and settings-panel refresh:
