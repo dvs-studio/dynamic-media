@@ -59,6 +59,27 @@ typedef struct DmThemeMaterialStatus {
     char description[128];
 } DmThemeMaterialStatus;
 
+typedef struct DmThemeChromeColors {
+    bool dark_mode_hint;
+    uint32_t caption_rgb;
+    uint32_t text_rgb;
+    uint32_t active_border_rgb;
+    uint32_t inactive_border_rgb;
+    uint32_t caption_colorref;
+    uint32_t text_colorref;
+    uint32_t active_border_colorref;
+    uint32_t inactive_border_colorref;
+} DmThemeChromeColors;
+
+typedef struct DmThemeChromeStatus {
+    bool supported;
+    bool applied_caption;
+    bool applied_text;
+    bool applied_border;
+    bool active_border;
+    DmThemeMaterialStatus material;
+} DmThemeChromeStatus;
+
 /* Converts between 0x00RRGGBB and Win32 COLORREF (0x00BBGGRR) */
 uint32_t dm_rgb_to_colorref(uint32_t rgb);
 uint32_t dm_colorref_to_rgb(uint32_t cref);
@@ -74,6 +95,7 @@ uint32_t dm_theme_blend_rgb(uint32_t base_rgb, uint32_t overlay_rgb, int alpha_p
 const char *dm_theme_preset_label(DmThemePreset preset);
 void dm_theme_get_preset_palette(DmThemePreset preset, DmThemePalette *out_pal);
 void dm_theme_resolve_palette(const DmSettings *settings, DmThemePalette *out_pal);
+void dm_theme_compute_chrome_colors(const DmThemePalette *pal, DmThemeChromeColors *out_colors);
 
 #ifdef _WIN32
 typedef struct DmThemeGdiCache {
@@ -111,6 +133,14 @@ void dm_theme_apply_window_material(
     const DmThemePalette *pal,
     bool is_transient_surface,
     DmThemeMaterialStatus *out_status
+);
+void dm_theme_apply_window_chrome(
+    HWND hwnd,
+    const DmSettings *settings,
+    const DmThemePalette *pal,
+    bool is_transient_surface,
+    bool window_active,
+    DmThemeChromeStatus *out_status
 );
 void dm_theme_paint_tinted_rect(
     HDC hdc,

@@ -8,9 +8,11 @@
 #include "dm_dialogs.h"
 #include "dm_drag_source.h"
 #include "dm_dragdrop.h"
+#include "dm_bone_presenter.h"
 #include "dm_gallery_input.h"
 #include "dm_icons.h"
 #include "dm_integrations.h"
+#include "dm_model_anim.h"
 #include "dm_model_thumb.h"
 #include "dm_navigation.h"
 #include "dm_paths.h"
@@ -210,6 +212,13 @@ typedef struct DmAppState {
     DmRect insp_audio_loop_rect;
     DmRect insp_audio_play_rect;
     bool dragging_audio_delay;
+    DmRect insp_mdl_builtin_rect;
+    DmRect insp_mdl_blender_rect;
+    DmRect insp_mdl_full_preview_rect;
+    DmRect insp_mdl_anim_chk_rect;
+    DmRect insp_mdl_clip_rect;
+    DmRect insp_mdl_bake_pose_rect;
+    DmRect insp_mdl_presenter_rect;
 
     /* Gallery Drag/Click State */
     bool card_mouse_down;
@@ -452,9 +461,9 @@ static void refresh_theme_and_fonts(DmAppState *app, bool recreate_fonts) {
     }
     app->edit_brush = CreateSolidBrush((COLORREF)dm_rgb_to_colorref(app->theme_pal.surface_2));
     if (app->hwnd) {
-        DmThemeMaterialStatus mat_st;
-        dm_theme_apply_window_material(app->hwnd, &app->settings, &app->theme_pal, false, &mat_st);
-        app->material_applied = mat_st.active;
+        DmThemeChromeStatus chrome_st;
+        dm_theme_apply_window_chrome(app->hwnd, &app->settings, &app->theme_pal, false, app->window_active, &chrome_st);
+        app->material_applied = chrome_st.material.active;
     }
     if (recreate_fonts) {
         create_fonts_for_dpi(app, app->dpi);
@@ -1270,6 +1279,9 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
         DmMediaKind kind = DM_MEDIA_UNKNOWN;
         bool has_item = false;
         bool skip_item = false;
+        bool has_mdl_ovr = false;
+        DmModelRendererMode mdl_ovr = DM_MODEL_RENDERER_BUILTIN;
+        bool mdl_info_loaded = false;
 
         EnterCriticalSection(&app->media_lock);
         if (i < app->entry_count) {
@@ -1279,6 +1291,9 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
             dm_copy_str(file_path, sizeof(file_path), app->entries[i].file_path);
             fsize = app->entries[i].file_size;
             fmtime = app->entries[i].mtime;
+            has_mdl_ovr = app->entries[i].model_has_renderer_override;
+            mdl_ovr = app->entries[i].model_renderer_override;
+            mdl_info_loaded = app->entries[i].model_info_loaded;
         }
         LeaveCriticalSection(&app->media_lock);
 
@@ -1335,9 +1350,20 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
             int32_t mw = 0, mh = 0;
             bool is_ovr = false;
             bool mok = false;
+            DmModelDiagInfo mdiag;
+            memset(&mdiag, 0, sizeof(mdiag));
+            DmModelRendererMode eff_renderer = has_mdl_ovr ? mdl_ovr : worker_settings.models_default_renderer;
             if (worker_settings.models_generate_thumbnails) {
-                mok = dm_model_thumb_load_or_generate(
-                    cdb, &worker_settings, file_path, fmtime, fsize, &mbgra, &mw, &mh, &is_ovr);
+                mok = dm_model_thumb_load_or_generate_ex(
+                    cdb, &worker_settings, file_path, fmtime, fsize,
+                    eff_renderer, DM_MODEL_THUMB_MESH_STUDIO, 0, 0,
+                    &mbgra, &mw, &mh, &mdiag, &is_ovr);
+            }
+            DmModelSkeletonInfo sinfo;
+            memset(&sinfo, 0, sizeof(sinfo));
+            bool s_inspected = false;
+            if (!mdl_info_loaded) {
+                s_inspected = dm_model_anim_inspect(file_path, &sinfo);
             }
             EnterCriticalSection(&app->media_lock);
             if (InterlockedCompareExchange(&app->folder_generation, 0, 0) == gen &&
@@ -1354,6 +1380,26 @@ static DWORD WINAPI thumb_worker_proc(LPVOID param) {
                     app->entries[i].custom_thumb_override = is_ovr;
                 } else {
                     app->entries[i].thumb_source = DM_THUMB_NONE;
+                }
+                if (s_inspected && sinfo.valid) {
+                    app->entries[i].model_info_loaded = true;
+                    app->entries[i].model_has_mesh = sinfo.has_mesh || mdiag.has_mesh;
+                    app->entries[i].model_has_skeleton = sinfo.has_skeleton || mdiag.has_skeleton;
+                    app->entries[i].model_bone_count = sinfo.bone_count > 0 ? sinfo.bone_count : mdiag.bone_count;
+                    app->entries[i].model_clip_count = sinfo.clip_count;
+                } else if (!app->entries[i].model_info_loaded) {
+                    app->entries[i].model_has_mesh = mdiag.has_mesh;
+                    app->entries[i].model_has_skeleton = mdiag.has_skeleton;
+                    app->entries[i].model_bone_count = mdiag.bone_count;
+                    app->entries[i].model_clip_count = mdiag.clip_count;
+                }
+                if (mdiag.failure_reason[0]) {
+                    dm_copy_str(app->entries[i].model_diag_msg, sizeof(app->entries[i].model_diag_msg), mdiag.failure_reason);
+                } else if (mdiag.approximate) {
+                    dm_copy_str(app->entries[i].model_diag_msg, sizeof(app->entries[i].model_diag_msg),
+                                "Approximate procedural mesh preview");
+                } else {
+                    app->entries[i].model_diag_msg[0] = '\0';
                 }
                 app->entries[i].thumb_ready = true;
                 app->entries[i].thumb_failed = false;
@@ -1752,10 +1798,17 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
             if (app->settings.models_generate_thumbnails && cdb) {
                 DmModelThumbRecord mrec;
                 bool mfound = false;
+                int32_t exp_src = (app->settings.models_default_renderer == DM_MODEL_RENDERER_BLENDER)
+                    ? (int32_t)DM_MODEL_RENDER_BLENDER
+                    : (int32_t)DM_MODEL_RENDER_BUILTIN;
                 if (dm_db_get_model_thumb(cdb, ent->file_path, &mrec, &mfound) && mfound &&
-                    dm_db_is_model_thumb_fresh(&mrec, ent->mtime, ent->file_size,
-                                               app->settings.models_thumb_size_px,
-                                               (int32_t)app->settings.models_bg_style)) {
+                    dm_db_is_model_thumb_fresh_ex(&mrec, ent->mtime, ent->file_size,
+                                                  app->settings.models_thumb_size_px,
+                                                  (int32_t)app->settings.models_bg_style,
+                                                  exp_src,
+                                                  DM_MODEL_THUMB_MESH_STUDIO,
+                                                  0,
+                                                  0)) {
                     char full_xpng[DM_MAX_PATH];
                     uint8_t *mbgra = NULL;
                     int32_t mw = 0, mh = 0;
@@ -1766,6 +1819,7 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
                         ent->thumb_height = mh;
                         ent->thumb_source = mrec.user_override ? DM_THUMB_SRC_MODEL_CUSTOM : DM_THUMB_SRC_MODEL_AUTO;
                         ent->custom_thumb_override = mrec.user_override;
+                        dm_copy_str(ent->model_diag_msg, sizeof(ent->model_diag_msg), mrec.diag_summary);
                         ent->thumb_ready = true;
                         mhit = true;
                     }
@@ -1852,6 +1906,10 @@ static void host_apply_settings(const DmSettings *new_s, bool persist, void *use
     bool old_show_hidden = app->settings.show_hidden;
     bool old_show_other = app->settings.show_other_files;
     bool old_models_gen = app->settings.models_generate_thumbnails;
+    DmModelRendererMode old_models_renderer = app->settings.models_default_renderer;
+    bool old_models_shell = app->settings.models_prefer_shell_thumbnail;
+    DmModelBgStyle old_models_bg = app->settings.models_bg_style;
+    int32_t old_models_dim = app->settings.models_thumb_size_px;
     bool sort_changed = (app->settings.sort_by != new_s->sort_by ||
                          app->settings.sort_asc != new_s->sort_asc ||
                          app->settings.folders_first != new_s->folders_first ||
@@ -1859,6 +1917,10 @@ static void host_apply_settings(const DmSettings *new_s, bool persist, void *use
                          old_show_hidden != new_s->show_hidden ||
                          old_show_other != new_s->show_other_files ||
                          old_models_gen != new_s->models_generate_thumbnails);
+    bool models_changed = (old_models_renderer != new_s->models_default_renderer ||
+                           old_models_shell != new_s->models_prefer_shell_thumbnail ||
+                           old_models_bg != new_s->models_bg_style ||
+                           old_models_dim != new_s->models_thumb_size_px);
     bool font_changed = (app->settings.ui_scale_pct != new_s->ui_scale_pct ||
                          app->settings.font_profile != new_s->font_profile ||
                          app->settings.font_size_pct != new_s->font_size_pct ||
@@ -1902,6 +1964,17 @@ static void host_apply_settings(const DmSettings *new_s, bool persist, void *use
         } else {
             if (sort_changed) {
                 apply_filter_and_sort(app, NULL);
+            }
+            if (models_changed) {
+                EnterCriticalSection(&app->media_lock);
+                for (size_t i = 0; i < app->entry_count; ++i) {
+                    if (app->entries[i].kind == DM_MEDIA_MODEL && !app->entries[i].custom_thumb_override) {
+                        app->entries[i].thumb_ready = false;
+                        app->entries[i].thumb_failed = false;
+                    }
+                }
+                LeaveCriticalSection(&app->media_lock);
+                start_thumb_worker(app);
             }
             if (vbake_changed && app->settings.video_cache_enabled) {
                 EnterCriticalSection(&app->media_lock);
@@ -2383,6 +2456,259 @@ static void trigger_model_reset_thumb(DmAppState *app) {
     InvalidateRect(app->hwnd, NULL, FALSE);
 }
 
+static void ensure_selected_model_info_loaded(DmAppState *app) {
+    if (!app || app->view_mode != DM_VIEW_FOLDER || app->selected_vis_index < 0) return;
+    char sel_path[DM_MAX_PATH] = "";
+    bool need_inspect = false;
+    size_t ent_idx = 0;
+    EnterCriticalSection(&app->media_lock);
+    if ((size_t)app->selected_vis_index < app->visible_count) {
+        ent_idx = app->visible_indices[app->selected_vis_index];
+        if (app->entries[ent_idx].kind == DM_MEDIA_MODEL && !app->entries[ent_idx].model_info_loaded) {
+            dm_copy_str(sel_path, sizeof(sel_path), app->entries[ent_idx].file_path);
+            need_inspect = true;
+        }
+    }
+    LeaveCriticalSection(&app->media_lock);
+    if (!need_inspect || !sel_path[0]) return;
+
+    DmModelSkeletonInfo sinfo;
+    memset(&sinfo, 0, sizeof(sinfo));
+    bool ok = dm_model_anim_inspect(sel_path, &sinfo);
+    EnterCriticalSection(&app->media_lock);
+    if (ent_idx < app->entry_count && strcmp(app->entries[ent_idx].file_path, sel_path) == 0) {
+        app->entries[ent_idx].model_info_loaded = true;
+        if (ok && sinfo.valid) {
+            app->entries[ent_idx].model_has_mesh = sinfo.has_mesh || app->entries[ent_idx].model_has_mesh;
+            app->entries[ent_idx].model_has_skeleton = sinfo.has_skeleton;
+            app->entries[ent_idx].model_bone_count = sinfo.bone_count;
+            app->entries[ent_idx].model_clip_count = sinfo.clip_count;
+            if (!sinfo.has_mesh && !sinfo.has_skeleton && sinfo.error_reason[0] &&
+                !app->entries[ent_idx].model_diag_msg[0]) {
+                dm_copy_str(app->entries[ent_idx].model_diag_msg, sizeof(app->entries[ent_idx].model_diag_msg), sinfo.error_reason);
+            }
+        }
+    }
+    LeaveCriticalSection(&app->media_lock);
+}
+
+static void bake_model_action_pose_now(DmAppState *app, const char *path, int32_t clip_idx, int64_t time_ms) {
+    if (!app || !path || !path[0]) return;
+    int64_t mtime = 0, fsize = 0;
+    size_t ent_idx = 0;
+    bool found_ent = false;
+    EnterCriticalSection(&app->media_lock);
+    for (size_t i = 0; i < app->entry_count; ++i) {
+        if (strcmp(app->entries[i].file_path, path) == 0) {
+            ent_idx = i;
+            mtime = app->entries[i].mtime;
+            fsize = app->entries[i].file_size;
+            found_ent = true;
+            break;
+        }
+    }
+    LeaveCriticalSection(&app->media_lock);
+    if (!found_ent) return;
+
+    DmDatabase *cdb = active_cache_db(app);
+    uint8_t *bgra = NULL;
+    int32_t mw = 0, mh = 0;
+    bool is_ovr = false;
+    DmModelDiagInfo diag;
+    memset(&diag, 0, sizeof(diag));
+    if (dm_model_thumb_load_or_generate_ex(
+            cdb, &app->settings, path, mtime, fsize,
+            DM_MODEL_RENDERER_BUILTIN,
+            clip_idx >= 0 ? DM_MODEL_THUMB_ACTION_POSE : DM_MODEL_THUMB_SKELETON_REST,
+            clip_idx >= 0 ? clip_idx : 0,
+            time_ms,
+            &bgra, &mw, &mh, &diag, &is_ovr) && bgra) {
+        EnterCriticalSection(&app->media_lock);
+        if (ent_idx < app->entry_count && strcmp(app->entries[ent_idx].file_path, path) == 0) {
+            free(app->entries[ent_idx].thumb_bgra);
+            app->entries[ent_idx].thumb_bgra = bgra;
+            bgra = NULL;
+            app->entries[ent_idx].thumb_width = mw;
+            app->entries[ent_idx].thumb_height = mh;
+            app->entries[ent_idx].thumb_source = is_ovr ? DM_THUMB_SRC_MODEL_CUSTOM : DM_THUMB_SRC_MODEL_AUTO;
+            app->entries[ent_idx].thumb_ready = true;
+            app->entries[ent_idx].thumb_failed = false;
+        }
+        LeaveCriticalSection(&app->media_lock);
+        free(bgra);
+        snprintf(app->status_text, sizeof(app->status_text),
+                 "Baked static 3D pose thumbnail (.xpng) at %lld ms.", (long long)time_ms);
+    } else {
+        snprintf(app->status_text, sizeof(app->status_text),
+                 "Pose bake failed: %s", diag.failure_reason[0] ? diag.failure_reason : "cannot evaluate pose");
+    }
+    InvalidateRect(app->hwnd, NULL, FALSE);
+}
+
+static void bone_presenter_bake_cb(const char *path, int32_t clip_idx, int64_t time_ms, void *user_data) {
+    bake_model_action_pose_now((DmAppState *)user_data, path, clip_idx, time_ms);
+}
+
+static void set_selected_model_renderer(DmAppState *app, DmModelRendererMode mode) {
+    if (!app || app->view_mode != DM_VIEW_FOLDER || app->selected_vis_index < 0) return;
+    bool changed = false;
+    EnterCriticalSection(&app->media_lock);
+    if ((size_t)app->selected_vis_index < app->visible_count) {
+        DmMediaEntry *ent = &app->entries[app->visible_indices[app->selected_vis_index]];
+        if (ent->kind == DM_MEDIA_MODEL) {
+            ent->model_has_renderer_override = true;
+            ent->model_renderer_override = mode;
+            ent->custom_thumb_override = false;
+            ent->thumb_ready = false;
+            ent->thumb_failed = false;
+            changed = true;
+        }
+    }
+    LeaveCriticalSection(&app->media_lock);
+    if (changed) {
+        start_thumb_worker(app);
+        snprintf(app->status_text, sizeof(app->status_text),
+                 "3D renderer set to %s; regenerating thumbnail...",
+                 mode == DM_MODEL_RENDERER_BLENDER ? "Blender" : "Built-in");
+        InvalidateRect(app->hwnd, NULL, FALSE);
+    }
+}
+
+static void toggle_selected_model_animation(DmAppState *app) {
+    if (!app || app->view_mode != DM_VIEW_FOLDER || app->selected_vis_index < 0) return;
+    EnterCriticalSection(&app->media_lock);
+    if ((size_t)app->selected_vis_index < app->visible_count) {
+        DmMediaEntry *ent = &app->entries[app->visible_indices[app->selected_vis_index]];
+        if (ent->kind == DM_MEDIA_MODEL) {
+            ent->model_animation_enabled = !ent->model_animation_enabled;
+        }
+    }
+    LeaveCriticalSection(&app->media_lock);
+    invalidate_dm_rect(app->hwnd, app->layout.inspector_rect);
+}
+
+static void pick_selected_model_clip(DmAppState *app) {
+    if (!app || app->view_mode != DM_VIEW_FOLDER || app->selected_vis_index < 0) return;
+    char sel_path[DM_MAX_PATH] = "";
+    int32_t cur_clip = 0;
+    size_t ent_idx = 0;
+    EnterCriticalSection(&app->media_lock);
+    if ((size_t)app->selected_vis_index < app->visible_count) {
+        ent_idx = app->visible_indices[app->selected_vis_index];
+        dm_copy_str(sel_path, sizeof(sel_path), app->entries[ent_idx].file_path);
+        cur_clip = app->entries[ent_idx].model_active_clip;
+    }
+    LeaveCriticalSection(&app->media_lock);
+    if (!sel_path[0]) return;
+
+    DmModelSkeletonInfo sinfo;
+    memset(&sinfo, 0, sizeof(sinfo));
+    if (!dm_model_anim_inspect(sel_path, &sinfo) || sinfo.clip_count == 0) return;
+
+    HMENU m = CreatePopupMenu();
+    for (uint32_t ci = 0; ci < sinfo.clip_count && ci < 64u; ++ci) {
+        wchar_t lbl[128], wcn[96];
+        utf8_to_wide(sinfo.clips[ci].name, wcn, 96);
+        _snwprintf(lbl, 128, L"%u. %ls (%lld ms)", ci + 1, wcn, (long long)sinfo.clips[ci].duration_ms);
+        AppendMenuW(m, MF_STRING | ((int32_t)ci == cur_clip ? MF_CHECKED : 0), 9200u + ci, lbl);
+    }
+    POINT pt = { app->insp_mdl_clip_rect.left, app->insp_mdl_clip_rect.top };
+    ClientToScreen(app->hwnd, &pt);
+    UINT picked = (UINT)TrackPopupMenu(m, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD, pt.x, pt.y, 0, app->hwnd, NULL);
+    DestroyMenu(m);
+    if (picked >= 9200u && (picked - 9200u) < sinfo.clip_count) {
+        EnterCriticalSection(&app->media_lock);
+        if (ent_idx < app->entry_count && strcmp(app->entries[ent_idx].file_path, sel_path) == 0) {
+            app->entries[ent_idx].model_active_clip = (int32_t)(picked - 9200u);
+        }
+        LeaveCriticalSection(&app->media_lock);
+        invalidate_dm_rect(app->hwnd, app->layout.inspector_rect);
+    }
+}
+
+static void trigger_selected_model_bake_pose(DmAppState *app) {
+    if (!app || app->view_mode != DM_VIEW_FOLDER || app->selected_vis_index < 0) return;
+    char sel_path[DM_MAX_PATH] = "";
+    int32_t clip_idx = 0;
+    EnterCriticalSection(&app->media_lock);
+    if ((size_t)app->selected_vis_index < app->visible_count) {
+        const DmMediaEntry *ent = &app->entries[app->visible_indices[app->selected_vis_index]];
+        dm_copy_str(sel_path, sizeof(sel_path), ent->file_path);
+        clip_idx = ent->model_active_clip;
+    }
+    LeaveCriticalSection(&app->media_lock);
+    if (!sel_path[0]) return;
+    DmModelSkeletonInfo sinfo;
+    memset(&sinfo, 0, sizeof(sinfo));
+    int64_t mid_ms = 0;
+    if (dm_model_anim_inspect(sel_path, &sinfo) && sinfo.clip_count > 0) {
+        if (clip_idx < 0 || (uint32_t)clip_idx >= sinfo.clip_count) clip_idx = 0;
+        mid_ms = sinfo.clips[clip_idx].duration_ms / 2;
+    } else {
+        clip_idx = -1;
+    }
+    bake_model_action_pose_now(app, sel_path, clip_idx, mid_ms);
+}
+
+static void open_selected_model_bone_presenter(DmAppState *app) {
+    if (!app || app->view_mode != DM_VIEW_FOLDER || app->selected_vis_index < 0) return;
+    char sel_path[DM_MAX_PATH] = "";
+    int32_t clip_idx = 0;
+    EnterCriticalSection(&app->media_lock);
+    if ((size_t)app->selected_vis_index < app->visible_count) {
+        const DmMediaEntry *ent = &app->entries[app->visible_indices[app->selected_vis_index]];
+        if (ent->kind == DM_MEDIA_MODEL) {
+            dm_copy_str(sel_path, sizeof(sel_path), ent->file_path);
+            clip_idx = ent->model_active_clip;
+        }
+    }
+    LeaveCriticalSection(&app->media_lock);
+    if (!sel_path[0]) return;
+
+    DmBonePresenterHost bh;
+    memset(&bh, 0, sizeof(bh));
+    bh.owner = app->hwnd;
+    bh.hinstance = GetModuleHandleW(NULL);
+    bh.settings = &app->settings;
+    bh.model_path = sel_path;
+    bh.initial_clip_index = clip_idx;
+    bh.on_bake_pose = bone_presenter_bake_cb;
+    bh.user_data = app;
+    dm_bone_presenter_open_modal(&bh);
+}
+
+static void open_selected_model_full_preview(DmAppState *app) {
+    if (!app || app->view_mode != DM_VIEW_FOLDER || app->selected_vis_index < 0) return;
+    char sel_path[DM_MAX_PATH] = "";
+    int32_t clip_idx = 0;
+    EnterCriticalSection(&app->media_lock);
+    if ((size_t)app->selected_vis_index < app->visible_count) {
+        const DmMediaEntry *ent = &app->entries[app->visible_indices[app->selected_vis_index]];
+        if (ent->kind == DM_MEDIA_MODEL) {
+            dm_copy_str(sel_path, sizeof(sel_path), ent->file_path);
+            clip_idx = ent->model_active_clip;
+        }
+    }
+    LeaveCriticalSection(&app->media_lock);
+    if (!sel_path[0]) return;
+
+    DmBonePresenterHost bh;
+    memset(&bh, 0, sizeof(bh));
+    bh.owner = app->hwnd;
+    bh.hinstance = GetModuleHandleW(NULL);
+    bh.settings = &app->settings;
+    bh.model_path = sel_path;
+    bh.initial_clip_index = clip_idx;
+    bh.on_bake_pose = bone_presenter_bake_cb;
+    bh.user_data = app;
+    char msg[256] = "";
+    dm_launch_full_model_preview(&bh, msg, sizeof(msg));
+    if (msg[0]) {
+        dm_copy_str(app->status_text, sizeof(app->status_text), msg);
+        invalidate_dm_rect(app->hwnd, app->layout.status_bar_rect);
+    }
+}
+
 static bool build_sequence_plan_from_gallery(DmAppState *app, DmSeqPlan *out_plan) {
     if (!app || !out_plan || app->view_mode != DM_VIEW_FOLDER) return false;
     bool ok = false;
@@ -2423,6 +2749,11 @@ static void trigger_render_sequence(DmAppState *app) {
 /* OLE Inbound Drop Target & File Transfer Conflict UI */
 typedef struct DmConflictDlgState {
     DmTransferConflictPrompt *prompt;
+    DmSettings settings;
+    DmThemePalette pal;
+    HBRUSH brush_bg;
+    HBRUSH brush_btn;
+    HFONT font_ui;
     HWND chk_apply_all;
     bool done;
 } DmConflictDlgState;
@@ -2434,6 +2765,7 @@ static LRESULT CALLBACK transfer_conflict_wnd_proc(HWND hwnd, UINT msg, WPARAM w
             CREATESTRUCTW *cs = (CREATESTRUCTW *)lParam;
             st = (DmConflictDlgState *)cs->lpCreateParams;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)st);
+            dm_theme_apply_window_chrome(hwnd, &st->settings, &st->pal, true, true, NULL);
 
             wchar_t leaf[DM_MAX_PATH] = L"";
             char utf8_leaf[DM_MAX_PATH] = "";
@@ -2447,21 +2779,50 @@ static LRESULT CALLBACK transfer_conflict_wnd_proc(HWND hwnd, UINT msg, WPARAM w
                 st->prompt->is_dir ? L"a folder named" : L"a file named",
                 leaf);
 
-            CreateWindowExW(0, L"STATIC", body, WS_CHILD | WS_VISIBLE | SS_LEFT,
-                            16, 14, 400, 74, hwnd, NULL, cs->hInstance, NULL);
+            HWND lbl = CreateWindowExW(0, L"STATIC", body, WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                       16, 14, 400, 74, hwnd, NULL, cs->hInstance, NULL);
             st->chk_apply_all = CreateWindowExW(0, L"BUTTON", L"Apply choice to all remaining conflicts",
                                                 WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP,
                                                 16, 94, 340, 22, hwnd, (HMENU)201, cs->hInstance, NULL);
-            CreateWindowExW(0, L"BUTTON", L"Overwrite", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
-                            16, 128, 92, 28, hwnd, (HMENU)101, cs->hInstance, NULL);
-            CreateWindowExW(0, L"BUTTON", L"Auto-Rename", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP,
-                            116, 128, 102, 28, hwnd, (HMENU)102, cs->hInstance, NULL);
-            CreateWindowExW(0, L"BUTTON", L"Skip", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
-                            226, 128, 90, 28, hwnd, (HMENU)103, cs->hInstance, NULL);
-            CreateWindowExW(0, L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
-                            324, 128, 92, 28, hwnd, (HMENU)104, cs->hInstance, NULL);
+            HWND b1 = CreateWindowExW(0, L"BUTTON", L"Overwrite", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+                                      16, 128, 92, 28, hwnd, (HMENU)101, cs->hInstance, NULL);
+            HWND b2 = CreateWindowExW(0, L"BUTTON", L"Auto-Rename", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP,
+                                      116, 128, 102, 28, hwnd, (HMENU)102, cs->hInstance, NULL);
+            HWND b3 = CreateWindowExW(0, L"BUTTON", L"Skip", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+                                      226, 128, 90, 28, hwnd, (HMENU)103, cs->hInstance, NULL);
+            HWND b4 = CreateWindowExW(0, L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+                                      324, 128, 92, 28, hwnd, (HMENU)104, cs->hInstance, NULL);
+            HWND ctrls[] = { lbl, st->chk_apply_all, b1, b2, b3, b4 };
+            for (size_t i = 0; i < sizeof(ctrls) / sizeof(ctrls[0]); ++i) {
+                if (ctrls[i] && st->font_ui) {
+                    SendMessageW(ctrls[i], WM_SETFONT, (WPARAM)st->font_ui, TRUE);
+                }
+            }
             return 0;
         }
+        case WM_ACTIVATE:
+            if (st) {
+                dm_theme_apply_window_chrome(hwnd, &st->settings, &st->pal, true, (LOWORD(wParam) != WA_INACTIVE), NULL);
+            }
+            return 0;
+        case WM_ERASEBKGND:
+            if (st && st->brush_bg) {
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                FillRect((HDC)wParam, &rc, st->brush_bg);
+                return 1;
+            }
+            break;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+            if (st && st->brush_bg) {
+                HDC hdc = (HDC)wParam;
+                SetTextColor(hdc, (COLORREF)dm_rgb_to_colorref(st->pal.text_primary));
+                SetBkColor(hdc, (COLORREF)dm_rgb_to_colorref(st->pal.window_bg));
+                SetBkMode(hdc, TRANSPARENT);
+                return (LRESULT)st->brush_bg;
+            }
+            break;
         case WM_COMMAND: {
             if (!st) break;
             WORD id = LOWORD(wParam);
@@ -2515,7 +2876,7 @@ static void show_transfer_conflict_modal(DmAppState *app, DmTransferConflictProm
         wc.lpfnWndProc = transfer_conflict_wnd_proc;
         wc.hInstance = app->hinstance;
         wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-        wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+        wc.hbrBackground = NULL;
         wc.lpszClassName = kCls;
         if (RegisterClassExW(&wc)) reg = true;
     }
@@ -2523,6 +2884,11 @@ static void show_transfer_conflict_modal(DmAppState *app, DmTransferConflictProm
     DmConflictDlgState st;
     memset(&st, 0, sizeof(st));
     st.prompt = prompt;
+    st.settings = app->settings;
+    st.pal = app->theme_pal;
+    st.brush_bg = CreateSolidBrush((COLORREF)dm_rgb_to_colorref(st.pal.window_bg));
+    st.brush_btn = CreateSolidBrush((COLORREF)dm_rgb_to_colorref(st.pal.surface_2));
+    st.font_ui = app->font_ui;
 
     RECT wr;
     GetWindowRect(app->hwnd, &wr);
@@ -2537,6 +2903,8 @@ static void show_transfer_conflict_modal(DmAppState *app, DmTransferConflictProm
         x, y, w, h, app->hwnd, NULL, app->hinstance, &st);
     if (!dlg) {
         EnableWindow(app->hwnd, TRUE);
+        if (st.brush_bg) DeleteObject(st.brush_bg);
+        if (st.brush_btn) DeleteObject(st.brush_btn);
         prompt->choice = DM_CONFLICT_RENAME;
         return;
     }
@@ -2548,6 +2916,8 @@ static void show_transfer_conflict_modal(DmAppState *app, DmTransferConflictProm
             DispatchMessageW(&m);
         }
     }
+    if (st.brush_bg) DeleteObject(st.brush_bg);
+    if (st.brush_btn) DeleteObject(st.brush_btn);
     EnableWindow(app->hwnd, TRUE);
     SetForegroundWindow(app->hwnd);
 }
@@ -3734,6 +4104,13 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
         app->insp_audio_delay_track_rect = (DmRect){ 0, 0, 0, 0 };
         app->insp_audio_loop_rect = (DmRect){ 0, 0, 0, 0 };
         app->insp_audio_play_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_builtin_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_blender_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_full_preview_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_anim_chk_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_clip_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_bake_pose_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_presenter_rect = (DmRect){ 0, 0, 0, 0 };
         return;
     }
     const DmThemePalette *pal = &app->theme_pal;
@@ -3860,6 +4237,127 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
             app->insp_audio_loop_rect = (DmRect){ 0, 0, 0, 0 };
             app->insp_audio_play_rect = (DmRect){ 0, 0, 0, 0 };
         }
+
+        bool show_model_controls = (ent->kind == DM_MEDIA_MODEL &&
+                                    (btn_top - y) >= dm_ui_scale_px(130, (int32_t)app->dpi, app->settings.ui_scale_pct));
+        bool has_rig_caps = (ent->model_has_skeleton || ent->model_clip_count > 0);
+        int model_block_h = 0;
+        if (show_model_controls) {
+            int row_h = dm_ui_scale_px(25, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            int gap_y = dm_ui_scale_px(5, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            model_block_h = row_h + gap_y;
+            if (has_rig_caps) {
+                model_block_h += row_h + gap_y;
+                if (ent->model_animation_enabled) model_block_h += row_h + gap_y;
+            }
+        }
+        int model_controls_top = show_model_controls ? (btn_top - model_block_h - 4) : btn_top;
+        if (show_model_controls) {
+            int row_h = dm_ui_scale_px(25, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            int gap_x = dm_ui_scale_px(5, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            int gap_y = dm_ui_scale_px(5, (int32_t)app->dpi, app->settings.ui_scale_pct);
+            int tw = rx - lx;
+            int w_bi = (tw - 2 * gap_x) * 28 / 100;
+            int w_bl = (tw - 2 * gap_x) * 28 / 100;
+            int cy = model_controls_top;
+
+            DmModelRendererMode eff_r = ent->model_has_renderer_override
+                ? ent->model_renderer_override
+                : app->settings.models_default_renderer;
+            app->insp_mdl_builtin_rect = (DmRect){ lx, cy, lx + w_bi, cy + row_h };
+            app->insp_mdl_blender_rect = (DmRect){ lx + w_bi + gap_x, cy, lx + w_bi + gap_x + w_bl, cy + row_h };
+            app->insp_mdl_full_preview_rect = (DmRect){ lx + w_bi + w_bl + 2 * gap_x, cy, rx, cy + row_h };
+
+            char ext_chk[16] = "";
+            dm_path_extension(ent->file_path, ext_chk, sizeof(ext_chk));
+            bool is_gltf_ext = (dm_strcasecmp_ascii(ext_chk, ".glb") == 0 || dm_strcasecmp_ascii(ext_chk, ".gltf") == 0);
+            DmRect rbtns[3] = { app->insp_mdl_builtin_rect, app->insp_mdl_blender_rect, app->insp_mdl_full_preview_rect };
+            const wchar_t *rlbls[3] = { L"Built-in", L"Blender", is_gltf_ext ? L"Open With..." : L"Full Preview" };
+            bool ract[3] = { eff_r == DM_MODEL_RENDERER_BUILTIN, eff_r == DM_MODEL_RENDERER_BLENDER, false };
+            for (int ri = 0; ri < 3; ++ri) {
+                draw_rounded_panel_button(hdc, rbtns[ri],
+                    (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->accent, ract[ri] ? 26 : 8)),
+                    (COLORREF)dm_rgb_to_colorref(ract[ri] ? pal->accent : dm_theme_blend_rgb(pal->surface_1, pal->border, 34)));
+                RECT wr = to_win_rect(rbtns[ri]);
+                SelectObject(hdc, app->font_small);
+                SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
+                DrawTextW(hdc, rlbls[ri], -1, &wr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            }
+            cy += row_h + gap_y;
+
+            if (has_rig_caps) {
+                app->insp_mdl_anim_chk_rect = (DmRect){ lx, cy, rx, cy + row_h };
+                draw_rounded_panel_button(hdc, app->insp_mdl_anim_chk_rect,
+                    (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->accent, ent->model_animation_enabled ? 22 : 6)),
+                    (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->border, 34)));
+                wchar_t chk_lbl[96];
+                _snwprintf(chk_lbl, 96, L"[%ls] Enable animation  (%u bones, %u clips)",
+                           ent->model_animation_enabled ? L"x" : L" ",
+                           ent->model_bone_count, ent->model_clip_count);
+                RECT cwr = to_win_rect(app->insp_mdl_anim_chk_rect);
+                cwr.left += 8;
+                SelectObject(hdc, app->font_small);
+                SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
+                DrawTextW(hdc, chk_lbl, -1, &cwr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                cy += row_h + gap_y;
+
+                if (ent->model_animation_enabled) {
+                    if (ent->model_clip_count > 0) {
+                        int w1 = (tw - 2 * gap_x) * 36 / 100;
+                        int w2 = (tw - 2 * gap_x) * 28 / 100;
+                        app->insp_mdl_clip_rect = (DmRect){ lx, cy, lx + w1, cy + row_h };
+                        app->insp_mdl_bake_pose_rect = (DmRect){ lx + w1 + gap_x, cy, lx + w1 + gap_x + w2, cy + row_h };
+                        app->insp_mdl_presenter_rect = (DmRect){ lx + w1 + w2 + 2 * gap_x, cy, rx, cy + row_h };
+                        wchar_t clip_lbl[48];
+                        _snwprintf(clip_lbl, 48, L"Clip %d/%u", ent->model_active_clip + 1, ent->model_clip_count);
+                        DmRect cbtns[3] = { app->insp_mdl_clip_rect, app->insp_mdl_bake_pose_rect, app->insp_mdl_presenter_rect };
+                        const wchar_t *clbls[3] = { clip_lbl, L"Bake Pose", L"Bone Presenter" };
+                        for (int ci = 0; ci < 3; ++ci) {
+                            draw_rounded_panel_button(hdc, cbtns[ci],
+                                (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->accent, ci == 2 ? 22 : 10)),
+                                (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->border, 34)));
+                            RECT cbr = to_win_rect(cbtns[ci]);
+                            SelectObject(hdc, app->font_small);
+                            SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
+                            DrawTextW(hdc, clbls[ci], -1, &cbr, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        }
+                    } else {
+                        app->insp_mdl_clip_rect = (DmRect){ 0, 0, 0, 0 };
+                        app->insp_mdl_bake_pose_rect = (DmRect){ 0, 0, 0, 0 };
+                        int w_pres = dm_ui_scale_px(116, (int32_t)app->dpi, app->settings.ui_scale_pct);
+                        app->insp_mdl_presenter_rect = (DmRect){ rx - w_pres, cy, rx, cy + row_h };
+                        RECT ncr = { lx, cy, rx - w_pres - gap_x, cy + row_h };
+                        SelectObject(hdc, app->font_small);
+                        SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
+                        DrawTextW(hdc, L"No animation clips in file", -1, &ncr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        draw_rounded_panel_button(hdc, app->insp_mdl_presenter_rect,
+                            (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->accent, 22)),
+                            (COLORREF)dm_rgb_to_colorref(dm_theme_blend_rgb(pal->surface_1, pal->border, 34)));
+                        RECT pbr = to_win_rect(app->insp_mdl_presenter_rect);
+                        SetTextColor(hdc, dm_rgb_to_colorref(pal->text_primary));
+                        DrawTextW(hdc, L"Bone Presenter", -1, &pbr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    }
+                } else {
+                    app->insp_mdl_clip_rect = (DmRect){ 0, 0, 0, 0 };
+                    app->insp_mdl_bake_pose_rect = (DmRect){ 0, 0, 0, 0 };
+                    app->insp_mdl_presenter_rect = (DmRect){ 0, 0, 0, 0 };
+                }
+            } else {
+                app->insp_mdl_anim_chk_rect = (DmRect){ 0, 0, 0, 0 };
+                app->insp_mdl_clip_rect = (DmRect){ 0, 0, 0, 0 };
+                app->insp_mdl_bake_pose_rect = (DmRect){ 0, 0, 0, 0 };
+                app->insp_mdl_presenter_rect = (DmRect){ 0, 0, 0, 0 };
+            }
+        } else {
+            app->insp_mdl_builtin_rect = (DmRect){ 0, 0, 0, 0 };
+            app->insp_mdl_blender_rect = (DmRect){ 0, 0, 0, 0 };
+            app->insp_mdl_full_preview_rect = (DmRect){ 0, 0, 0, 0 };
+            app->insp_mdl_anim_chk_rect = (DmRect){ 0, 0, 0, 0 };
+            app->insp_mdl_clip_rect = (DmRect){ 0, 0, 0, 0 };
+            app->insp_mdl_bake_pose_rect = (DmRect){ 0, 0, 0, 0 };
+            app->insp_mdl_presenter_rect = (DmRect){ 0, 0, 0, 0 };
+        }
+
         wchar_t wname[DM_MAX_NAME], wpath[DM_MAX_PATH], wcodec[64];
         utf8_to_wide(ent->file_name, wname, DM_MAX_NAME);
         utf8_to_wide(ent->file_path, wpath, DM_MAX_PATH);
@@ -3877,12 +4375,12 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
         DrawTextW(hdc, wname, -1, &nrc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
         y += 28;
 
-        wchar_t det[512];
+        wchar_t det[640];
         double kb = (double)ent->file_size / 1024.0;
         if (ent->kind == DM_MEDIA_AUDIO) {
             _snwprintf(
                 det,
-                512,
+                640,
                 L"Type: AUDIO (Hover Audition %d%%)\nSample Rate: %d Hz  |  Channels: %d\nDuration: %lld ms\nSize: %.1f KB  |  Codec: %ls\nCache: In-memory waveform (Not baked)\nPath: %ls",
                 app->settings.audio_preview_volume_pct,
                 ent->audio_wave.sample_rate,
@@ -3892,12 +4390,34 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
                 wcodec,
                 wpath
             );
+        } else if (ent->kind == DM_MEDIA_MODEL) {
+            char cap_str[128] = "";
+            wchar_t wcap[128] = L"", wdiag[128] = L"";
+            dm_model_format_capability_summary(
+                ent->model_has_mesh, ent->model_has_skeleton,
+                ent->model_bone_count, ent->model_clip_count,
+                cap_str, sizeof(cap_str));
+            utf8_to_wide(cap_str, wcap, 128);
+            utf8_to_wide(ent->model_diag_msg, wdiag, 128);
+            _snwprintf(
+                det,
+                640,
+                L"Type: 3D MODEL (%ls)\nThumbnail: %d x %d  |  Size: %.1f KB\n%ls%ls%ls\nPath: %ls",
+                wcodec,
+                ent->thumb_width,
+                ent->thumb_height,
+                kb,
+                wcap,
+                wdiag[0] ? L"\nNote: " : L"",
+                wdiag[0] ? wdiag : L"",
+                wpath
+            );
         } else {
             int32_t sw = ent->preview.ready ? ent->preview.media.source_width : (still ? still->width : ent->thumb_width);
             int32_t sh = ent->preview.ready ? ent->preview.media.source_height : (still ? still->height : ent->thumb_height);
             _snwprintf(
                 det,
-                512,
+                640,
                 L"Type: %hs%ls\nResolution: %d x %d\nSize: %.1f KB\nCodec: %ls\nPreview: 5s Muted (Space for QuickLook)\nPath: %ls",
                 dm_media_kind_label(ent->kind),
                 ent->kind == DM_MEDIA_VIDEO ? L" (Silent 5s)" : L"",
@@ -3908,9 +4428,10 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
                 wpath
             );
         }
+        int det_bottom = show_audio_controls ? audio_controls_top : (show_model_controls ? model_controls_top : btn_top);
         SelectObject(hdc, app->font_mono);
         SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
-        RECT drc = { lx, y, rx, (show_audio_controls ? audio_controls_top : btn_top) - 8 };
+        RECT drc = { lx, y, rx, det_bottom - 8 };
         DrawTextW(hdc, det, -1, &drc, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
 
         int gap = 5;
@@ -3947,6 +4468,13 @@ static void draw_inspector_pane(HDC hdc, DmAppState *app) {
         app->insp_audio_delay_track_rect = (DmRect){ 0, 0, 0, 0 };
         app->insp_audio_loop_rect = (DmRect){ 0, 0, 0, 0 };
         app->insp_audio_play_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_builtin_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_blender_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_full_preview_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_anim_chk_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_clip_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_bake_pose_rect = (DmRect){ 0, 0, 0, 0 };
+        app->insp_mdl_presenter_rect = (DmRect){ 0, 0, 0, 0 };
         SelectObject(hdc, app->font_ui);
         SetTextColor(hdc, dm_rgb_to_colorref(pal->text_muted));
         DrawTextW(hdc, L"Select a file or folder", -1, &stage_win, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -4109,6 +4637,7 @@ static void select_visible_index(DmAppState *app, int new_vi) {
     }
     pump_visible_previews(app);
     request_selected_still_decode(app);
+    ensure_selected_model_info_loaded(app);
 }
 
 static void start_outbound_file_drag(DmAppState *app, int pressed_vis) {
@@ -4325,6 +4854,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case WM_ACTIVATE:
             if (app) {
                 app->window_active = (LOWORD(wParam) != WA_INACTIVE);
+                dm_theme_apply_window_chrome(hwnd, &app->settings, &app->theme_pal, false, app->window_active, NULL);
                 dm_scheduler_set_paused_inactive(&app->scheduler, app->settings.pause_inactive && !app->window_active);
                 if (!app->window_active) {
                     stop_hover_audio(app, true);
@@ -5183,6 +5713,34 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 app->dragging_audio_delay = true;
                 SetCapture(hwnd);
                 update_inspector_audio_delay(app, mx);
+                return 0;
+            }
+            if (dm_ui_rect_contains(app->insp_mdl_builtin_rect, mx, my)) {
+                set_selected_model_renderer(app, DM_MODEL_RENDERER_BUILTIN);
+                return 0;
+            }
+            if (dm_ui_rect_contains(app->insp_mdl_blender_rect, mx, my)) {
+                set_selected_model_renderer(app, DM_MODEL_RENDERER_BLENDER);
+                return 0;
+            }
+            if (dm_ui_rect_contains(app->insp_mdl_full_preview_rect, mx, my)) {
+                open_selected_model_full_preview(app);
+                return 0;
+            }
+            if (dm_ui_rect_contains(app->insp_mdl_anim_chk_rect, mx, my)) {
+                toggle_selected_model_animation(app);
+                return 0;
+            }
+            if (dm_ui_rect_contains(app->insp_mdl_clip_rect, mx, my)) {
+                pick_selected_model_clip(app);
+                return 0;
+            }
+            if (dm_ui_rect_contains(app->insp_mdl_bake_pose_rect, mx, my)) {
+                trigger_selected_model_bake_pose(app);
+                return 0;
+            }
+            if (dm_ui_rect_contains(app->insp_mdl_presenter_rect, mx, my)) {
+                open_selected_model_bone_presenter(app);
                 return 0;
             }
 

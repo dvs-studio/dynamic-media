@@ -92,6 +92,11 @@ typedef enum DmAudioSpeakerStatus {
     DM_SPEAKER_ERROR = 5
 } DmAudioSpeakerStatus;
 
+typedef enum DmModelRendererMode {
+    DM_MODEL_RENDERER_BUILTIN = 0,
+    DM_MODEL_RENDERER_BLENDER = 1
+} DmModelRendererMode;
+
 typedef struct DmRect {
     int32_t left;
     int32_t top;
@@ -149,7 +154,24 @@ typedef struct DmVideoPreviewRecord {
     int64_t updated_at;
 } DmVideoPreviewRecord;
 
-#define DM_MODEL_THUMB_VERSION 1
+#define DM_MODEL_THUMB_VERSION 2
+
+typedef enum DmModelRendererSource {
+    DM_MODEL_RENDER_BUILTIN = 0,
+    DM_MODEL_RENDER_BLENDER = 1,
+    DM_MODEL_RENDER_SHELL = 2,
+    DM_MODEL_RENDER_MAYA = 3,
+    DM_MODEL_RENDER_OVERRIDE = 4
+} DmModelRendererSource;
+
+typedef enum DmModelThumbKind {
+    DM_MODEL_THUMB_MESH_STUDIO = 0,
+    DM_MODEL_THUMB_SKELETON_REST = 1,
+    DM_MODEL_THUMB_ACTION_POSE = 2,
+    DM_MODEL_THUMB_WIRE_POINTS = 3,
+    DM_MODEL_THUMB_APPROXIMATE = 4,
+    DM_MODEL_THUMB_CUSTOM_OVERRIDE = 5
+} DmModelThumbKind;
 
 typedef struct DmModelThumbRecord {
     int64_t id;
@@ -159,12 +181,17 @@ typedef struct DmModelThumbRecord {
     char cache_file[DM_MAX_NAME];
     int32_t parser_ver;
     int32_t renderer_ver;
+    int32_t renderer_source;
+    int32_t thumb_kind;
+    int32_t action_index;
+    int64_t sample_time_ms;
     int32_t width;
     int32_t height;
     bool user_override;
     int32_t bg_style;
     int64_t cache_bytes;
     int64_t updated_at;
+    char diag_summary[128];
 } DmModelThumbRecord;
 
 typedef struct DmFrame {
@@ -240,6 +267,16 @@ typedef struct DmMediaEntry {
     DmCardPreviewState preview;
     DmAudioWaveform audio_wave;
     uint32_t vu_phase;
+    bool model_has_renderer_override;
+    DmModelRendererMode model_renderer_override;
+    bool model_animation_enabled;
+    int32_t model_active_clip;
+    bool model_has_mesh;
+    bool model_has_skeleton;
+    bool model_info_loaded;
+    uint32_t model_bone_count;
+    uint32_t model_clip_count;
+    char model_diag_msg[128];
 } DmMediaEntry;
 
 #endif /* DM_TYPES_H */

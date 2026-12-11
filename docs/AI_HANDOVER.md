@@ -18,11 +18,11 @@ Detailed technical references:
 8. Fix immediate Settings descendant repaint after theme/font changes.
 9. Pass full Windows CI, real Windows 10/11 acceptance, install/runtime/package checks and final artifact upload; synchronize all docs.
 
-**Project boundary:** Do not begin Seamless-Cam while Dynamic Media has open work-package or release gates. Once Dynamic Media is release-verified, stop in this repository and wait for the user's separate Seamless-Cam instruction. Do not cross-edit or combine the two repositories.
+**Project boundary:** Do not begin Seamless-Cam while Dynamic Media has open release gates. Once Dynamic Media passes Windows CI and manual Windows 10/11 acceptance, stop in this repository and wait for the user's separate Seamless-Cam instruction. Do not cross-edit or combine the two repositories.
 
 **FTP boundary:** FTP networking remains separately assigned and is not part of this closeout plan. Follow `docs/AI_STUDIO_FTP_INTEGRATION_CONTRACT.md`; do not embed credentials in URIs, command lines, logs or cache metadata.
 
-**Status:** this is a consolidated coding handoff, not evidence that the remaining features are implemented. Consult the implementation-status document and actual source/CI evidence before changing any item to complete.
+**Status (2026-12-11):** Work Packages **WP1–WP7** and **WP8** source/test additions are **Implemented** across `native/`, `tests/`, `resources/`, `vcpkg.json`, `CMakeLists.txt`, and `.github/workflows/windows-build.yml`. Pure-C17 tests (`test_settings_and_layout`, `test_navigation_quicklook`, `test_paths_and_formats`) and a Linux C17 `dm_model_anim` + `dm_bone_presenter` check compile and pass under `gcc -std=c17 -Wall -Wextra -Werror -fsanitize=address,undefined` on Linux. Full Windows MSVC x64 + Ninja + vcpkg (`assimp`) compilation, 6/6 CTest targets, `--self-check`, portable ZIP packaging, and manual Windows 10/11 desktop acceptance remain **Awaiting Windows CI / Pending manual Windows verification**.
 
 ## Active native engineering update — 2026-12-10
 

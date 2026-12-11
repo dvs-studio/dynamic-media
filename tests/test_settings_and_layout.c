@@ -597,6 +597,33 @@ int main(void) {
     dm_settings_apply_video_cache_preset(&s, DM_VCACHE_HIGH);
     DM_CHECK(s.video_cache_fps == 15 && s.video_cache_max_dim_px == 480);
 
+    /* 11. DWM chrome color derivation, BGR COLORREF conversion, contrast & 3D model settings */
+    DM_CHECK(dm_rgb_to_colorref(0x123456u) == 0x563412u);
+    DM_CHECK(dm_colorref_to_rgb(0x563412u) == 0x123456u);
+
+    DmThemeChromeColors cc_dark, cc_light;
+    dm_theme_compute_chrome_colors(&p_dark, &cc_dark);
+    dm_theme_compute_chrome_colors(&p_light, &cc_light);
+    DM_CHECK(cc_dark.dark_mode_hint == true);
+    DM_CHECK(cc_light.dark_mode_hint == false);
+    DM_CHECK(cc_dark.active_border_rgb != cc_dark.inactive_border_rgb);
+    DM_CHECK(cc_light.active_border_rgb != cc_light.inactive_border_rgb);
+    DM_CHECK(cc_dark.caption_colorref == dm_rgb_to_colorref(cc_dark.caption_rgb));
+    DM_CHECK(dm_theme_contrast_ratio(cc_dark.caption_rgb, cc_dark.text_rgb) >= 4.5);
+    DM_CHECK(dm_theme_contrast_ratio(cc_light.caption_rgb, cc_light.text_rgb) >= 4.5);
+
+    MockStore mdl_store;
+    memset(&mdl_store, 0, sizeof(mdl_store));
+    mdl_store.pairs[mdl_store.count++] = (MockKvPair){ "models.default_renderer", "blender" };
+    mdl_store.pairs[mdl_store.count++] = (MockKvPair){ "models.prefer_shell_thumbnail", "1" };
+    DM_CHECK(dm_settings_load_all(&s, NULL, mock_get_fn, &mdl_store));
+    DM_CHECK(s.models_default_renderer == DM_MODEL_RENDERER_BLENDER);
+    DM_CHECK(s.models_prefer_shell_thumbnail == true);
+
+    dm_settings_reset_category(&s, DM_SCAT_CACHE);
+    DM_CHECK(s.models_default_renderer == DM_MODEL_RENDERER_BUILTIN);
+    DM_CHECK(s.models_prefer_shell_thumbnail == false);
+
     free(sched);
     printf("test_settings_and_layout: PASSED\n");
     return 0;

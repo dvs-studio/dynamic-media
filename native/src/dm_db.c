@@ -225,12 +225,17 @@ bool dm_db_open(const char *xcache_root, DmDatabase **out_db) {
         "  cache_file TEXT NOT NULL,"
         "  parser_ver INTEGER NOT NULL DEFAULT 1,"
         "  renderer_ver INTEGER NOT NULL DEFAULT 1,"
+        "  renderer_source INTEGER NOT NULL DEFAULT 0,"
+        "  thumb_kind INTEGER NOT NULL DEFAULT 0,"
+        "  action_index INTEGER NOT NULL DEFAULT 0,"
+        "  sample_time_ms INTEGER NOT NULL DEFAULT 0,"
         "  width INTEGER NOT NULL DEFAULT 0,"
         "  height INTEGER NOT NULL DEFAULT 0,"
         "  user_override INTEGER NOT NULL DEFAULT 0,"
         "  bg_style INTEGER NOT NULL DEFAULT 0,"
         "  cache_bytes INTEGER NOT NULL DEFAULT 0,"
-        "  updated_at INTEGER NOT NULL"
+        "  updated_at INTEGER NOT NULL,"
+        "  diag_summary TEXT NOT NULL DEFAULT ''"
         ");"
         "CREATE TABLE IF NOT EXISTS app_settings ("
         "  key TEXT PRIMARY KEY,"
@@ -245,6 +250,11 @@ bool dm_db_open(const char *xcache_root, DmDatabase **out_db) {
     /* Compatibility migrations for pre-existing xcache.db files */
     exec_sql(db->conn, "ALTER TABLE thumbnails ADD COLUMN thumb_max_dim INTEGER NOT NULL DEFAULT 256;");
     exec_sql(db->conn, "ALTER TABLE thumbnails ADD COLUMN resampler_ver INTEGER NOT NULL DEFAULT 1;");
+    exec_sql(db->conn, "ALTER TABLE model_thumbs ADD COLUMN renderer_source INTEGER NOT NULL DEFAULT 0;");
+    exec_sql(db->conn, "ALTER TABLE model_thumbs ADD COLUMN thumb_kind INTEGER NOT NULL DEFAULT 0;");
+    exec_sql(db->conn, "ALTER TABLE model_thumbs ADD COLUMN action_index INTEGER NOT NULL DEFAULT 0;");
+    exec_sql(db->conn, "ALTER TABLE model_thumbs ADD COLUMN sample_time_ms INTEGER NOT NULL DEFAULT 0;");
+    exec_sql(db->conn, "ALTER TABLE model_thumbs ADD COLUMN diag_summary TEXT NOT NULL DEFAULT '';");
 
     *out_db = db;
     return true;
@@ -920,7 +930,8 @@ bool dm_db_get_model_thumb(DmDatabase *db, const char *source_path, DmModelThumb
 
     const char *sql =
         "SELECT id, source_path, source_mtime, source_size, cache_file, parser_ver, renderer_ver, "
-        "width, height, user_override, bg_style, cache_bytes, updated_at "
+        "renderer_source, thumb_kind, action_index, sample_time_ms, "
+        "width, height, user_override, bg_style, cache_bytes, updated_at, diag_summary "
         "FROM model_thumbs WHERE source_path = ?1;";
 
     db_lock(db);
@@ -933,18 +944,26 @@ bool dm_db_get_model_thumb(DmDatabase *db, const char *source_path, DmModelThumb
     int rc = sqlite3_step(stmt);
     if (rc == SQLITE_ROW) {
         out_rec->id = sqlite3_column_int64(stmt, 0);
-        dm_copy_str(out_rec->source_path, sizeof(out_rec->source_path), (const char *)sqlite3_column_text(stmt, 1));
+        const char *sp = (const char *)sqlite3_column_text(stmt, 1);
+        dm_copy_str(out_rec->source_path, sizeof(out_rec->source_path), sp ? sp : "");
         out_rec->source_mtime = sqlite3_column_int64(stmt, 2);
         out_rec->source_size = sqlite3_column_int64(stmt, 3);
-        dm_copy_str(out_rec->cache_file, sizeof(out_rec->cache_file), (const char *)sqlite3_column_text(stmt, 4));
+        const char *cf = (const char *)sqlite3_column_text(stmt, 4);
+        dm_copy_str(out_rec->cache_file, sizeof(out_rec->cache_file), cf ? cf : "");
         out_rec->parser_ver = sqlite3_column_int(stmt, 5);
         out_rec->renderer_ver = sqlite3_column_int(stmt, 6);
-        out_rec->width = sqlite3_column_int(stmt, 7);
-        out_rec->height = sqlite3_column_int(stmt, 8);
-        out_rec->user_override = (sqlite3_column_int(stmt, 9) != 0);
-        out_rec->bg_style = sqlite3_column_int(stmt, 10);
-        out_rec->cache_bytes = sqlite3_column_int64(stmt, 11);
-        out_rec->updated_at = sqlite3_column_int64(stmt, 12);
+        out_rec->renderer_source = sqlite3_column_int(stmt, 7);
+        out_rec->thumb_kind = sqlite3_column_int(stmt, 8);
+        out_rec->action_index = sqlite3_column_int(stmt, 9);
+        out_rec->sample_time_ms = sqlite3_column_int64(stmt, 10);
+        out_rec->width = sqlite3_column_int(stmt, 11);
+        out_rec->height = sqlite3_column_int(stmt, 12);
+        out_rec->user_override = (sqlite3_column_int(stmt, 13) != 0);
+        out_rec->bg_style = sqlite3_column_int(stmt, 14);
+        out_rec->cache_bytes = sqlite3_column_int64(stmt, 15);
+        out_rec->updated_at = sqlite3_column_int64(stmt, 16);
+        const char *ds = (const char *)sqlite3_column_text(stmt, 17);
+        dm_copy_str(out_rec->diag_summary, sizeof(out_rec->diag_summary), ds ? ds : "");
         *out_found = true;
     }
     sqlite3_finalize(stmt);
@@ -974,6 +993,32 @@ bool dm_db_is_model_thumb_fresh(
     return rec->cache_bytes > 0;
 }
 
+bool dm_db_is_model_thumb_fresh_ex(
+    const DmModelThumbRecord *rec,
+    int64_t source_mtime,
+    int64_t source_size,
+    int32_t expected_size_px,
+    int32_t expected_bg_style,
+    int32_t expected_renderer_source,
+    int32_t expected_thumb_kind,
+    int32_t expected_action_index,
+    int64_t expected_sample_time_ms
+) {
+    if (!dm_db_is_model_thumb_fresh(rec, source_mtime, source_size, expected_size_px, expected_bg_style)) {
+        return false;
+    }
+    if (rec->user_override) {
+        return true;
+    }
+    if (rec->renderer_source != expected_renderer_source) return false;
+    if (expected_thumb_kind >= 0 && rec->thumb_kind != expected_thumb_kind) return false;
+    if (rec->thumb_kind == DM_MODEL_THUMB_ACTION_POSE) {
+        if (rec->action_index != expected_action_index) return false;
+        if (rec->sample_time_ms != expected_sample_time_ms) return false;
+    }
+    return true;
+}
+
 bool dm_db_upsert_model_thumb(DmDatabase *db, const DmModelThumbRecord *rec) {
     if (!db || !db->conn || !rec || !rec->source_path[0] || !rec->cache_file[0]) {
         return false;
@@ -990,20 +1035,26 @@ bool dm_db_upsert_model_thumb(DmDatabase *db, const DmModelThumbRecord *rec) {
     const char *sql =
         "INSERT INTO model_thumbs "
         "(source_path, source_mtime, source_size, cache_file, parser_ver, renderer_ver, "
-        " width, height, user_override, bg_style, cache_bytes, updated_at) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) "
+        " renderer_source, thumb_kind, action_index, sample_time_ms, "
+        " width, height, user_override, bg_style, cache_bytes, updated_at, diag_summary) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) "
         "ON CONFLICT(source_path) DO UPDATE SET "
         "source_mtime = excluded.source_mtime,"
         "source_size = excluded.source_size,"
         "cache_file = excluded.cache_file,"
         "parser_ver = excluded.parser_ver,"
         "renderer_ver = excluded.renderer_ver,"
+        "renderer_source = excluded.renderer_source,"
+        "thumb_kind = excluded.thumb_kind,"
+        "action_index = excluded.action_index,"
+        "sample_time_ms = excluded.sample_time_ms,"
         "width = excluded.width,"
         "height = excluded.height,"
         "user_override = excluded.user_override,"
         "bg_style = excluded.bg_style,"
         "cache_bytes = excluded.cache_bytes,"
-        "updated_at = excluded.updated_at;";
+        "updated_at = excluded.updated_at,"
+        "diag_summary = excluded.diag_summary;";
 
     db_lock(db);
     sqlite3_stmt *stmt = NULL;
@@ -1015,12 +1066,17 @@ bool dm_db_upsert_model_thumb(DmDatabase *db, const DmModelThumbRecord *rec) {
         sqlite3_bind_text(stmt, 4, rec->cache_file, -1, SQLITE_TRANSIENT);
         sqlite3_bind_int(stmt, 5, rec->parser_ver > 0 ? rec->parser_ver : DM_MODEL_THUMB_VERSION);
         sqlite3_bind_int(stmt, 6, rec->renderer_ver > 0 ? rec->renderer_ver : DM_MODEL_THUMB_VERSION);
-        sqlite3_bind_int(stmt, 7, rec->width);
-        sqlite3_bind_int(stmt, 8, rec->height);
-        sqlite3_bind_int(stmt, 9, rec->user_override ? 1 : 0);
-        sqlite3_bind_int(stmt, 10, rec->bg_style);
-        sqlite3_bind_int64(stmt, 11, rec->cache_bytes);
-        sqlite3_bind_int64(stmt, 12, ts);
+        sqlite3_bind_int(stmt, 7, rec->renderer_source);
+        sqlite3_bind_int(stmt, 8, rec->thumb_kind);
+        sqlite3_bind_int(stmt, 9, rec->action_index);
+        sqlite3_bind_int64(stmt, 10, rec->sample_time_ms);
+        sqlite3_bind_int(stmt, 11, rec->width);
+        sqlite3_bind_int(stmt, 12, rec->height);
+        sqlite3_bind_int(stmt, 13, rec->user_override ? 1 : 0);
+        sqlite3_bind_int(stmt, 14, rec->bg_style);
+        sqlite3_bind_int64(stmt, 15, rec->cache_bytes);
+        sqlite3_bind_int64(stmt, 16, ts);
+        sqlite3_bind_text(stmt, 17, rec->diag_summary, -1, SQLITE_TRANSIENT);
         ok = (sqlite3_step(stmt) == SQLITE_DONE);
         sqlite3_finalize(stmt);
     }

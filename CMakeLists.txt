@@ -15,6 +15,7 @@ find_package(WebP CONFIG REQUIRED)
 find_package(GIF REQUIRED)
 find_package(PNG REQUIRED)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
+find_package(assimp CONFIG REQUIRED)
 
 # Shared core library (C17)
 add_library(dm_core STATIC
@@ -36,7 +37,9 @@ add_library(dm_core STATIC
     native/src/dm_shell_actions.c
     native/src/dm_shell_thumbs.c
     native/src/dm_video_cache.c
+    native/src/dm_model_anim.c
     native/src/dm_model_thumb.c
+    native/src/dm_bone_presenter.c
     native/src/dm_seq_export.c
     native/src/dm_gallery_input.c
     native/src/dm_db.c
@@ -64,7 +67,10 @@ target_link_libraries(dm_core
         GIF::GIF
         PNG::PNG
         unofficial::sqlite3::sqlite3
+        assimp::assimp
 )
+
+target_compile_definitions(dm_core PUBLIC DM_HAS_ASSIMP=1)
 
 if(WIN32)
     target_link_libraries(dm_core
@@ -251,6 +257,7 @@ install(FILES
 install(DIRECTORY
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons"
     "${CMAKE_CURRENT_SOURCE_DIR}/resources/branding"
+    "${CMAKE_CURRENT_SOURCE_DIR}/resources/viewer"
     DESTINATION resources
 )
 

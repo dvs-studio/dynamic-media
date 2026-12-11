@@ -152,6 +152,8 @@ enum {
     IDC_CAC_BLENDER_FB = 3712,
     IDC_CAC_BLENDER_EDIT = 3713,
     IDC_CAC_BLENDER_BROWSE = 3714,
+    IDC_CAC_MODEL_RENDERER = 3715,
+    IDC_CAC_MODEL_SHELL = 3716,
 
     /* Explorer */
     IDC_EXP_ENABLE = 3801,
@@ -283,7 +285,9 @@ typedef struct DmSettingsDlgState {
     RECT swatch_rects[5];
 
     HWND page_controls[160];
+    bool page_control_mono[160];
     int page_control_count;
+    bool window_active;
 } DmSettingsDlgState;
 
 static void dlg_u8_to_w(const char *s, wchar_t *out, int cap) {
@@ -310,7 +314,35 @@ static COLORREF cr_rgb(uint32_t rgb) {
     return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
 }
 
+static BOOL CALLBACK invalidate_child_tree_cb(HWND child, LPARAM erase_param) {
+    if (child && IsWindow(child)) {
+        InvalidateRect(child, NULL, erase_param ? TRUE : FALSE);
+    }
+    return TRUE;
+}
+
+static void settings_invalidate_and_paint_tree(HWND root, bool erase_bg) {
+    if (!root || !IsWindow(root)) return;
+    EnumChildWindows(root, invalidate_child_tree_cb, (LPARAM)(erase_bg ? 1 : 0));
+    UINT flags = RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW | (erase_bg ? RDW_ERASE : RDW_NOERASE);
+    RedrawWindow(root, NULL, NULL, flags);
+}
+
+static HFONT create_dlg_font_scaled(const char *family_u8, int base_dip, UINT dpi, int pct, int weight, DWORD pitch_and_family) {
+    int eff = (int)dpi;
+    if (pct < 90) pct = 90;
+    if (pct > 130) pct = 130;
+    eff = (eff * pct) / 100;
+    wchar_t wname[64] = L"Segoe UI";
+    if (family_u8 && *family_u8) {
+        dlg_u8_to_w(family_u8, wname, 64);
+    }
+    return CreateFontW(-MulDiv(base_dip, eff, 96), 0, 0, 0, weight, FALSE, FALSE, FALSE,
+                       DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, pitch_and_family, wname);
+}
+
 static void refresh_dlg_theme_resources(DmSettingsDlgState *st) {
+    if (!st) return;
     dm_theme_resolve_palette(&st->draft, &st->preview_palette);
     if (st->brush_bg) DeleteObject(st->brush_bg);
     if (st->brush_panel) DeleteObject(st->brush_panel);
@@ -318,11 +350,53 @@ static void refresh_dlg_theme_resources(DmSettingsDlgState *st) {
     st->brush_bg = CreateSolidBrush(cr_rgb(st->preview_palette.window_bg));
     st->brush_panel = CreateSolidBrush(cr_rgb(st->preview_palette.surface_1));
     st->brush_ctrl = CreateSolidBrush(cr_rgb(st->preview_palette.surface_2));
+
+    UINT dpi = st->hwnd ? GetDpiForWindow(st->hwnd) : (st->host.owner_hwnd ? GetDpiForWindow(st->host.owner_hwnd) : 96);
+    if (dpi == 0) dpi = 96;
+    int pct = st->preview_palette.font_size_pct;
+    int ui_w = st->preview_palette.font_bold_ui ? FW_SEMIBOLD : FW_NORMAL;
+
+    HFONT new_ui = create_dlg_font_scaled(st->preview_palette.ui_font, 13, dpi, pct, ui_w, 0);
+    HFONT new_title = create_dlg_font_scaled(st->preview_palette.heading_font, 17, dpi, pct, FW_SEMIBOLD, 0);
+    HFONT new_mono = create_dlg_font_scaled(st->preview_palette.mono_font, 12, dpi, pct, FW_NORMAL, FIXED_PITCH);
+
+    HFONT old_ui = st->font_ui;
+    HFONT old_title = st->font_title;
+    HFONT old_mono = st->font_mono;
+    if (new_ui) st->font_ui = new_ui;
+    if (new_title) st->font_title = new_title;
+    if (new_mono) st->font_mono = new_mono;
+
+    if (st->hwnd) {
+        if (st->cat_list && IsWindow(st->cat_list)) {
+            SendMessageW(st->cat_list, WM_SETFONT, (WPARAM)st->font_ui, FALSE);
+        }
+        static const int kFrameBtns[] = {
+            IDC_SET_BTN_RESET_CAT, IDC_SET_BTN_RESET_ALL,
+            IDC_SET_BTN_APPLY, IDC_SET_BTN_SAVE, IDC_SET_BTN_CANCEL
+        };
+        for (size_t i = 0; i < sizeof(kFrameBtns) / sizeof(kFrameBtns[0]); ++i) {
+            HWND b = GetDlgItem(st->hwnd, kFrameBtns[i]);
+            if (b) SendMessageW(b, WM_SETFONT, (WPARAM)st->font_ui, FALSE);
+        }
+        for (int i = 0; i < st->page_control_count; ++i) {
+            if (st->page_controls[i] && IsWindow(st->page_controls[i])) {
+                SendMessageW(st->page_controls[i], WM_SETFONT,
+                             (WPARAM)(st->page_control_mono[i] ? st->font_mono : st->font_ui), FALSE);
+            }
+        }
+        dm_theme_apply_window_chrome(st->hwnd, &st->draft, &st->preview_palette, false, st->window_active, NULL);
+    }
+
+    if (old_ui && old_ui != st->font_ui) DeleteObject(old_ui);
+    if (old_title && old_title != st->font_title) DeleteObject(old_title);
+    if (old_mono && old_mono != st->font_mono) DeleteObject(old_mono);
+
     if (st->content_pane) {
-        RedrawWindow(st->content_pane, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE);
+        settings_invalidate_and_paint_tree(st->content_pane, true);
     }
     if (st->hwnd) {
-        RedrawWindow(st->hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE);
+        settings_invalidate_and_paint_tree(st->hwnd, true);
     }
 }
 
@@ -412,6 +486,7 @@ static HWND add_ctrl(
         SetWindowTheme(c, L"", L"");
         SendMessageW(c, WM_SETFONT, (WPARAM)(mono ? st->font_mono : st->font_ui), TRUE);
         if (st->page_control_count < 160) {
+            st->page_control_mono[st->page_control_count] = mono;
             st->page_controls[st->page_control_count++] = c;
         }
     }
@@ -906,12 +981,16 @@ static void build_category_page(DmSettingsDlgState *st) {
             add_checkbox(st, IDC_CAC_TELEMETRY, L"Show .xcache count and size in status bar", left, y, col_w, row_h, d->show_cache_telemetry); y += row_h + 8;
 
             /* 3D Model Thumbnail Settings */
-            add_checkbox(st, IDC_CAC_MODEL_THUMBS, L"Generate studio .xpng thumbnails for 3D models (.glb/.gltf/.fbx/.obj)", left, y, col_w, row_h, d->models_generate_thumbnails); y += row_h + 4;
+            static const wchar_t *kModelRenderer[] = { L"Built-in (Fast Native Geometry)", L"Blender (External Headless)" };
+            add_checkbox(st, IDC_CAC_MODEL_THUMBS, L"Generate studio .xpng thumbnails for 3D & motion models (.glb/.fbx/.obj/.stl/.ply/.3ds/.3mf/.dae/.usd/.bvh/.ma)", left, y, col_w, row_h, d->models_generate_thumbnails); y += row_h + 4;
+            add_ctrl(st, L"STATIC", L"3D default renderer:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
+            add_combo(st, IDC_CAC_MODEL_RENDERER, ctrl_x, y, ctrl_w, s_px(st->hwnd, 100), kModelRenderer, 2, d->models_default_renderer == DM_MODEL_RENDERER_BLENDER ? 1 : 0); y += row_h + 4;
+            add_checkbox(st, IDC_CAC_MODEL_SHELL, L"Prefer real Windows Shell thumbnail when an OS 3D handler is installed", left, y, col_w, row_h, d->models_prefer_shell_thumbnail); y += row_h + 4;
             add_ctrl(st, L"STATIC", L"3D thumbnail size (128-1024 px):", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_ctrl(st, L"EDIT", msbuf, WS_BORDER | ES_NUMBER | WS_TABSTOP, ctrl_x, y + 2, s_px(st->hwnd, 90), row_h - 4, IDC_CAC_MODEL_SIZE, true); y += row_h + 4;
             add_ctrl(st, L"STATIC", L"3D backdrop style:", SS_LEFT | SS_CENTERIMAGE, left, y, lbl_w, row_h, 0, false);
             add_combo(st, IDC_CAC_MODEL_BG, ctrl_x, y, ctrl_w, s_px(st->hwnd, 120), kModelBg, 3, (int)d->models_bg_style); y += row_h + 4;
-            add_checkbox(st, IDC_CAC_BLENDER_FB, L"Optional external Blender headless fallback for complex rigs", left, y, col_w, row_h, d->models_blender_fallback_enabled); y += row_h + 4;
+            add_checkbox(st, IDC_CAC_BLENDER_FB, L"Optional external Blender headless fallback when Built-in mode fails", left, y, col_w, row_h, d->models_blender_fallback_enabled); y += row_h + 4;
             {
                 int btn_w = s_px(st->hwnd, 84);
                 int edit_w = col_w - lbl_w - btn_w - s_px(st->hwnd, 18);
@@ -1203,6 +1282,8 @@ static void read_current_page_into_draft(DmSettingsDlgState *st) {
             d->show_cache_telemetry = is_checked(p, IDC_CAC_TELEMETRY);
 
             d->models_generate_thumbnails = is_checked(p, IDC_CAC_MODEL_THUMBS);
+            d->models_default_renderer = (combo_sel(p, IDC_CAC_MODEL_RENDERER) == 1) ? DM_MODEL_RENDERER_BLENDER : DM_MODEL_RENDERER_BUILTIN;
+            d->models_prefer_shell_thumbnail = is_checked(p, IDC_CAC_MODEL_SHELL);
             GetDlgItemTextW(p, IDC_CAC_MODEL_SIZE, wbuf, 32);
             d->models_thumb_size_px = _wtoi(wbuf);
             d->models_bg_style = (DmModelBgStyle)combo_sel(p, IDC_CAC_MODEL_BG);
@@ -1265,6 +1346,14 @@ static LRESULT CALLBACK settings_pane_proc(HWND pane, UINT msg, WPARAM wParam, L
             SetWindowLongPtrW(pane, GWLP_USERDATA, (LONG_PTR)st);
             return 0;
         }
+        case WM_ERASEBKGND:
+            if (st && st->brush_bg) {
+                RECT rc;
+                GetClientRect(pane, &rc);
+                FillRect((HDC)wParam, &rc, st->brush_bg);
+                return 1;
+            }
+            break;
         case WM_VSCROLL: {
             if (!st) break;
             RECT rc; GetClientRect(pane, &rc);
@@ -1332,7 +1421,7 @@ static LRESULT CALLBACK settings_pane_proc(HWND pane, UINT msg, WPARAM wParam, L
                         sync_custom_hexes_from_palette(&st->draft, &pal);
                         refresh_dlg_theme_resources(st);
                         build_category_page(st);
-                        InvalidateRect(st->hwnd, NULL, TRUE);
+                        settings_invalidate_and_paint_tree(st->hwnd, true);
                         return 0;
                     }
                 }
@@ -1556,9 +1645,27 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 SetWindowTheme(b, L"", L"");
                 SendMessageW(b, WM_SETFONT, (WPARAM)st->font_ui, TRUE);
             }
+            st->window_active = true;
+            dm_theme_apply_window_chrome(hwnd, &st->draft, &st->preview_palette, false, st->window_active, NULL);
             layout_settings_frame(st);
             return 0;
         }
+
+        case WM_ACTIVATE:
+            if (st) {
+                st->window_active = (LOWORD(wParam) != WA_INACTIVE);
+                dm_theme_apply_window_chrome(hwnd, &st->draft, &st->preview_palette, false, st->window_active, NULL);
+            }
+            return 0;
+
+        case WM_ERASEBKGND:
+            if (st && st->brush_bg) {
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                FillRect((HDC)wParam, &rc, st->brush_bg);
+                return 1;
+            }
+            break;
 
         case WM_DRAWITEM: {
             if (!st) break;
@@ -1613,12 +1720,21 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
         case WM_TIMER:
             if (st && wParam == 0xD350u) {
-                /* Refresh dynamic settings content only; never rebuild or restart the main app. */
-                if (st->active_cat == DM_SCAT_CACHE) refresh_cache_stats_label(st);
-                if (st->active_cat == DM_SCAT_APPEARANCE) update_contrast_status_label(st);
-                if (st->content_pane) {
-                    InvalidateRect(st->content_pane, NULL, FALSE);
-                    UpdateWindow(st->content_pane);
+                /* Refresh only the changed dynamic readout control without disturbing user focus or inputs. */
+                if (st->active_cat == DM_SCAT_CACHE && st->content_pane) {
+                    refresh_cache_stats_label(st);
+                    HWND lbl = GetDlgItem(st->content_pane, IDC_CAC_STATS);
+                    if (lbl) {
+                        InvalidateRect(lbl, NULL, TRUE);
+                        UpdateWindow(lbl);
+                    }
+                } else if (st->active_cat == DM_SCAT_APPEARANCE && st->content_pane) {
+                    update_contrast_status_label(st);
+                    HWND lbl = GetDlgItem(st->content_pane, IDC_APP_CONTRAST_INFO);
+                    if (lbl) {
+                        InvalidateRect(lbl, NULL, TRUE);
+                        UpdateWindow(lbl);
+                    }
                 }
                 return 0;
             }
@@ -1717,7 +1833,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                     }
                     refresh_dlg_theme_resources(st);
                     build_category_page(st);
-                    InvalidateRect(hwnd, NULL, TRUE);
+                    settings_invalidate_and_paint_tree(st->hwnd, true);
                     return 0;
                 }
                 if (id == IDC_APP_WIN_PICK || id == IDC_APP_PANEL_PICK ||
@@ -1764,16 +1880,20 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                         }
                         refresh_dlg_theme_resources(st);
                         build_category_page(st);
-                        InvalidateRect(hwnd, NULL, TRUE);
+                        settings_invalidate_and_paint_tree(st->hwnd, true);
                     }
                     return 0;
                 }
                 if ((code == EN_CHANGE && (id == IDC_APP_WIN_HEX || id == IDC_APP_PANEL_HEX ||
                                            id == IDC_APP_CARD_HEX || id == IDC_APP_ACCENT_HEX ||
-                                           id == IDC_APP_TEXT_HEX || id == IDC_APP_ICON_HEX)) ||
-                    (code == CBN_SELCHANGE && (id == IDC_APP_TEXT_MODE || id == IDC_APP_ICON_MODE))) {
+                                           id == IDC_APP_TEXT_HEX || id == IDC_APP_ICON_HEX ||
+                                           id == IDC_APP_FONT_SCALE)) ||
+                    (code == CBN_SELCHANGE && (id == IDC_APP_TEXT_MODE || id == IDC_APP_ICON_MODE ||
+                                               id == IDC_APP_FONT_PROFILE || id == IDC_APP_MAT_MODE ||
+                                               id == IDC_APP_MAT_SCOPE || id == IDC_APP_DENSITY)) ||
+                    (code == BN_CLICKED && (id == IDC_APP_FONT_BOLD || id == IDC_APP_MAT_ENABLE))) {
                     if (code == EN_CHANGE && id != IDC_APP_TEXT_HEX && id != IDC_APP_ICON_HEX &&
-                        st->draft.theme_preset != DM_PRESET_CUSTOM) {
+                        id != IDC_APP_FONT_SCALE && st->draft.theme_preset != DM_PRESET_CUSTOM) {
                         sync_custom_hexes_from_palette(&st->draft, &st->preview_palette);
                         st->draft.theme_preset = DM_PRESET_CUSTOM;
                         SendMessageW(GetDlgItem(st->content_pane, IDC_APP_PRESET), CB_SETCURSEL, (WPARAM)DM_PRESET_CUSTOM, 0);
@@ -1781,8 +1901,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                     read_current_page_into_draft(st);
                     refresh_dlg_theme_resources(st);
                     update_contrast_status_label(st);
-                    RedrawWindow(st->content_pane, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-                    InvalidateRect(st->hwnd, NULL, TRUE);
+                    settings_invalidate_and_paint_tree(st->hwnd, true);
                     return 0;
                 }
             }
@@ -1976,7 +2095,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                     dm_settings_reset_all(&st->draft);
                     refresh_dlg_theme_resources(st);
                     build_category_page(st);
-                    InvalidateRect(hwnd, NULL, TRUE);
+                    settings_invalidate_and_paint_tree(hwnd, true);
                 }
                 return 0;
             }
@@ -1984,7 +2103,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 dm_settings_reset_category(&st->draft, st->active_cat);
                 refresh_dlg_theme_resources(st);
                 build_category_page(st);
-                InvalidateRect(hwnd, NULL, TRUE);
+                settings_invalidate_and_paint_tree(hwnd, true);
                 return 0;
             }
             if (id == IDC_SET_BTN_APPLY) {
@@ -1994,7 +2113,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                     st->host.on_apply(&st->draft, false, st->host.user_data);
                 }
                 refresh_dlg_theme_resources(st);
-                RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_UPDATENOW);
+                settings_invalidate_and_paint_tree(hwnd, true);
                 return 0;
             }
             if (id == IDC_SET_BTN_SAVE) {
@@ -2021,7 +2140,7 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
         case WM_SYSCOLORCHANGE:
             if (st) {
                 refresh_dlg_theme_resources(st);
-                RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_UPDATENOW);
+                settings_invalidate_and_paint_tree(hwnd, true);
             }
             return 0;
 
@@ -2065,12 +2184,10 @@ void dm_dialogs_open_settings(const DmDialogsHost *host, DmSettingsCategory init
     st.draft = *host->current_settings;
     st.revert_snapshot = host->saved_settings ? *host->saved_settings : *host->current_settings;
     st.active_cat = initial_cat;
+    st.window_active = true;
 
     UINT dpi = host->owner_hwnd ? GetDpiForWindow(host->owner_hwnd) : 96;
     if (dpi == 0) dpi = 96;
-    st.font_ui = CreateFontW(-MulDiv(13, (int)dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    st.font_title = CreateFontW(-MulDiv(17, (int)dpi, 96), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    st.font_mono = CreateFontW(-MulDiv(12, (int)dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
     refresh_dlg_theme_resources(&st);
 
     int w = MulDiv(880, (int)dpi, 96);
@@ -2137,6 +2254,7 @@ typedef struct DmToolbarDlgState {
     int drag_src_idx;
     int drag_drop_idx;
     bool dragging;
+    bool window_active;
     WNDPROC orig_lb_proc;
 } DmToolbarDlgState;
 
@@ -2358,8 +2476,26 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
             }
 
             sync_toolbar_listboxes(st, 0, 0);
+            st->window_active = true;
+            dm_theme_apply_window_chrome(hwnd, &st->snapshot, &st->pal, false, st->window_active, NULL);
             return 0;
         }
+
+        case WM_ACTIVATE:
+            if (st) {
+                st->window_active = (LOWORD(wParam) != WA_INACTIVE);
+                dm_theme_apply_window_chrome(hwnd, &st->snapshot, &st->pal, false, st->window_active, NULL);
+            }
+            return 0;
+
+        case WM_ERASEBKGND:
+            if (st && st->brush_bg) {
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                FillRect((HDC)wParam, &rc, st->brush_bg);
+                return 1;
+            }
+            break;
 
         case WM_DRAWITEM: {
             if (!st) break;
@@ -2470,7 +2606,8 @@ static LRESULT CALLBACK toolbar_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                 if (st->brush_ctrl) DeleteObject(st->brush_ctrl);
                 st->brush_bg = CreateSolidBrush(cr_rgb(st->pal.window_bg));
                 st->brush_ctrl = CreateSolidBrush(cr_rgb(st->pal.surface_2));
-                RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE | RDW_UPDATENOW);
+                dm_theme_apply_window_chrome(hwnd, &st->snapshot, &st->pal, false, st->window_active, NULL);
+                settings_invalidate_and_paint_tree(hwnd, true);
             }
             return 0;
         case WM_CLOSE:

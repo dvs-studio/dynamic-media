@@ -257,6 +257,8 @@ typedef struct DmSettings {
     bool models_generate_thumbnails;
     int32_t models_thumb_size_px;      /* 128..1024 (Default=512) */
     DmModelBgStyle models_bg_style;
+    DmModelRendererMode models_default_renderer;
+    bool models_prefer_shell_thumbnail;
     bool models_blender_fallback_enabled;
     char models_blender_exe_path[DM_MAX_PATH];
     bool shell_register_3d_thumbnail_provider;

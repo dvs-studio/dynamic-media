@@ -48,6 +48,17 @@ bool dm_db_is_model_thumb_fresh(
     int32_t expected_size_px,
     int32_t expected_bg_style
 );
+bool dm_db_is_model_thumb_fresh_ex(
+    const DmModelThumbRecord *rec,
+    int64_t source_mtime,
+    int64_t source_size,
+    int32_t expected_size_px,
+    int32_t expected_bg_style,
+    int32_t expected_renderer_source,
+    int32_t expected_thumb_kind,
+    int32_t expected_action_index,
+    int64_t expected_sample_time_ms
+);
 bool dm_db_upsert_model_thumb(DmDatabase *db, const DmModelThumbRecord *rec);
 bool dm_db_reset_model_override(DmDatabase *db, const char *source_path);
 bool dm_db_clear_model_thumbs_non_override(DmDatabase *db, int64_t *out_removed_files);

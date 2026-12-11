@@ -160,7 +160,7 @@ bool dm_splash_open(DmSplashState *splash, void *hinstance, uint64_t opened_ms) 
     if (!splash->hwnd) {
         return false;
     }
-    dm_theme_apply_window_material(splash->hwnd, NULL, &splash->palette, true, NULL);
+    dm_theme_apply_window_chrome(splash->hwnd, NULL, &splash->palette, true, true, NULL);
     UpdateWindow(splash->hwnd);
     dm_splash_pump(splash);
     return true;

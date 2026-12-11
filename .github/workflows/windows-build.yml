@@ -187,7 +187,8 @@ jobs:
             "*webp*.dll",
             "*gif*.dll",
             "*png16*.dll",
-            "*sqlite3*.dll"
+            "*sqlite3*.dll",
+            "*assimp*.dll"
           )
 
           foreach ($pattern in $requiredDllPatterns) {

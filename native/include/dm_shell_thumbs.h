@@ -24,6 +24,12 @@ bool dm_shell_thumbs_extract(
     bool allow_shell_thumbnail,
     DmShellThumbResult *out_res);
 
+/* Strict real-thumbnail probe (SIIGBF_THUMBNAILONLY): never falls back to a generic class icon. */
+bool dm_shell_thumbs_extract_thumbnail_only(
+    const char *utf8_path,
+    int32_t target_size_px,
+    DmShellThumbResult *out_res);
+
 void dm_shell_thumb_result_free(DmShellThumbResult *res);
 
 #endif /* DM_SHELL_THUMBS_H */

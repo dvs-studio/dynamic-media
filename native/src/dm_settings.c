@@ -388,6 +388,8 @@ static void init_cache(DmSettings *s) {
     s->models_generate_thumbnails = true;
     s->models_thumb_size_px = 512;
     s->models_bg_style = DM_MODEL_BG_DARK;
+    s->models_default_renderer = DM_MODEL_RENDERER_BUILTIN;
+    s->models_prefer_shell_thumbnail = false;
     s->models_blender_fallback_enabled = false;
     s->models_blender_exe_path[0] = '\0';
 }
@@ -579,6 +581,10 @@ void dm_settings_validate(DmSettings *s) {
     if ((int)s->models_bg_style < (int)DM_MODEL_BG_DARK ||
         (int)s->models_bg_style > (int)DM_MODEL_BG_LIGHT) {
         s->models_bg_style = DM_MODEL_BG_DARK;
+    }
+    if ((int)s->models_default_renderer < (int)DM_MODEL_RENDERER_BUILTIN ||
+        (int)s->models_default_renderer > (int)DM_MODEL_RENDERER_BLENDER) {
+        s->models_default_renderer = DM_MODEL_RENDERER_BUILTIN;
     }
 
     dm_toolbar_validate_list(s->toolbar_items, &s->toolbar_count, DM_MAX_TOOLBAR_ITEMS);
@@ -883,6 +889,13 @@ bool dm_settings_apply_kv(DmSettings *s, const char *key, const char *value) {
         else s->models_bg_style = DM_MODEL_BG_DARK;
         return true;
     }
+    if (strcmp(key, "models.default_renderer") == 0) {
+        s->models_default_renderer = (dm_strcasecmp_ascii(value, "blender") == 0)
+            ? DM_MODEL_RENDERER_BLENDER
+            : DM_MODEL_RENDERER_BUILTIN;
+        return true;
+    }
+    if (strcmp(key, "models.prefer_shell_thumbnail") == 0 && parse_bool_strict(value, &bval)) { s->models_prefer_shell_thumbnail = bval; return true; }
     if (strcmp(key, "models.blender_fallback_enabled") == 0 && parse_bool_strict(value, &bval)) { s->models_blender_fallback_enabled = bval; return true; }
     if (strcmp(key, "models.blender_exe_path") == 0) { dm_copy_str(s->models_blender_exe_path, sizeof(s->models_blender_exe_path), value); return true; }
     if (strcmp(key, "shell.register_3d_thumbnail_provider") == 0 && parse_bool_strict(value, &bval)) { s->shell_register_3d_thumbnail_provider = bval; return true; }
@@ -1037,6 +1050,8 @@ static const char *const kPersistedKeys[] = {
     "models.generate_thumbnails",
     "models.thumb_size_px",
     "models.background_style",
+    "models.default_renderer",
+    "models.prefer_shell_thumbnail",
     "models.blender_fallback_enabled",
     "models.blender_exe_path",
     "shell.register_3d_thumbnail_provider"
@@ -1300,6 +1315,8 @@ bool dm_settings_save_store(const DmSettings *s, DmSettingSetFn set_fn, void *ct
     SET_B("models.generate_thumbnails", s->models_generate_thumbnails);
     SET_I("models.thumb_size_px", s->models_thumb_size_px);
     SET_S("models.background_style", model_bg_str(s->models_bg_style));
+    SET_S("models.default_renderer", s->models_default_renderer == DM_MODEL_RENDERER_BLENDER ? "blender" : "builtin");
+    SET_B("models.prefer_shell_thumbnail", s->models_prefer_shell_thumbnail);
     SET_B("models.blender_fallback_enabled", s->models_blender_fallback_enabled);
     SET_S("models.blender_exe_path", s->models_blender_exe_path);
     SET_B("shell.register_3d_thumbnail_provider", s->shell_register_3d_thumbnail_provider);

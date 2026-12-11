@@ -1,7 +1,7 @@
 # Windows CI Build Diagnostics — Dynamic Media
 
-**Current status:** Windows compile regressions from Runs `#46851503373` and `#46855038698` have source fixes **implemented** locally and verified with pure-C17 Linux checks; **Windows MSVC x64 CI verification remains pending** the next GitHub push.  
-**Last inspected:** 2026-12-03  
+**Current status:** Prior native baseline passed Windows CI in [Run #48714096519](https://github.com/dvs-studio/dynamic-media/actions/runs/48714096519) (`ff18baef1814eaabdca2f463538432005b6452be`, 6/6 CTest). Work Packages WP1–WP8 (`assimp` C API, DWM chrome, Settings live repaint, geometry/motion formats, Bone Presenter, and expanded CTest suites) are **implemented** and verified with pure-C17 Linux ASan/UBSan checks; **Windows MSVC x64 CI compilation (`assimp`, 6/6 CTest, `--self-check`, ZIP) remains pending** the next GitHub push.  
+**Last inspected:** 2026-12-11  
 **Branch:** `main`
 
 ## Failed run

@@ -423,6 +423,33 @@ void dm_theme_resolve_palette(const DmSettings *settings, DmThemePalette *out_pa
     resolve_font_triplet(settings, out_pal);
 }
 
+void dm_theme_compute_chrome_colors(const DmThemePalette *pal, DmThemeChromeColors *out_colors) {
+    if (!out_colors) return;
+    DmThemePalette fallback;
+    if (!pal) {
+        dm_theme_get_preset_palette(DM_PRESET_GRAPHITE_STUDIO, &fallback);
+        pal = &fallback;
+    }
+    memset(out_colors, 0, sizeof(*out_colors));
+    out_colors->dark_mode_hint = pal->is_dark;
+    out_colors->caption_rgb = pal->window_bg;
+
+    double cr = dm_theme_contrast_ratio(out_colors->caption_rgb, pal->text_primary);
+    if (cr >= 4.5) {
+        out_colors->text_rgb = pal->text_primary;
+    } else {
+        out_colors->text_rgb = dm_theme_pick_auto_foreground(out_colors->caption_rgb, 0xF2F5F9u, 0x17212Fu);
+    }
+
+    out_colors->active_border_rgb = pal->border;
+    out_colors->inactive_border_rgb = dm_theme_blend_rgb(pal->window_bg, pal->border, 55);
+
+    out_colors->caption_colorref = dm_rgb_to_colorref(out_colors->caption_rgb);
+    out_colors->text_colorref = dm_rgb_to_colorref(out_colors->text_rgb);
+    out_colors->active_border_colorref = dm_rgb_to_colorref(out_colors->active_border_rgb);
+    out_colors->inactive_border_colorref = dm_rgb_to_colorref(out_colors->inactive_border_rgb);
+}
+
 #ifdef _WIN32
 
 static uint32_t compute_palette_hash(const DmThemePalette *pal, int32_t dpi) {
@@ -648,6 +675,83 @@ void dm_theme_apply_window_material(
     } else if (out_status) {
         dm_copy_str(out_status->description, sizeof(out_status->description),
                     "DWM backdrop declined by OS — using Solid");
+    }
+
+    FreeLibrary(dwm);
+}
+
+void dm_theme_apply_window_chrome(
+    HWND hwnd,
+    const DmSettings *settings,
+    const DmThemePalette *pal,
+    bool is_transient_surface,
+    bool window_active,
+    DmThemeChromeStatus *out_status
+) {
+    if (out_status) {
+        memset(out_status, 0, sizeof(*out_status));
+        out_status->active_border = window_active;
+    }
+    if (!hwnd || !IsWindow(hwnd)) return;
+
+    DmThemePalette resolved;
+    if (!pal) {
+        dm_theme_resolve_palette(settings, &resolved);
+        pal = &resolved;
+    }
+
+    DmThemeMaterialStatus mat;
+    dm_theme_apply_window_material(hwnd, settings, pal, is_transient_surface, &mat);
+    if (out_status) {
+        out_status->material = mat;
+    }
+
+    DmThemeChromeColors colors;
+    dm_theme_compute_chrome_colors(pal, &colors);
+
+    DWORD build = get_windows_build_number();
+    if (build < 22000u) {
+        /* Windows 10 and earlier: keep native OS frame fallback plus dark-mode hint (attr 20). */
+        return;
+    }
+
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    if (!dwm) {
+        return;
+    }
+    PFN_DwmSetWindowAttribute pset = (PFN_DwmSetWindowAttribute)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    if (!pset) {
+        FreeLibrary(dwm);
+        return;
+    }
+    if (out_status) {
+        out_status->supported = true;
+    }
+
+    /* DWMWA_CAPTION_COLOR = 35, DWMWA_TEXT_COLOR = 36, DWMWA_BORDER_COLOR = 34 (Win11 build >= 22000) */
+    uint32_t cap_attr = mat.active ? 0xFFFFFFFFu /* DWMWA_COLOR_DEFAULT so Mica/Acrylic bleeds through */
+                                   : colors.caption_colorref;
+    HRESULT hr_cap = pset(hwnd, 35u, &cap_attr, sizeof(cap_attr));
+    if (SUCCEEDED(hr_cap)) {
+        if (out_status) out_status->applied_caption = true;
+    } else {
+        OutputDebugStringA("DynamicMedia: DwmSetWindowAttribute(DWMWA_CAPTION_COLOR) failed.\n");
+    }
+
+    uint32_t txt_attr = colors.text_colorref;
+    HRESULT hr_txt = pset(hwnd, 36u, &txt_attr, sizeof(txt_attr));
+    if (SUCCEEDED(hr_txt)) {
+        if (out_status) out_status->applied_text = true;
+    } else {
+        OutputDebugStringA("DynamicMedia: DwmSetWindowAttribute(DWMWA_TEXT_COLOR) failed.\n");
+    }
+
+    uint32_t brd_attr = window_active ? colors.active_border_colorref : colors.inactive_border_colorref;
+    HRESULT hr_brd = pset(hwnd, 34u, &brd_attr, sizeof(brd_attr));
+    if (SUCCEEDED(hr_brd)) {
+        if (out_status) out_status->applied_border = true;
+    } else {
+        OutputDebugStringA("DynamicMedia: DwmSetWindowAttribute(DWMWA_BORDER_COLOR) failed.\n");
     }
 
     FreeLibrary(dwm);

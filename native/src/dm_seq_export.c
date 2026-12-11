@@ -3,6 +3,7 @@
 #include "dm_integrations.h"
 #include "dm_paths.h"
 #include "dm_resampler.h"
+#include "dm_theme.h"
 
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -1876,6 +1877,11 @@ typedef struct DmSeqProgWndState {
 
     DmSeqPlan plan;
     DmSeqExportConfig cfg;
+    DmSettings settings;
+    DmThemePalette pal;
+    HBRUSH brush_bg;
+    HBRUSH brush_ctrl;
+    bool has_settings;
     char jobs_dir[DM_MAX_PATH];
     volatile LONG cancel_flag;
     bool finished;
@@ -1956,11 +1962,42 @@ static LRESULT CALLBACK seq_prog_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             for (size_t i = 0; i < sizeof(ctrls) / sizeof(ctrls[0]); ++i) {
                 SendMessageW(ctrls[i], WM_SETFONT, (WPARAM)(i == 0 ? st->font_bold : st->font_ui), TRUE);
             }
+            dm_theme_apply_window_chrome(hwnd, st->has_settings ? &st->settings : NULL, &st->pal, false, true, NULL);
 
             HANDLE hth = CreateThread(NULL, 0, seq_export_worker_proc, st, 0, NULL);
             if (hth) CloseHandle(hth);
             return 0;
         }
+        case WM_ACTIVATE:
+            if (st) {
+                dm_theme_apply_window_chrome(hwnd, st->has_settings ? &st->settings : NULL, &st->pal, false, (LOWORD(wParam) != WA_INACTIVE), NULL);
+            }
+            return 0;
+        case WM_ERASEBKGND:
+            if (st && st->brush_bg) {
+                RECT rc; GetClientRect(hwnd, &rc);
+                FillRect((HDC)wParam, &rc, st->brush_bg);
+                return 1;
+            }
+            break;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+            if (st && st->brush_bg) {
+                HDC hdc = (HDC)wParam;
+                SetTextColor(hdc, (COLORREF)dm_rgb_to_colorref(st->pal.text_primary));
+                SetBkColor(hdc, (COLORREF)dm_rgb_to_colorref(st->pal.window_bg));
+                SetBkMode(hdc, TRANSPARENT);
+                return (LRESULT)st->brush_bg;
+            }
+            break;
+        case WM_CTLCOLOREDIT:
+            if (st && st->brush_ctrl) {
+                HDC hdc = (HDC)wParam;
+                SetTextColor(hdc, (COLORREF)dm_rgb_to_colorref(st->pal.text_primary));
+                SetBkColor(hdc, (COLORREF)dm_rgb_to_colorref(st->pal.surface_2));
+                return (LRESULT)st->brush_ctrl;
+            }
+            break;
         case WM_DM_SEQ_PROGRESS: {
             DmSeqProgMsg *pm = (DmSeqProgMsg *)lParam;
             if (pm) {
@@ -2040,6 +2077,8 @@ static LRESULT CALLBACK seq_prog_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
             if (st) {
                 if (st->font_ui) DeleteObject(st->font_ui);
                 if (st->font_bold) DeleteObject(st->font_bold);
+                if (st->brush_bg) DeleteObject(st->brush_bg);
+                if (st->brush_ctrl) DeleteObject(st->brush_ctrl);
                 dm_seq_plan_free(&st->plan);
                 free(st);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -2087,6 +2126,11 @@ enum {
 typedef struct DmSeqDlgCtx {
     HWND hwnd;
     HFONT font_ui;
+    HBRUSH brush_bg;
+    HBRUSH brush_ctrl;
+    DmSettings settings;
+    DmThemePalette pal;
+    bool has_settings;
     const DmSeqPlan *plan;
     DmSeqExportCapabilities caps;
     DmSeqExportConfig cfg;
@@ -2165,8 +2209,40 @@ static LRESULT CALLBACK seq_manual_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             for (HWND ch = GetWindow(hwnd, GW_CHILD); ch; ch = GetWindow(ch, GW_HWNDNEXT)) {
                 SendMessageW(ch, WM_SETFONT, (WPARAM)ctx->font_ui, TRUE);
             }
+            dm_theme_apply_window_chrome(hwnd, ctx->has_settings ? &ctx->settings : NULL, &ctx->pal, true, true, NULL);
             return 0;
         }
+        case WM_ACTIVATE:
+            if (ctx) {
+                dm_theme_apply_window_chrome(hwnd, ctx->has_settings ? &ctx->settings : NULL, &ctx->pal, true, (LOWORD(wParam) != WA_INACTIVE), NULL);
+            }
+            return 0;
+        case WM_ERASEBKGND:
+            if (ctx && ctx->brush_bg) {
+                RECT rc; GetClientRect(hwnd, &rc);
+                FillRect((HDC)wParam, &rc, ctx->brush_bg);
+                return 1;
+            }
+            break;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+            if (ctx && ctx->brush_bg) {
+                HDC hdc = (HDC)wParam;
+                SetTextColor(hdc, (COLORREF)dm_rgb_to_colorref(ctx->pal.text_primary));
+                SetBkColor(hdc, (COLORREF)dm_rgb_to_colorref(ctx->pal.window_bg));
+                SetBkMode(hdc, TRANSPARENT);
+                return (LRESULT)ctx->brush_bg;
+            }
+            break;
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+            if (ctx && ctx->brush_ctrl) {
+                HDC hdc = (HDC)wParam;
+                SetTextColor(hdc, (COLORREF)dm_rgb_to_colorref(ctx->pal.text_primary));
+                SetBkColor(hdc, (COLORREF)dm_rgb_to_colorref(ctx->pal.surface_2));
+                return (LRESULT)ctx->brush_ctrl;
+            }
+            break;
         case WM_COMMAND: {
             if (!ctx) break;
             int id = LOWORD(wParam);
@@ -2306,8 +2382,40 @@ static LRESULT CALLBACK seq_dialog_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
                 SendMessageW(ch, WM_SETFONT, (WPARAM)ctx->font_ui, TRUE);
             }
             seq_dlg_refresh_summary(ctx);
+            dm_theme_apply_window_chrome(hwnd, ctx->has_settings ? &ctx->settings : NULL, &ctx->pal, false, true, NULL);
             return 0;
         }
+        case WM_ACTIVATE:
+            if (ctx) {
+                dm_theme_apply_window_chrome(hwnd, ctx->has_settings ? &ctx->settings : NULL, &ctx->pal, false, (LOWORD(wParam) != WA_INACTIVE), NULL);
+            }
+            return 0;
+        case WM_ERASEBKGND:
+            if (ctx && ctx->brush_bg) {
+                RECT rc; GetClientRect(hwnd, &rc);
+                FillRect((HDC)wParam, &rc, ctx->brush_bg);
+                return 1;
+            }
+            break;
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+            if (ctx && ctx->brush_bg) {
+                HDC hdc = (HDC)wParam;
+                SetTextColor(hdc, (COLORREF)dm_rgb_to_colorref(ctx->pal.text_primary));
+                SetBkColor(hdc, (COLORREF)dm_rgb_to_colorref(ctx->pal.window_bg));
+                SetBkMode(hdc, TRANSPARENT);
+                return (LRESULT)ctx->brush_bg;
+            }
+            break;
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX:
+            if (ctx && ctx->brush_ctrl) {
+                HDC hdc = (HDC)wParam;
+                SetTextColor(hdc, (COLORREF)dm_rgb_to_colorref(ctx->pal.text_primary));
+                SetBkColor(hdc, (COLORREF)dm_rgb_to_colorref(ctx->pal.surface_2));
+                return (LRESULT)ctx->brush_ctrl;
+            }
+            break;
         case WM_COMMAND: {
             if (!ctx) break;
             int id = LOWORD(wParam);
@@ -2450,7 +2558,6 @@ void dm_seq_export_open_dialog(
     const DmSettings *settings,
     const DmSeqPlan *initial_plan
 ) {
-    (void)settings;
     if (!initial_plan || !initial_plan->is_valid || initial_plan->item_count < 2) return;
 
     DmSeqPlan inspected;
@@ -2464,12 +2571,19 @@ void dm_seq_export_open_dialog(
     DmSeqDlgCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.plan = &inspected;
+    if (settings) {
+        ctx.settings = *settings;
+        ctx.has_settings = true;
+    }
+    dm_theme_resolve_palette(ctx.has_settings ? &ctx.settings : NULL, &ctx.pal);
+    ctx.brush_bg = CreateSolidBrush((COLORREF)dm_rgb_to_colorref(ctx.pal.window_bg));
+    ctx.brush_ctrl = CreateSolidBrush((COLORREF)dm_rgb_to_colorref(ctx.pal.surface_2));
     dm_seq_probe_capabilities(&ctx.caps);
     dm_seq_default_config(&inspected, &ctx.caps, &ctx.cfg);
     ctx.font_ui = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     ctx.running = true;
 
-    WNDCLASSEXW wc = { sizeof(wc), 0, seq_dialog_proc, 0, 0, hinst, NULL, LoadCursorW(NULL, IDC_ARROW), (HBRUSH)(COLOR_WINDOW + 1), NULL, L"DMSeqExportDlgClass", NULL };
+    WNDCLASSEXW wc = { sizeof(wc), 0, seq_dialog_proc, 0, 0, hinst, NULL, LoadCursorW(NULL, IDC_ARROW), NULL, NULL, L"DMSeqExportDlgClass", NULL };
     RegisterClassExW(&wc);
 
     HWND dlg = CreateWindowExW(
@@ -2492,6 +2606,8 @@ void dm_seq_export_open_dialog(
         }
     }
     if (ctx.font_ui) DeleteObject(ctx.font_ui);
+    if (ctx.brush_bg) DeleteObject(ctx.brush_bg);
+    if (ctx.brush_ctrl) DeleteObject(ctx.brush_ctrl);
 
     if (!ctx.accepted) {
         dm_seq_plan_free(&inspected);
@@ -2506,11 +2622,16 @@ void dm_seq_export_open_dialog(
     }
     pw->plan = inspected; /* ownership transferred to modeless progress window */
     pw->cfg = ctx.cfg;
+    pw->settings = ctx.settings;
+    pw->pal = ctx.pal;
+    pw->has_settings = ctx.has_settings;
+    pw->brush_bg = CreateSolidBrush((COLORREF)dm_rgb_to_colorref(pw->pal.window_bg));
+    pw->brush_ctrl = CreateSolidBrush((COLORREF)dm_rgb_to_colorref(pw->pal.surface_2));
     if (db && dm_db_xcache_root(db)[0]) {
         dm_path_join(dm_db_xcache_root(db), "jobs", pw->jobs_dir, sizeof(pw->jobs_dir));
     }
 
-    WNDCLASSEXW pwc = { sizeof(pwc), 0, seq_prog_wnd_proc, 0, 0, hinst, NULL, LoadCursorW(NULL, IDC_ARROW), (HBRUSH)(COLOR_WINDOW + 1), NULL, L"DMSeqExportProgressClass", NULL };
+    WNDCLASSEXW pwc = { sizeof(pwc), 0, seq_prog_wnd_proc, 0, 0, hinst, NULL, LoadCursorW(NULL, IDC_ARROW), NULL, NULL, L"DMSeqExportProgressClass", NULL };
     RegisterClassExW(&pwc);
     CreateWindowExW(
         0,

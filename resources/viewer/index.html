@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dynamic Media — Offline 3D Preview Lightbox</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #101318;
+      color: #e6ebf2;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+    .shell {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 18px;
+      background: #171c24;
+      border-bottom: 1px solid #2a313d;
+    }
+    .title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .meta {
+      font-size: 12px;
+      color: #9ba7b8;
+    }
+    .close-btn {
+      background: #242b36;
+      color: #e6ebf2;
+      border: 1px solid #384354;
+      border-radius: 4px;
+      padding: 6px 12px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .close-btn:hover { background: #2f3846; }
+    main {
+      position: relative;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: radial-gradient(circle at 50% 42%, #1d2430 0%, #101318 75%);
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .card {
+      position: relative;
+      z-index: 1;
+      max-width: 620px;
+      width: 100%;
+      padding: 24px;
+      background: rgba(23, 28, 36, 0.92);
+      border: 1px solid #2e3746;
+      border-radius: 6px;
+    }
+    .card h1 {
+      margin: 0 0 8px 0;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .card p {
+      margin: 6px 0;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #b8c2d0;
+    }
+    .path-box {
+      margin-top: 12px;
+      padding: 10px 12px;
+      background: #0d1015;
+      border: 1px solid #262e3a;
+      border-radius: 4px;
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 12px;
+      color: #9cd1ff;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div>
+        <div class="title" id="fileTitle">Offline 3D Full Preview</div>
+        <div class="meta" id="fileMeta">Zero-network local WebView2 lightbox (Press Esc to close)</div>
+      </div>
+      <button class="close-btn" id="closeBtn" type="button">Close (Esc)</button>
+    </header>
+    <main>
+      <canvas id="stage"></canvas>
+      <section class="card">
+        <h1 id="headline">Local 3D Scene Hand-off</h1>
+        <p id="summary">Dynamic Media opened this offline WebView2 surface with no external CDN or network dependencies.</p>
+        <p>For live interactive skeleton playback, clip scrubbing, and static pose baking (.xpng), use the built-in C17 Bone Presenter modal from the Inspector.</p>
+        <div class="path-box" id="filePath">(No path specified)</div>
+      </section>
+    </main>
+  </div>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var file = params.get("file") || "";
+      var name = params.get("name") || "3D Asset";
+      var ext = (params.get("ext") || "").toUpperCase();
+      var bones = params.get("bones") || "0";
+      var clips = params.get("clips") || "0";
+      document.getElementById("fileTitle").textContent = name + (ext ? " [" + ext + "]" : "");
+      document.getElementById("headline").textContent = name;
+      document.getElementById("summary").textContent =
+        "Offline local preview surface ready · Bones: " + bones + " · Animation clips: " + clips + ".";
+      document.getElementById("filePath").textContent = file || "(No local file path provided)";
+
+      var canvas = document.getElementById("stage");
+      var ctx = canvas.getContext("2d");
+      var angle = 0;
+      function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+      }
+      function draw() {
+        if (!ctx) return;
+        var w = canvas.width, h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+        ctx.strokeStyle = "rgba(110, 168, 254, 0.14)";
+        ctx.lineWidth = 1;
+        var step = 48;
+        for (var x = (w / 2) % step; x < w; x += step) {
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+        }
+        for (var y = (h / 2) % step; y < h; y += step) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+        }
+        angle += 0.01;
+        var cx = w * 0.5, cy = h * 0.5, r = Math.min(w, h) * 0.34;
+        ctx.strokeStyle = "rgba(110, 168, 254, 0.25)";
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, r, r * 0.42, angle, 0, Math.PI * 2);
+        ctx.stroke();
+        requestAnimationFrame(draw);
+      }
+      window.addEventListener("resize", resize);
+      window.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape") { window.close(); }
+      });
+      document.getElementById("closeBtn").addEventListener("click", function () {
+        window.close();
+      });
+      resize();
+      draw();
+    })();
+  </script>
+</body>
+</html>

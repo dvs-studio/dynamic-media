@@ -17,8 +17,9 @@
 | giflib | Default | find_package(GIF REQUIRED) | GIF::GIF | GIF frame compositing |
 | libpng | Default | find_package(PNG REQUIRED) | PNG::PNG | PNG decoding and test generation |
 | sqlite3 | Default | find_package(unofficial-sqlite3 CONFIG REQUIRED) | unofficial::sqlite3::sqlite3 | SQLite .xcache database |
+| assimp | Default (`x64-windows`) | find_package(assimp CONFIG REQUIRED) | assimp::assimp (`DM_HAS_ASSIMP=1`) | C API (`<assimp/cimport.h>`) static `.3ds`/`.3mf`/`.dae` mesh import |
 
-The FFmpeg vcpkg port is configured with --disable-autodetect. Its zlib feature explicitly adds --enable-zlib; omitting that feature adds --disable-zlib. The APNG decoder depends on this support. Run #31 diagnosed the demuxer/stream as present but the APNG decoder as missing. The manifest was corrected to enable zlib, and [Windows Run #32](https://github.com/dvs-studio/dynamic-media/actions/runs/46396132125) passed the multi-frame APNG smoke test. Keep zlib enabled; do not remove it as an apparently unused dependency.
+The FFmpeg vcpkg port is configured with --disable-autodetect. Its zlib feature explicitly adds --enable-zlib; omitting that feature adds --disable-zlib. The APNG decoder depends on this support. Run #31 diagnosed the demuxer/stream as present but the APNG decoder as missing. The manifest was corrected to enable zlib, and [Windows Run #32](https://github.com/dvs-studio/dynamic-media/actions/runs/46396132125) passed the multi-frame APNG smoke test. Keep zlib enabled; do not remove it as an apparently unused dependency. `*assimp*.dll` is verified alongside FFmpeg/libpng/sqlite3 DLLs in the portable Windows package step.
 
 ## Windows system libraries
 These are Windows SDK libraries and should remain system dependencies, not be copied into the portable package:

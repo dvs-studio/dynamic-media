@@ -239,7 +239,11 @@ int main(void) {
     DM_CHECK(strstr(thumb_a, ".dmthumb") != NULL);
 
     /* 3D model extensions & dm_classify_file_kind (Other Files mode vs Media-only) */
-    static const char *const kModelFiles[] = { "prop.glb", "scene.glTF", "rig.FBX", "mesh.obj" };
+    static const char *const kModelFiles[] = {
+        "prop.glb", "scene.glTF", "rig.FBX", "mesh.obj",
+        "cad.stl", "scan.ply", "legacy.3ds", "print.3mf",
+        "collada.dae", "stage.usd", "bundle.usdz", "mocap.bvh", "scene.ma"
+    };
     for (size_t i = 0; i < sizeof(kModelFiles) / sizeof(kModelFiles[0]); ++i) {
         DM_CHECK(dm_is_model_ext(kModelFiles[i]));
         DM_CHECK(dm_detect_media_kind(kModelFiles[i]) == DM_MEDIA_MODEL);
@@ -250,6 +254,10 @@ int main(void) {
     DM_CHECK(!dm_is_animatable_kind(DM_MEDIA_MODEL));
     DM_CHECK(!dm_is_still_image_kind(DM_MEDIA_MODEL));
     DM_CHECK(strcmp(dm_media_kind_label(DM_MEDIA_MODEL), "3D") == 0);
+
+    DmShellThumbResult shell_probe;
+    DM_CHECK(!dm_shell_thumbs_extract_thumbnail_only("missing_nonexistent_model.fbx", 256, &shell_probe));
+    dm_shell_thumb_result_free(&shell_probe);
 
     DM_CHECK(dm_classify_file_kind("notes.txt", false) == DM_MEDIA_UNKNOWN);
     DM_CHECK(dm_classify_file_kind("notes.txt", true) == DM_MEDIA_OTHER);

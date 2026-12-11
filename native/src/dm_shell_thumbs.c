@@ -353,6 +353,60 @@ bool dm_shell_thumbs_extract(
     return ok;
 }
 
+bool dm_shell_thumbs_extract_thumbnail_only(
+    const char *utf8_path,
+    int32_t target_size_px,
+    DmShellThumbResult *out_res) {
+    if (!out_res) {
+        return false;
+    }
+    memset(out_res, 0, sizeof(*out_res));
+    dm_shell_extract_extension_label(utf8_path, out_res->extension_label, sizeof(out_res->extension_label));
+
+    if (!utf8_path || !utf8_path[0] || dm_shell_is_cache_internal_path(utf8_path)) {
+        return false;
+    }
+    if (target_size_px < 48) target_size_px = 48;
+    if (target_size_px > 512) target_size_px = 512;
+
+    char norm[DM_MAX_PATH];
+    if (!dm_normalize_path(utf8_path, norm, sizeof(norm))) {
+        dm_copy_str(norm, sizeof(norm), utf8_path);
+    }
+    wchar_t wpath[MAX_PATH * 2];
+    if (MultiByteToWideChar(CP_UTF8, 0, norm, -1, wpath, (int)(sizeof(wpath) / sizeof(wpath[0]))) <= 0) {
+        return false;
+    }
+    if (GetFileAttributesW(wpath) == INVALID_FILE_ATTRIBUTES) {
+        return false;
+    }
+
+    HRESULT hr_com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    bool need_uninit = (hr_com == S_OK || hr_com == S_FALSE);
+
+    bool ok = false;
+    IShellItemImageFactory *factory = NULL;
+    HRESULT hr = SHCreateItemFromParsingName(wpath, NULL, &IID_IShellItemImageFactory, (void **)&factory);
+    if (SUCCEEDED(hr) && factory) {
+        SIZE sz = { target_size_px, target_size_px };
+        HBITMAP hbmp = NULL;
+        hr = factory->lpVtbl->GetImage(factory, sz, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, &hbmp);
+        if (SUCCEEDED(hr) && hbmp) {
+            if (dm_hbitmap_to_bgra(hbmp, target_size_px, &out_res->bgra, &out_res->width, &out_res->height)) {
+                out_res->source = DM_THUMB_SHELL_THUMBNAIL;
+                ok = true;
+            }
+            DeleteObject(hbmp);
+        }
+        factory->lpVtbl->Release(factory);
+    }
+
+    if (need_uninit) {
+        CoUninitialize();
+    }
+    return ok;
+}
+
 #else /* POSIX build / test stub */
 
 bool dm_shell_thumbs_extract(
@@ -362,6 +416,19 @@ bool dm_shell_thumbs_extract(
     DmShellThumbResult *out_res) {
     (void)target_size_px;
     (void)allow_shell_thumbnail;
+    if (!out_res) {
+        return false;
+    }
+    memset(out_res, 0, sizeof(*out_res));
+    dm_shell_extract_extension_label(utf8_path, out_res->extension_label, sizeof(out_res->extension_label));
+    return false;
+}
+
+bool dm_shell_thumbs_extract_thumbnail_only(
+    const char *utf8_path,
+    int32_t target_size_px,
+    DmShellThumbResult *out_res) {
+    (void)target_size_px;
     if (!out_res) {
         return false;
     }

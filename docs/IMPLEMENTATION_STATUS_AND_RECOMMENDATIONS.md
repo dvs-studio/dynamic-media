@@ -2,19 +2,17 @@
 
 The authoritative implementation sequence is [AI_STUDIO_FINAL_EXECUTION_PLAN.md](AI_STUDIO_FINAL_EXECUTION_PLAN.md). It consolidates the two detailed handoffs and is the active AI Studio coding contract.
 
-**Open work packages (specified, not source-complete):**
-- WP1: Windows 11 DWM titlebar/caption-text/border palette matching across all app-owned top-level windows; verified Windows 10 fallback decision.
-- WP2: reliable geometry-first model thumbnail baking, topology support, shape fallbacks, diagnostics, cache and cancellation behavior.
-- WP3: Inspector Built-in | Blender thumbnail renderer toggle and optional real Windows Shell thumbnail source.
-- WP4: static 3DS/3MF/DAE via Assimp C API; USD/USDZ via optional Blender importer; BVH skeleton reference thumbnail.
-- WP5: FBX/BVH/GLB skeleton/action metadata, static bones thumbnails, explicit animation opt-in and action thumbnails.
-- WP6: Bone Presenter and optional fullscreen FBX/BVH Three.js/WebView2 inspection; GLB full model remains Open With.
-- WP7: immediate Settings descendant repaint after theme/font changes.
-- WP8: full Windows CI, manual Windows 10/11 acceptance, packaging, artifact verification and documentation closeout.
+**Work package status (updated 2026-12-11):**
+- **WP1** (DWM palette titlebar/caption/border matching + Win10 fallback across top-level windows): **Implemented**; palette/contrast/COLORREF helpers unit-tested on Linux C17; awaiting Windows CI & manual Win10/11 visual check.
+- **WP2** (Geometry-first model thumbnail baking v2, glTF modes, ASCII/binary LE/BE PLY, diagnostics, cache & `user_override` preservation): **Implemented**; cache v2 & geometry fixtures added in CTest; awaiting Windows CI (`test_model_geometry`, `test_db_and_xcache`).
+- **WP3** (Inspector `[Built-in | Blender]` toggle, Settings `models.default_renderer` / `models.prefer_shell_thumbnail`, `SIIGBF_THUMBNAILONLY` real-thumbnail probe): **Implemented**; settings/extension/Shell-probe C17 checks pass on Linux; awaiting Windows CI & manual verification.
+- **WP4** (`.3ds`/`.3mf`/`.dae` via Assimp C API, `.usd`/`.usdz` Blender worker, `.bvh` skeleton reference, 3-tier `.ma` swatch/mayapy/approx): **Implemented** (`vcpkg.json` + `CMakeLists.txt` + CI `*assimp*.dll`); BVH & extension checks pass on Linux; awaiting Windows CI with Assimp.
+- **WP5** (FBX/BVH/GLB skeleton/clip metadata, static bones stills, zero gallery autoplay, Inspector `Enable animation` opt-in & `Bake Pose`): **Implemented**; BVH inspect/FK/pose rasterizer pass Linux C17 ASan/UBSan; awaiting Windows CI (`ufbx`/`cgltf`/full UI).
+- **WP6** (Modal Win32 `Bone Presenter` 3D orbit/pan/zoom/scrubber/play/loop/speed/bake + zero-network `Full Preview` / `Open With...`): **Implemented** (`dm_bone_presenter.h/.c`, `resources/viewer/index.html`); POSIX probe stub passes Linux C17; awaiting Windows CI & manual Win32 verification.
+- **WP7** (Settings recursive descendant theme/font repaint + `0xD350` timer isolation): **Implemented**; awaiting Windows CI & manual live-repaint check.
+- **WP8** (CTest expansion, Linux pure-C17 verification, docs sync): **Source/docs implemented; Linux pure-C17 suites pass**; awaiting Windows CI (6/6 CTest, `--self-check`, artifact ZIP) and manual Windows 10/11 acceptance.
 
-**Baseline:** the prior native interaction batch is Windows-CI-verified by run [#48714096519](https://github.com/dvs-studio/dynamic-media/actions/runs/48714096519), commit `ff18baef1814eaabdca2f463538432005b6452be`, including MSVC build, CTest 6/6 and packaging/upload checks. That result does not verify the open WP1–WP8 work. The new research/plan documents are documentation only.
-
-**Current status:** WP1–WP8 remain specified / awaiting implementation and relevant tests unless a later source commit and evidence are recorded below. Do not infer completion from the handoff. FTP remains a separate task. Do not begin Seamless-Cam until Dynamic Media meets the final plan's release gates; keep repositories separate.
+**Baseline:** the prior native interaction batch was Windows-CI-verified by run [#48714096519](https://github.com/dvs-studio/dynamic-media/actions/runs/48714096519), commit `ff18baef1814eaabdca2f463538432005b6452be`, including MSVC build, CTest 6/6 and packaging/upload checks. That result predates the WP1–WP8 changes above. FTP remains a separate task; do not begin Seamless-Cam until Dynamic Media passes Windows CI and manual Windows 10/11 acceptance; keep repositories separate.
 
 ---
 

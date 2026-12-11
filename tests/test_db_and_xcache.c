@@ -238,6 +238,11 @@ int main(void) {
     mt_auto.user_override = false;
     mt_auto.bg_style = 0;
     mt_auto.cache_bytes = 8192;
+    mt_auto.renderer_source = DM_MODEL_RENDER_BUILTIN;
+    mt_auto.thumb_kind = DM_MODEL_THUMB_MESH_STUDIO;
+    mt_auto.action_index = 0;
+    mt_auto.sample_time_ms = 0;
+    dm_copy_str(mt_auto.diag_summary, sizeof(mt_auto.diag_summary), "cgltf geometry OK");
     DM_CHECK(dm_db_upsert_model_thumb(db, &mt_auto));
 
     DmModelThumbRecord mt_ovr = mt_auto;
@@ -251,6 +256,22 @@ int main(void) {
     DM_CHECK(dm_db_get_model_thumb(db, "C:\\Projects\\prop.glb", &mt_loaded, &mt_found) && mt_found);
     DM_CHECK(dm_db_is_model_thumb_fresh(&mt_loaded, 1000, 4096, 512, 0));
     DM_CHECK(!dm_db_is_model_thumb_fresh(&mt_loaded, 1001, 4096, 512, 0));
+    DM_CHECK(dm_db_is_model_thumb_fresh_ex(
+        &mt_loaded, 1000, 4096, 512, 0,
+        DM_MODEL_RENDER_BUILTIN, DM_MODEL_THUMB_MESH_STUDIO, 0, 0));
+    DM_CHECK(!dm_db_is_model_thumb_fresh_ex(
+        &mt_loaded, 1000, 4096, 512, 0,
+        DM_MODEL_RENDER_BLENDER, DM_MODEL_THUMB_MESH_STUDIO, 0, 0));
+    DM_CHECK(!dm_db_is_model_thumb_fresh_ex(
+        &mt_loaded, 1000, 4096, 512, 0,
+        DM_MODEL_RENDER_BUILTIN, DM_MODEL_THUMB_ACTION_POSE, 1, 250));
+    DM_CHECK(strcmp(mt_loaded.diag_summary, "cgltf geometry OK") == 0);
+
+    /* Custom override remains fresh even across renderer switches */
+    DM_CHECK(dm_db_get_model_thumb(db, "C:\\Projects\\hero.fbx", &mt_loaded, &mt_found) && mt_found);
+    DM_CHECK(dm_db_is_model_thumb_fresh_ex(
+        &mt_loaded, 1000, 4096, 512, 0,
+        DM_MODEL_RENDER_BLENDER, DM_MODEL_THUMB_ACTION_POSE, 2, 500));
 
     DM_CHECK(dm_db_clear_model_thumbs_non_override(db, NULL));
     DM_CHECK(dm_db_get_model_thumb(db, "C:\\Projects\\prop.glb", &mt_loaded, &mt_found) && !mt_found);
