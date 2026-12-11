@@ -143,3 +143,8 @@ src/              Separate React/Vite setup & inspection console
 ## Windows build status — 2026-12-03
 
 Windows x64 CI [Run #78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349) passed for commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e`: native MSVC compile/link, all five CTest suites, install, runtime dependency/self-check, packaged docs/defaults verification, portable ZIP creation and artifact upload. The portable artifact is `Dynamic-Media-Windows-x64`. Manual Windows desktop, DPI and user acceptance checks remain pending. See [docs/BUILD_DIAGNOSTICS.md](docs/BUILD_DIAGNOSTICS.md).
+
+
+## AI Studio handoff — 2026-12-11
+
+A source-audited handoff now records three outstanding native Windows tasks: bind the selected palette to Windows 11 title-bar/border/text colours (with a Windows 10 fallback decision), make the Settings dialogue repaint every affected child control automatically, and harden geometry-first 3D thumbnails for valid GLB/glTF and related files. The requested result is a fast mesh-shape preview even when material/texture data is unavailable; full PBR rendering is not required. See [AI Studio Theme, Model Preview & Settings Refresh Handoff](docs/AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md). These are documented tasks, not claimed fixes.
