@@ -325,3 +325,13 @@ Run [#78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349),
 - Specified an Inspector Built-in/Blender renderer toggle, with Windows Shell thumbnail retrieval treated as an independent optional installed-provider path.
 - Defined separate static mesh/rest-skeleton thumbnails, explicit animation enablement, action selection, simple Bone Presenter, and an optional Three.js/WebView2 fullscreen FBX/BVH preview. GLB full preview remains Open With.
 - **Documentation/research only:** no parser, dependency, native UI, animation playback or viewer implementation is claimed; no CI was run for this docs-only update.
+
+
+## 2026-12-11 — Final Dynamic Media AI Studio execution plan consolidated
+
+- Added [AI_STUDIO_FINAL_EXECUTION_PLAN.md](AI_STUDIO_FINAL_EXECUTION_PLAN.md) as the authoritative ordered coding and release contract, consolidating the Windows theme, geometry thumbnail, Settings repaint and advanced-format/animation handoffs.
+- Defined work packages WP0–WP8: baseline/fixtures; DWM theme; geometry-first thumbnail bake; Built-in | Blender and Windows Shell source; Assimp/Blender format expansion; skeleton/action metadata; Bone Presenter and optional FBX/BVH fullscreen viewer; immediate Settings repaint; Windows CI/manual acceptance/release.
+- Clarified dependency choices and boundaries: Assimp C API for initial 3DS/3MF/DAE geometry; Blender optional for USD/USDZ; ufbx for FBX animation; BVH reader; optional Three.js/WebView2 helper; GLB full preview through Open With.
+- Made Dynamic Media release verification a prerequisite before moving to the separate Seamless-Cam project. FTP remains a separately assigned integration.
+- Updated `AGENTS.md`, `docs/AI_HANDOVER.md` and `docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md` to point to the final plan and keep all remaining work explicitly open.
+- **Documentation only:** no native source, dependency manifest, tests, CI workflow or runtime behavior changed in this update.
