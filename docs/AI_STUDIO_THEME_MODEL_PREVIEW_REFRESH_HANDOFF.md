@@ -116,6 +116,35 @@ Important existing limits:
 - The optional Blender fallback is off unless configured, has a 15-second process wait, and currently handles GLB/glTF, FBX and OBJ import commands. It is not a universal parser and should remain an optional fallback, not a mandatory dependency.
 - Successful thumbnails are cached as PNG datastreams with `.xpng` extension. Cache freshness includes model metadata and parser/renderer version. Failed parses are not currently represented by a durable negative cache record.
 
+### Thumbnail baking is the normal workflow; mesh fallback is the safety net
+
+Do not turn the gallery into an on-demand 3D viewer for this task. The expected workflow is background thumbnail baking during folder preparation, with bounded parallel jobs so many model files can be processed without blocking navigation or starving still/video previews. Persist each completed preview in `.Xcache/model-thumbs` (`.xpng`) and display the cached image immediately on later visits. Selection and rename must remain usable while baking is pending.
+
+Important source-truth distinction: the current native `dm_model_parse_and_render()` is already a geometry-only CPU thumbnail baker; it does not currently produce a fully textured/PBR render. The optional configured Blender process is the only current route that may produce a richer scene render for its supported import formats, and it is disabled unless explicitly configured. AI Studio must not describe the native path as a full appearance renderer.
+
+Recommended bake/fallback order:
+1. If a configured full-scene renderer is available and succeeds within its budget, use its rendered thumbnail.
+2. Otherwise, or if that stage fails, use the native geometry thumbnail baker with a neutral studio material. Missing texture files, material maps, UVs, tangents or PBR appearance must not block this stage.
+3. Extend native topology handling so glTF triangle strips/fans become triangles; if only lines/points are present, bake a wire/point thumbnail.
+4. If triangles cannot be built but positions are readable, bake edges/point cloud/bounds. If positions cannot be decoded, show a clear format icon and failure reason.
+5. Cache the successful quality tier and parser/renderer version. Do not cache a failed decode as a valid preview; preserve user-supplied thumbnail overrides.
+
+Run the bake queue concurrently with a bounded worker pool (not one thread per model). Give interactive visible previews and navigation higher priority; pause/defer lower-priority bake work under memory pressure. Use per-file result states (queued, parsing, rendered, fallback-rendered, failed), cancellation/generation tokens on folder changes, atomic cache writes and progress counters. A failed rich render must not suppress the geometry fallback.
+
+### Current direct native thumbnail format coverage
+
+| Extension | Direct parser | Current detail / limitation |
+|---|---|---|
+| `.glb` | Yes (`cgltf`) | Binary glTF; triangle primitives only at present; extension/compression limitations below. |
+| `.gltf` | Yes (`cgltf`) | JSON glTF; external buffer URIs are constrained by path-safety checks; triangle primitives only at present. |
+| `.fbx` | Yes (`ufbx`) | Geometry triangles; external file reads are disabled in current parser options. |
+| `.obj` | Yes (`ufbx`) | Geometry triangles; external file reads are disabled in current parser options. |
+| `.stl` | Yes (built-in) | Both binary and ASCII. |
+| `.ply` | Partial (built-in) | ASCII only; binary PLY is not currently supported. |
+| `.dae`, `.3ds`, `.3mf`, `.usd/.usdz`, `.blend`, etc. | No direct parser | Not supported by the native dispatch today. Optional Blender fallback does not cover all of these. |
+
+Optional configured Blender fallback currently attempts `.glb`, `.gltf`, `.fbx` and `.obj` imports only. It runs as a background process with a 15-second wait. It is a secondary renderer, not proof that those formats or all their extensions will always import.
+
 ### Why valid-looking GLB files can fail
 
 The current code is not a full glTF renderer. The Khronos glTF 2.0 specification permits primitive modes POINTS, LINES, LINE_LOOP, LINE_STRIP, TRIANGLES, TRIANGLE_STRIP and TRIANGLE_FAN. Current code skips every primitive except TRIANGLES. Therefore a valid model whose geometry uses strips/fans or non-triangle primitives may produce no triangles.
