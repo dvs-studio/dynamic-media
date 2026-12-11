@@ -292,3 +292,12 @@ Investigated the latest Windows x64 workflow [Run #68](https://github.com/dvs-st
 ## 2026-12-03 — Run #78 Windows build and release pipeline verified
 
 Run [#78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349), commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e`, passed CMake/vcpkg configuration, MSVC native compile/link, all five CTest suites, install, runtime dependency verification, `DynamicMedia.exe --self-check`, packaged docs/defaults verification, portable ZIP creation, and artifact upload. Follow-up source/test repairs: added missing preview focus-tier and video-cache fields to shared structs; changed model thumbnail path lookup to `cache_file`; removed the const settings-page mutation; heap-allocated the large scheduler in the test; corrected LRU test expectations after lookup updates access time; and escaped backslashes in FFmpeg concat paths. Uploaded artifact `Dynamic-Media-Windows-x64` (10,741,193 bytes) and diagnostics `dynamic-media-ci-diagnostics-78` (7,706 bytes). Manual Windows UI/DPI/interaction acceptance remains outstanding.
+
+
+## 2026-12-11 — AI Studio handoff: window theme, model preview and Settings repaint
+
+- Added [AI Studio Theme, Model Preview & Settings Refresh Handoff](AI_STUDIO_THEME_MODEL_PREVIEW_REFRESH_HANDOFF.md) after source-auditing `dm_theme.c`, `dm_model_thumb.c`, and `dm_dialogs.c`.
+- Documented missing Windows 11 DWM caption/border/text palette binding and the Windows 10 custom-frame limitation.
+- Identified the Settings timer as present (1500 ms) but insufficient: it invalidates the content pane without explicitly forcing every affected child control to repaint.
+- Documented geometry-first 3D preview gaps: current glTF path only accepts TRIANGLES; compression extensions need decoders; missing textures must not block geometry; non-triangle mesh shape fallback and better diagnostics are required.
+- Added AI Studio coding order, regression corpus, acceptance checks and implementation-status boundaries. No native source changes are claimed in this documentation-only handoff.
