@@ -1,3 +1,13 @@
+# AI Studio dependency gate update — 2026-12-13
+
+## Current Windows dependency gate — 2026-12-13
+
+The newest Windows build, [run #114](https://github.com/dvs-studio/dynamic-media/actions/runs/48813786971), fails during vcpkg configure/install before any application source compilation because the pinned `kubazip 0.3.7` GitHub archive fails its registry SHA-512 check. A candidate manifest repair is now committed in `vcpkg.json`: use vcpkg baseline `504152f3f2a9fc3290c4214d05ff641be2c9b4c1`, pin `kubazip 0.3.15#1`, and override the existing direct dependency versions to avoid an uncontrolled Assimp/FFmpeg/etc. upgrade.
+
+**AI Studio next action:** inspect the first Windows run after this manifest change. Do not revert to `kubazip 0.3.7`, disable Assimp, or weaken checksum verification. If vcpkg exposes a transitive-version conflict, pin the affected port or introduce a narrowly scoped overlay and keep its source hash tied to an immutable verified upstream release. Only after configuration completes should you address newly surfaced C17/compiler/test defects. Release acceptance remains six CTest targets, runtime self-check, install/package and artifact upload.
+
+---
+
 # Dynamic Media — Final AI Studio Coding & Release Execution Plan
 
 **Date:** 2026-12-11  
