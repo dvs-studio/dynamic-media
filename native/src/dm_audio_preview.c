@@ -87,7 +87,6 @@ static void dm_audio_play_job(DmAudioPreviewService *svc, const char *path, uint
     IMMDevice *device = NULL;
     IAudioClient *client = NULL;
     IAudioRenderClient *render = NULL;
-    WAVEFORMATEX *mix_fmt = NULL;
     float *ring = NULL;
     bool client_started = false;
 
@@ -166,19 +165,6 @@ static void dm_audio_play_job(DmAudioPreviewService *svc, const char *path, uint
         0,
         &target_fmt,
         NULL);
-    if (FAILED(hr)) {
-        hr = IAudioClient_GetMixFormat(client, &mix_fmt);
-        if (SUCCEEDED(hr) && mix_fmt) {
-            hr = IAudioClient_Initialize(
-                client,
-                AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-                hns_buf,
-                0,
-                &target_fmt,
-                NULL);
-        }
-    }
     if (FAILED(hr)) {
         EnterCriticalSection(&svc->cs);
         if (svc->token == my_token) svc->status = DM_SPEAKER_UNAVAILABLE;
@@ -370,7 +356,6 @@ cleanup:
     if (client) IAudioClient_Release(client);
     if (device) IMMDevice_Release(device);
     if (enumerator) IMMDeviceEnumerator_Release(enumerator);
-    if (mix_fmt) CoTaskMemFree(mix_fmt);
     if (ring) free(ring);
     if (frame) av_frame_free(&frame);
     if (pkt) av_packet_free(&pkt);

@@ -1,7 +1,7 @@
 # Windows CI Build Diagnostics — Dynamic Media
 
-**Current status:** Prior native baseline passed Windows CI in [Run #48714096519](https://github.com/dvs-studio/dynamic-media/actions/runs/48714096519) (`ff18baef1814eaabdca2f463538432005b6452be`, 6/6 CTest). Work Packages WP1–WP8 (`assimp` C API, DWM chrome, Settings live repaint, geometry/motion formats, Bone Presenter, and expanded CTest suites) are **implemented** and verified with pure-C17 Linux ASan/UBSan checks; **Windows MSVC x64 CI compilation (`assimp`, 6/6 CTest, `--self-check`, ZIP) remains pending** the next GitHub push.  
-**Last inspected:** 2026-12-11  
+**Current status:** Prior native baseline passed Windows CI in [Run #48714096519](https://github.com/dvs-studio/dynamic-media/actions/runs/48714096519) (`ff18baef1814eaabdca2f463538432005b6452be`, 6/6 CTest; Run #78 earlier on `59874bde`). Later Run #114 failed in vcpkg dependency installation (`kubazip 0.3.7` hash mismatch) and Run #115 failed configuring `assimp 6.0.4#2` against Minizip 1.4; manifest fixes (`504152f3f2a9fc3290c4214d05ff641be2c9b4c1` + `kubazip 0.3.15#1` + `minizip 1.3.1#1` + explicit port overrides) were queued in Run #119, followed by local native C17 bug fixes (theme GDI hash invalidation, Bone Presenter DPI/frame-step/file URI resolution, glTF 8-corner AABB & ufbx >44-vertex n-gons, Explorer COM variant lookup, mouse-leave hover-audio stop, click model info load, font-change refresh, sort-safe worker lookup, overlay dblclick guard, WASAPI dead retry removal, and Settings focus/DPI preservation). Pure-C17 Linux ASan/UBSan + `-O2` suites pass; **Windows MSVC x64 CI (`assimp`, 6/6 CTest, `--self-check`, ZIP) remains pending**.  
+**Last inspected:** 2026-12-13  
 **Branch:** `main`
 
 ## Failed run
@@ -447,3 +447,15 @@ Run #69 (commit `22dc658`) proved the missing-structure/member and const-assignm
 - Both artifacts are available from the Run #78 Actions page.
 
 **Status:** Windows x64 CI build/test/install/self-check/package path is green for commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e`. This does not replace manual Windows desktop interaction, visual/DPI checks, or user acceptance testing.
+
+
+## 2026-12-13 — Windows Runs #114, #115, #119: vcpkg manifest / transitive target repair
+
+- **Run #114** ([48813786971](https://github.com/dvs-studio/dynamic-media/actions/runs/48813786971), commit `4616a46d900c140a3cc2d46695c0d36b8d28e43f`): failed in vcpkg dependency installation before C compilation began. Pinned `kubazip:x64-windows@0.3.7` failed SHA-512 verification against upstream tarball `v0.3.7.tar.gz`.
+- **Run #115** ([49054134495](https://github.com/dvs-studio/dynamic-media/actions/runs/49054134495), commit `16dd04044c9d9679eb662fc65e49b82d3333e8a7`): updating `builtin-baseline` to `504152f3f2a9fc3290c4214d05ff641be2c9b4c1` and pinning `kubazip 0.3.15#1` resolved kubazip installation, but `assimp 6.0.4#2` failed configure because Minizip 1.4 in the newer baseline removed/changed the `unofficial::minizip::minizip` target contract.
+- **Run #119** ([49054416327](https://github.com/dvs-studio/dynamic-media/actions/runs/49054416327), commit `09a0d7ccca8cbfaef0ff397810142371c3a28705`): added explicit `minizip 1.3.1#1` override alongside `assimp 6.0.4#2`, `ffmpeg 8.1.1#1`, `giflib 6.1.3`, `libpng 1.6.58`, `libwebp 1.6.0#2`, `sqlite3 3.53.1#2`, and `kubazip 0.3.15#1` in `vcpkg.json`. Queued / awaiting terminal Windows verification.
+
+### Subsequent local native bug-fix pass (pending Windows push CI)
+
+- Applied targeted C17 reliability and Win32 interaction fixes across `dm_theme.c`, `dm_bone_presenter.c`, `dm_model_thumb.c`, `dm_thumb_provider.c`, `dm_audio_preview.c`, `dm_dialogs.c`, and `dm_main.c` plus regression tests in `tests/test_settings_and_layout.c` and `tests/test_model_geometry.c`.
+- Verified pure-C17 suites (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) and standalone C17 compilation of pure modules on Linux with GCC `-std=c17 -Wall -Wextra -Werror -Wshadow -pedantic-errors` under both `-fsanitize=address,undefined` and `-O2 -DNDEBUG`. Full Windows MSVC x64 + vcpkg + 6/6 CTest + `--self-check` + portable ZIP verification remains pending GitHub push CI.

@@ -242,6 +242,29 @@ static HRESULT STDMETHODCALLTYPE tp_get_thumbnail(IThumbnailProvider *This, UINT
         *pdwAlpha = WTSAT_ARGB;
         return S_OK;
     }
+
+    wchar_t cand_pat[1024];
+    _snwprintf_s(cand_pat, 1024, _TRUNCATE, L"%ls\\.Xcache\\model-thumbs\\mdl_%016llx_r*.xpng", dir_w, (unsigned long long)h);
+    WIN32_FIND_DATAW fd;
+    HANDLE hf = FindFirstFileW(cand_pat, &fd);
+    if (hf != INVALID_HANDLE_VALUE) {
+        BOOL found_ok = FALSE;
+        do {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 && fd.cFileName[0]) {
+                wchar_t cand_var[1024];
+                _snwprintf_s(cand_var, 1024, _TRUNCATE, L"%ls\\.Xcache\\model-thumbs\\%ls", dir_w, fd.cFileName);
+                if (decode_xpng_to_hbitmap(cand_var, cx, phbmp)) {
+                    *pdwAlpha = WTSAT_ARGB;
+                    found_ok = TRUE;
+                    break;
+                }
+            }
+        } while (FindNextFileW(hf, &fd));
+        FindClose(hf);
+        if (found_ok) {
+            return S_OK;
+        }
+    }
     return WTS_E_FAILEDEXTRACTION;
 }
 

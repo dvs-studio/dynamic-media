@@ -624,6 +624,24 @@ int main(void) {
     DM_CHECK(s.models_default_renderer == DM_MODEL_RENDERER_BUILTIN);
     DM_CHECK(s.models_prefer_shell_thumbnail == false);
 
+    /* Custom font profile & compact metrics resolution */
+    DmSettings font_s;
+    dm_settings_init_defaults(&font_s);
+    font_s.font_profile = DM_FONT_COMPACT_STUDIO;
+    DmThemePalette font_pal;
+    dm_theme_resolve_palette(&font_s, &font_pal);
+    DM_CHECK(font_pal.compact_metrics == true);
+
+    font_s.font_profile = DM_FONT_CUSTOM;
+    dm_copy_str(font_s.font_ui_custom, sizeof(font_s.font_ui_custom), "Inter");
+    dm_copy_str(font_s.font_heading_custom, sizeof(font_s.font_heading_custom), "Inter SemiBold");
+    dm_copy_str(font_s.font_mono_custom, sizeof(font_s.font_mono_custom), "JetBrains Mono");
+    dm_theme_resolve_palette(&font_s, &font_pal);
+    DM_CHECK(font_pal.compact_metrics == false);
+    DM_CHECK(strcmp(font_pal.ui_font, "Inter") == 0);
+    DM_CHECK(strcmp(font_pal.heading_font, "Inter SemiBold") == 0);
+    DM_CHECK(strcmp(font_pal.mono_font, "JetBrains Mono") == 0);
+
     free(sched);
     printf("test_settings_and_layout: PASSED\n");
     return 0;

@@ -566,6 +566,11 @@ static void update_contrast_status_label(DmSettingsDlgState *st) {
 }
 
 static void build_category_page(DmSettingsDlgState *st) {
+    int prev_focus_id = 0;
+    HWND focused = GetFocus();
+    if (focused && st->content_pane && IsChild(st->content_pane, focused)) {
+        prev_focus_id = GetDlgCtrlID(focused);
+    }
     st->syncing_controls = true;
     destroy_page_controls(st);
     RECT rc;
@@ -1101,6 +1106,12 @@ static void build_category_page(DmSettingsDlgState *st) {
     st->content_total_h = y + 8;
     update_pane_scrollbar(st);
     st->syncing_controls = false;
+    if (prev_focus_id > 0 && st->content_pane) {
+        HWND restore = GetDlgItem(st->content_pane, prev_focus_id);
+        if (restore && IsWindowVisible(restore) && IsWindowEnabled(restore)) {
+            SetFocus(restore);
+        }
+    }
 }
 
 static bool is_checked(HWND pane, int id) {
@@ -1745,6 +1756,22 @@ static LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 read_current_page_into_draft(st);
                 layout_settings_frame(st);
                 InvalidateRect(hwnd, NULL, TRUE);
+            }
+            return 0;
+
+        case WM_DPICHANGED:
+            if (st) {
+                read_current_page_into_draft(st);
+                refresh_dlg_theme_resources(st);
+                SendMessageW(st->cat_list, LB_SETITEMHEIGHT, 0, (LPARAM)s_px(hwnd, 30));
+                RECT *sug = (RECT *)lParam;
+                if (sug) {
+                    SetWindowPos(hwnd, NULL, sug->left, sug->top,
+                                 sug->right - sug->left, sug->bottom - sug->top,
+                                 SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                layout_settings_frame(st);
+                settings_invalidate_and_paint_tree(hwnd, true);
             }
             return 0;
 

@@ -372,6 +372,38 @@ int main(void) {
     fclose(fp);
     DM_CHECK(!render_fixture_ex(corrupt_glb, NULL));
 
+    /* 6. Rotated & non-uniformly scaled glTF node bounds (requires 8-corner AABB transform) */
+    char gltf_rot[128];
+    make_path(gltf_rot, sizeof(gltf_rot), "rot.gltf");
+    {
+        static const float rverts[12] = {
+            -1.0f, -2.0f, -0.5f,
+             1.0f, -2.0f,  0.5f,
+            -1.0f,  2.0f,  0.5f,
+             1.0f,  2.0f, -0.5f
+        };
+        char b64r[128];
+        b64_encode((const uint8_t *)rverts, sizeof(rverts), b64r, sizeof(b64r));
+        fp = fopen(gltf_rot, "wb");
+        DM_CHECK(fp != NULL);
+        fprintf(fp,
+            "{\n"
+            "  \"asset\": { \"version\": \"2.0\" },\n"
+            "  \"buffers\": [ { \"byteLength\": 48, \"uri\": \"data:application/octet-stream;base64,%s\" } ],\n"
+            "  \"bufferViews\": [ { \"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 48 } ],\n"
+            "  \"accessors\": [ { \"bufferView\": 0, \"componentType\": 5126, \"count\": 4, \"type\": \"VEC3\", \"min\": [-1,-2,-0.5], \"max\": [1,2,0.5] } ],\n"
+            "  \"meshes\": [ { \"primitives\": [ { \"attributes\": { \"POSITION\": 0 }, \"mode\": 5 } ] } ],\n"
+            "  \"nodes\": [ { \"mesh\": 0, \"rotation\": [0.0, 0.0, 0.3826834, 0.9238795], \"scale\": [-1.0, 2.0, 1.0] } ],\n"
+            "  \"scenes\": [ { \"nodes\": [ 0 ] } ],\n"
+            "  \"scene\": 0\n"
+            "}\n",
+            b64r);
+        fclose(fp);
+        DmModelDiagInfo d_rot;
+        DM_CHECK(render_fixture_ex(gltf_rot, &d_rot) && d_rot.triangle_count >= 2);
+        remove(gltf_rot);
+    }
+
     remove(ascii_stl); remove(binary_stl); remove(ascii_ply);
     remove(bin_le_ply); remove(bin_be_ply); remove(pts_ply);
     remove(gltf_strip); remove(gltf_fan); remove(gltf_lines);

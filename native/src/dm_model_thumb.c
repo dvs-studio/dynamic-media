@@ -580,13 +580,16 @@ static void append_gltf_mesh_primitives(
         if (!pos_acc || pos_acc->count == 0) continue;
 
         if (pos_acc->has_min && pos_acc->has_max) {
-            float lmn[3] = { pos_acc->min[0], pos_acc->min[1], pos_acc->min[2] };
-            float lmx[3] = { pos_acc->max[0], pos_acc->max[1], pos_acc->max[2] };
-            float wmn[3], wmx[3];
-            mul_mat4_pt(xform, lmn, wmn);
-            mul_mat4_pt(xform, lmx, wmx);
-            geom_expand_bounds(list, wmn);
-            geom_expand_bounds(list, wmx);
+            for (int corner = 0; corner < 8; ++corner) {
+                float lc[3] = {
+                    (corner & 1) ? pos_acc->max[0] : pos_acc->min[0],
+                    (corner & 2) ? pos_acc->max[1] : pos_acc->min[1],
+                    (corner & 4) ? pos_acc->max[2] : pos_acc->min[2]
+                };
+                float wc[3];
+                mul_mat4_pt(xform, lc, wc);
+                geom_expand_bounds(list, wc);
+            }
             if (out_saw_bounds_only) *out_saw_bounds_only = true;
         }
 
@@ -914,12 +917,21 @@ static bool load_ufbx_triangles(
         const ufbx_matrix xform = node->geometry_to_world;
         for (size_t fi = 0; fi < mesh->faces.count && list->count < DM_MODEL_MAX_TRIANGLES; ++fi) {
             ufbx_face face = mesh->faces.data[fi];
-            if (face.num_indices < 3 || face.num_indices > 44) continue;
-            uint32_t n_tris = ufbx_triangulate_face(tri_idx_buf, 128, mesh, face);
+            if (face.num_indices < 3 || face.num_indices > 65536u) continue;
+            uint32_t *idx_ptr = tri_idx_buf;
+            uint32_t *dyn_buf = NULL;
+            uint32_t idx_cap = 128u;
+            if (face.num_indices > 44u) {
+                idx_cap = (face.num_indices - 2u) * 3u;
+                dyn_buf = (uint32_t *)malloc((size_t)idx_cap * sizeof(uint32_t));
+                if (!dyn_buf) continue;
+                idx_ptr = dyn_buf;
+            }
+            uint32_t n_tris = ufbx_triangulate_face(idx_ptr, idx_cap, mesh, face);
             for (uint32_t ti = 0; ti < n_tris && list->count < DM_MODEL_MAX_TRIANGLES; ++ti) {
-                uint32_t i0 = tri_idx_buf[ti * 3 + 0];
-                uint32_t i1 = tri_idx_buf[ti * 3 + 1];
-                uint32_t i2 = tri_idx_buf[ti * 3 + 2];
+                uint32_t i0 = idx_ptr[ti * 3 + 0];
+                uint32_t i1 = idx_ptr[ti * 3 + 1];
+                uint32_t i2 = idx_ptr[ti * 3 + 2];
                 ufbx_vec3 p0 = ufbx_transform_position(&xform, ufbx_get_vertex_vec3(&mesh->vertex_position, i0));
                 ufbx_vec3 p1 = ufbx_transform_position(&xform, ufbx_get_vertex_vec3(&mesh->vertex_position, i1));
                 ufbx_vec3 p2 = ufbx_transform_position(&xform, ufbx_get_vertex_vec3(&mesh->vertex_position, i2));
@@ -928,6 +940,7 @@ static bool load_ufbx_triangles(
                 float c[3] = { (float)p2.x, (float)p2.y, (float)p2.z };
                 tri_list_push(list, a, b, c, base_col);
             }
+            free(dyn_buf);
         }
     }
 

@@ -245,6 +245,7 @@ typedef struct DmAppState {
     float audio_l_rms;
     float audio_r_rms;
     DmAudioSpeakerStatus audio_status;
+    bool tracking_mouse_leave;
 
     /* High-Res Selected Still Cache */
     DmStillPreviewCache still_cache;
@@ -372,6 +373,7 @@ static void open_folder(DmAppState *app, const char *folder_path, bool record_hi
 static void go_home(DmAppState *app);
 static void rebuild_tree(DmAppState *app);
 static void request_selected_still_decode(DmAppState *app);
+static void ensure_selected_model_info_loaded(DmAppState *app);
 
 static DmDatabase *active_cache_db(DmAppState *app) {
     if (app && app->view_mode == DM_VIEW_FOLDER && app->using_folder_xcache && app->folder_db) {
@@ -624,6 +626,7 @@ static void apply_filter_and_sort(DmAppState *app, const char *preserve_path) {
     LeaveCriticalSection(&app->media_lock);
     recompute_layout(app);
     request_selected_still_decode(app);
+    ensure_selected_model_info_loaded(app);
 }
 
 static void select_paths_after_open(DmAppState *app, const char paths[][DM_MAX_PATH], size_t count) {
@@ -660,6 +663,7 @@ static void select_paths_after_open(DmAppState *app, const char paths[][DM_MAX_P
             recompute_layout(app);
         }
         request_selected_still_decode(app);
+        ensure_selected_model_info_loaded(app);
         InvalidateRect(app->hwnd, NULL, FALSE);
     }
 }
@@ -1922,9 +1926,14 @@ static void host_apply_settings(const DmSettings *new_s, bool persist, void *use
                            old_models_bg != new_s->models_bg_style ||
                            old_models_dim != new_s->models_thumb_size_px);
     bool font_changed = (app->settings.ui_scale_pct != new_s->ui_scale_pct ||
+                         app->settings.theme_preset != new_s->theme_preset ||
+                         app->settings.density != new_s->density ||
                          app->settings.font_profile != new_s->font_profile ||
                          app->settings.font_size_pct != new_s->font_size_pct ||
-                         app->settings.font_bold_ui != new_s->font_bold_ui);
+                         app->settings.font_bold_ui != new_s->font_bold_ui ||
+                         strcmp(app->settings.font_ui_custom, new_s->font_ui_custom) != 0 ||
+                         strcmp(app->settings.font_heading_custom, new_s->font_heading_custom) != 0 ||
+                         strcmp(app->settings.font_mono_custom, new_s->font_mono_custom) != 0);
 
     int old_audio_hover_delay = app->settings.audio_hover_delay_ms;
     bool old_vcache_enabled = app->settings.video_cache_enabled;
@@ -5114,8 +5123,19 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 size_t accepted_vi = (size_t)-1;
 
                 EnterCriticalSection(&app->media_lock);
-                if (msg_res->entry_index < app->entry_count) {
-                    DmMediaEntry *ent = &app->entries[msg_res->entry_index];
+                size_t target_idx = msg_res->entry_index;
+                if (target_idx >= app->entry_count ||
+                    dm_strcasecmp_ascii(app->entries[target_idx].file_path, msg_res->file_path) != 0) {
+                    target_idx = (size_t)-1;
+                    for (size_t i = 0; i < app->entry_count; ++i) {
+                        if (dm_strcasecmp_ascii(app->entries[i].file_path, msg_res->file_path) == 0) {
+                            target_idx = i;
+                            break;
+                        }
+                    }
+                }
+                if (target_idx < app->entry_count) {
+                    DmMediaEntry *ent = &app->entries[target_idx];
                     if (dm_scheduler_should_accept_result(
                             &app->scheduler,
                             msg_res->folder_generation,
@@ -5145,7 +5165,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 }
                 if (accepted) {
                     for (size_t vi = 0; vi < app->visible_count; ++vi) {
-                        if (app->visible_indices[vi] == msg_res->entry_index) {
+                        if (app->visible_indices[vi] == target_idx) {
                             accepted_vi = vi;
                             break;
                         }
@@ -5275,9 +5295,19 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     dm_copy_str(app->vp_active_encoder, sizeof(app->vp_active_encoder), vm->active_encoder);
                 }
                 EnterCriticalSection(&app->media_lock);
-                if (vm->entry_index < app->entry_count &&
-                    dm_strcasecmp_ascii(app->entries[vm->entry_index].file_path, vm->source_path) == 0) {
-                    DmMediaEntry *ent = &app->entries[vm->entry_index];
+                size_t bake_idx = vm->entry_index;
+                if (bake_idx >= app->entry_count ||
+                    dm_strcasecmp_ascii(app->entries[bake_idx].file_path, vm->source_path) != 0) {
+                    bake_idx = (size_t)-1;
+                    for (size_t i = 0; i < app->entry_count; ++i) {
+                        if (dm_strcasecmp_ascii(app->entries[i].file_path, vm->source_path) == 0) {
+                            bake_idx = i;
+                            break;
+                        }
+                    }
+                }
+                if (bake_idx < app->entry_count) {
+                    DmMediaEntry *ent = &app->entries[bake_idx];
                     if (vm->encoded_ok && vm->cache_full_path[0]) {
                         ent->video_cache_ready = true;
                         ent->video_cache_failed = false;
@@ -5426,6 +5456,16 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
         case WM_MOUSEMOVE: {
             if (!app) break;
+            if (!app->tracking_mouse_leave) {
+                TRACKMOUSEEVENT tme;
+                memset(&tme, 0, sizeof(tme));
+                tme.cbSize = sizeof(tme);
+                tme.dwFlags = TME_LEAVE;
+                tme.hwndTrack = hwnd;
+                if (TrackMouseEvent(&tme)) {
+                    app->tracking_mouse_leave = true;
+                }
+            }
             int mx = GET_X_LPARAM(lParam);
             int my = GET_Y_LPARAM(lParam);
 
@@ -5516,6 +5556,24 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             return 0;
         }
 
+        case WM_MOUSELEAVE: {
+            if (!app) break;
+            app->tracking_mouse_leave = false;
+            if (app->hover_cmd != DM_CMD_NONE) {
+                app->hover_cmd = DM_CMD_NONE;
+                invalidate_dm_rect(hwnd, app->layout.command_bar);
+            }
+            if (app->hover_card >= 0) {
+                DmRect r;
+                if (dm_ui_card_rect(&app->layout, (size_t)app->hover_card, &r)) {
+                    invalidate_dm_rect(hwnd, r);
+                }
+                app->hover_card = -1;
+            }
+            stop_hover_audio(app, true);
+            return 0;
+        }
+
         case WM_LBUTTONUP: {
             if (!app) break;
             if (app->dragging_audio_delay) {
@@ -5561,6 +5619,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     invalidate_dm_rect(hwnd, app->layout.gallery_rect);
                     invalidate_dm_rect(hwnd, app->layout.inspector_rect);
                     request_selected_still_decode(app);
+                    ensure_selected_model_info_loaded(app);
                 } else if (ci >= 0 && (size_t)ci < app->visible_count) {
                     EnterCriticalSection(&app->media_lock);
                     DmMediaEntry *vis_arr = (DmMediaEntry *)calloc(app->visible_count, sizeof(DmMediaEntry));
@@ -5581,6 +5640,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     invalidate_dm_rect(hwnd, app->layout.inspector_rect);
                     pump_visible_previews(app);
                     request_selected_still_decode(app);
+                    ensure_selected_model_info_loaded(app);
 
                     if (act == DM_CLICK_SELECT_SINGLE && app->settings.single_click_folder) {
                         char sel[DM_MAX_PATH] = "";
@@ -5978,7 +6038,32 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             int mx = GET_X_LPARAM(lParam);
             int my = GET_Y_LPARAM(lParam);
             int ci = dm_ui_hit_test_card(&app->layout, app->visible_count, mx, my);
-            if (ci >= 0) {
+            if (ci >= 0 && (size_t)ci < app->visible_count) {
+                DmRect cr;
+                dm_ui_card_rect(&app->layout, (size_t)ci, &cr);
+                bool is_sel = ((int)ci == app->selected_vis_index);
+                bool is_hov = ((int)ci == app->hover_card);
+                DmCardOverlayHit ov_hit = DM_OVERLAY_NONE;
+
+                EnterCriticalSection(&app->media_lock);
+                const DmMediaEntry *ent = &app->entries[app->visible_indices[ci]];
+                is_sel = is_sel || ent->selected;
+                bool animatable = dm_is_animatable_kind(ent->kind);
+                DmCardOverlayRects ov;
+                dm_ui_compute_card_overlay_rects(
+                    cr, (int32_t)app->dpi, app->settings.ui_scale_pct,
+                    animatable && (is_hov || is_sel),
+                    (ent->kind == DM_MEDIA_VIDEO) && app->settings.show_muted_badge,
+                    (ent->kind == DM_MEDIA_AUDIO),
+                    &ov);
+                if ((is_hov || is_sel) || ent->kind == DM_MEDIA_AUDIO) {
+                    ov_hit = dm_ui_hit_test_card_overlay(&ov, mx, my);
+                }
+                LeaveCriticalSection(&app->media_lock);
+                if (ov_hit != DM_OVERLAY_NONE) {
+                    return 0;
+                }
+
                 select_visible_index(app, ci);
                 char sel[DM_MAX_PATH] = "";
                 DmMediaKind k = DM_MEDIA_UNKNOWN;

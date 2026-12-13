@@ -8,7 +8,7 @@
 
 ## vcpkg manifest
 - Triplet: `x64-windows`
-- Pinned baseline: `b4097dd14b05a86289e1eaa20387e09d16c7bb36`
+- Pinned baseline: `504152f3f2a9fc3290c4214d05ff641be2c9b4c1`
 
 | Port | Features | CMake discovery | Linked targets / variables | Purpose |
 |---|---|---|---|---|
@@ -18,6 +18,19 @@
 | libpng | Default | find_package(PNG REQUIRED) | PNG::PNG | PNG decoding and test generation |
 | sqlite3 | Default | find_package(unofficial-sqlite3 CONFIG REQUIRED) | unofficial::sqlite3::sqlite3 | SQLite .xcache database |
 | assimp | Default (`x64-windows`) | find_package(assimp CONFIG REQUIRED) | assimp::assimp (`DM_HAS_ASSIMP=1`) | C API (`<assimp/cimport.h>`) static `.3ds`/`.3mf`/`.dae` mesh import |
+
+Explicit `"overrides"` pinned in `vcpkg.json` (preserving ABI/target compatibility under the updated registry baseline):
+
+| Package | Version | Port Version | Reason |
+|---|---|---|---|
+| assimp | `6.0.4` | `2` | Retain pinned Assimp C API / transitive build compatibility |
+| ffmpeg | `8.1.1` | `1` | Retain pinned FFmpeg decode/scale ABI |
+| giflib | `6.1.3` | `0` | Retain pinned GIF decoder ABI |
+| kubazip | `0.3.15` | `1` | Supersedes broken `0.3.7` upstream tarball hash |
+| libpng | `1.6.58` | `0` | Retain pinned PNG decoder ABI |
+| libwebp | `1.6.0` | `2` | Retain pinned WebP decoder ABI |
+| minizip | `1.3.1` | `1` | Preserve `unofficial::minizip::minizip` CMake target expected by Assimp `6.0.4#2` |
+| sqlite3 | `3.53.1` | `2` | Retain pinned SQLite `.xcache` ABI |
 
 The FFmpeg vcpkg port is configured with --disable-autodetect. Its zlib feature explicitly adds --enable-zlib; omitting that feature adds --disable-zlib. The APNG decoder depends on this support. Run #31 diagnosed the demuxer/stream as present but the APNG decoder as missing. The manifest was corrected to enable zlib, and [Windows Run #32](https://github.com/dvs-studio/dynamic-media/actions/runs/46396132125) passed the multi-frame APNG smoke test. Keep zlib enabled; do not remove it as an apparently unused dependency. `*assimp*.dll` is verified alongside FFmpeg/libpng/sqlite3 DLLs in the portable Windows package step.
 
@@ -35,7 +48,7 @@ These are Windows SDK libraries and should remain system dependencies, not be co
 1. `InstallRequiredSystemLibraries` installs MSVC runtime redistributables into the package root.
 2. CMake installs third-party Release DLLs from the vcpkg installed triplet bin directory beside `DynamicMedia.exe`, without copying unrelated Windows system DLLs.
 3. `resources/defaults.ini` is installed under `package/resources/` with verified `gallery_preview_seconds=5` and `gallery_preview_muted=1`.
-4. All 7 docs (`DESKTOP_REDESIGN_IMPLEMENTATION.md`, `SETTINGS_MENU_SPEC.md`, `WORKFLOW_UPDATE_REQUEST.md`, `GUI_RETOUCHING.md`, `AI_HANDOVER.md`, `BUILD_AND_RELEASE.md`, `DEPENDENCIES.md`) are installed under `package/docs/`.
+4. All 9 runtime-packaged docs (`DESKTOP_REDESIGN_IMPLEMENTATION.md`, `SETTINGS_MENU_SPEC.md`, `VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md`, `WORKFLOW_UPDATE_REQUEST.md`, `GUI_RETOUCHING.md`, `AI_HANDOVER.md`, `BUILD_AND_RELEASE.md`, `DEPENDENCIES.md`, `AI_STUDIO_FTP_INTEGRATION_CONTRACT.md`) are installed under `package/docs/`.
 5. CI verifies required DLLs, packaged docs, `defaults.ini` gallery preview defaults, and runs the packaged executable `--self-check` with PATH restricted to System32.
 
 ## Generator and cache compatibility
@@ -88,4 +101,4 @@ FFmpeg is already a native dependency for decode/probe; in-process sequence enco
   - `avrt` — MMCSS audio preview thread scheduling (`dm_audio_preview.c`).
   - `uuid` — COM GUID definitions for `IDropTarget`, `IDataObject`, `IThumbnailProvider`, and `IInitializeWithStream`.
   - `DynamicMediaThumbProvider.dll` (`native/src/dm_thumb_provider.c` + `.def`) additionally links `PNG::PNG`, `shlwapi`, `ole32`, `propsys`, and `uuid` and is installed beside `DynamicMedia.exe` in the portable package for optional HKCU-scoped Explorer `.xpng` thumbnail previews.
-- **Install docs list (`CMakeLists.txt`)**: keeps the 8 runtime-packaged docs (`DESKTOP_REDESIGN_IMPLEMENTATION.md`, `SETTINGS_MENU_SPEC.md`, `WORKFLOW_UPDATE_REQUEST.md`, `GUI_RETOUCHING.md`, `AI_HANDOVER.md`, `BUILD_AND_RELEASE.md`, `DEPENDENCIES.md`, `VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md`) synchronized alongside `resources/` and `DynamicMediaThumbProvider.dll`.
+- **Install docs list (`CMakeLists.txt`)**: keeps the 9 runtime-packaged docs (`DESKTOP_REDESIGN_IMPLEMENTATION.md`, `SETTINGS_MENU_SPEC.md`, `WORKFLOW_UPDATE_REQUEST.md`, `GUI_RETOUCHING.md`, `AI_HANDOVER.md`, `BUILD_AND_RELEASE.md`, `DEPENDENCIES.md`, `VISUAL_REDESIGN_AND_LOOPING_PREVIEW_SPEC.md`, `AI_STUDIO_FTP_INTEGRATION_CONTRACT.md`) synchronized alongside `resources/` (`defaults.ini`, `icons/`, `branding/`, `viewer/`) and `DynamicMediaThumbProvider.dll`.

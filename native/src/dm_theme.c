@@ -462,8 +462,12 @@ static uint32_t compute_palette_hash(const DmThemePalette *pal, int32_t dpi) {
     h = (h ^ pal->border) * 16777619u;
     h = (h ^ pal->accent) * 16777619u;
     h = (h ^ pal->selection_bg) * 16777619u;
+    h = (h ^ pal->selection_border) * 16777619u;
+    h = (h ^ pal->focus_ring) * 16777619u;
+    h = (h ^ pal->overlay_scrim) * 16777619u;
     h = (h ^ (uint32_t)pal->font_size_pct) * 16777619u;
     h = (h ^ (pal->font_bold_ui ? 1u : 0u)) * 16777619u;
+    h = (h ^ (pal->compact_metrics ? 1u : 0u)) * 16777619u;
     for (const char *p = pal->ui_font; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;
     for (const char *p = pal->heading_font; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;
     for (const char *p = pal->mono_font; *p; ++p) h = (h ^ (uint8_t)*p) * 16777619u;

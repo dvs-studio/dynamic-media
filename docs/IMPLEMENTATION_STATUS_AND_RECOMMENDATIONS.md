@@ -12,7 +12,7 @@ The manifest was therefore refined in commit `09a0d7ccca8cbfaef0ff397810142371c3
 
 ## Current Windows CI dependency repair — 2026-12-13
 
-Latest Windows workflow: [run #114](https://github.com/dvs-studio/dynamic-media/actions/runs/48813786971), commit `4616a46d900c140a3cc2d46695c0d36b8d28e43f). MSVC/CMake/vcpkg setup reached project configuration, then vcpkg failed while downloading `kubazip:x64-windows@0.3.7`: the archive at `https://github.com/kuba--/zip/archive/v0.3.7.tar.gz` no longer matches the SHA-512 pinned by that registry port. Application compilation, CTest, install, self-check and packaging were not reached.
+Latest Windows workflow: [run #114](https://github.com/dvs-studio/dynamic-media/actions/runs/48813786971), commit `4616a46d900c140a3cc2d46695c0d36b8d28e43f`. MSVC/CMake/vcpkg setup reached project configuration, then vcpkg failed while downloading `kubazip:x64-windows@0.3.7`: the archive at `https://github.com/kuba--/zip/archive/v0.3.7.tar.gz` no longer matches the SHA-512 pinned by that registry port. Application compilation, CTest, install, self-check and packaging were not reached.
 
 **Candidate repair committed to `vcpkg.json`:**
 - Move the built-in registry baseline to `504152f3f2a9fc3290c4214d05ff641be2c9b4c1`, the vcpkg registry update that corrected the kubazip source hash.

@@ -56,6 +56,27 @@ static void bp_url_encode(const char *src, char *dst, size_t cap) {
     dst[pos] = '\0';
 }
 
+static void bp_file_uri_encode(const char *src, char *dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    size_t pos = 0;
+    static const char hex[] = "0123456789ABCDEF";
+    for (size_t i = 0; src && src[i] && pos + 4 < cap; ++i) {
+        unsigned char c = (unsigned char)src[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' || c == '/' ||
+            (c == ':' && i == 1)) {
+            dst[pos++] = (char)c;
+        } else if (c == '\\') {
+            dst[pos++] = '/';
+        } else {
+            dst[pos++] = '%';
+            dst[pos++] = hex[(c >> 4) & 0x0F];
+            dst[pos++] = hex[c & 0x0F];
+        }
+    }
+    dst[pos] = '\0';
+}
+
 bool dm_probe_webview2_evergreen(char *out_ver, size_t ver_cap) {
     if (out_ver && ver_cap > 0) out_ver[0] = '\0';
     static const wchar_t *kSubkeys[2] = {
@@ -116,6 +137,12 @@ bool dm_resolve_offline_viewer_html(char *out_path, size_t out_cap) {
         }
     }
     if (bp_file_exists("resources\\viewer\\index.html")) {
+        wchar_t wfull[DM_MAX_PATH] = L"";
+        DWORD n = GetFullPathNameW(L"resources\\viewer\\index.html", DM_MAX_PATH, wfull, NULL);
+        if (n > 0 && n < DM_MAX_PATH) {
+            bp_wide_to_utf8(wfull, out_path, out_cap);
+            return out_path[0] != '\0';
+        }
         dm_copy_str(out_path, out_cap, "resources\\viewer\\index.html");
         return true;
     }
@@ -580,6 +607,21 @@ static LRESULT CALLBACK bp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         case WM_SIZE:
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
+        case WM_DPICHANGED:
+            if (st) {
+                st->dpi = HIWORD(wParam);
+                if (st->dpi == 0) st->dpi = 96;
+                dm_theme_gdi_rebuild(&st->gdi, &st->pal, (int32_t)st->dpi);
+                RECT *sug = (RECT *)lParam;
+                if (sug) {
+                    SetWindowPos(hwnd, NULL, sug->left, sug->top,
+                                 sug->right - sug->left, sug->bottom - sug->top,
+                                 SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                st->render_dirty = true;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
         case WM_TIMER:
             if (st && wParam == DM_BP_TIMER_PLAY && st->playing) {
                 uint64_t now = GetTickCount64();
@@ -760,6 +802,24 @@ static LRESULT CALLBACK bp_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                     st->render_dirty = true;
                     InvalidateRect(hwnd, NULL, FALSE);
                     return 0;
+                } else if (wParam == VK_LEFT || wParam == VK_RIGHT) {
+                    if (st->skel.clip_count > 0 && st->active_clip >= 0 &&
+                        (uint32_t)st->active_clip < st->skel.clip_count) {
+                        int64_t dur = st->skel.clips[st->active_clip].duration_ms;
+                        if (dur > 0) {
+                            if (st->playing) {
+                                st->playing = false;
+                                KillTimer(hwnd, DM_BP_TIMER_PLAY);
+                            }
+                            int64_t step = (wParam == VK_RIGHT) ? 33 : -33;
+                            st->time_ms += step;
+                            if (st->time_ms < 0) st->time_ms = st->loop_enabled ? dur - 1 : 0;
+                            if (st->time_ms > dur) st->time_ms = st->loop_enabled ? (st->time_ms % dur) : dur;
+                            bp_refresh_pose(st);
+                            InvalidateRect(hwnd, NULL, FALSE);
+                        }
+                    }
+                    return 0;
                 }
             }
             return 0;
@@ -894,7 +954,7 @@ bool dm_launch_full_model_preview(
             char fname[DM_MAX_NAME] = "";
             dm_path_basename(host->model_path, fname, sizeof(fname));
             char e_html[DM_MAX_PATH * 2] = "", e_file[DM_MAX_PATH * 2] = "", e_name[512] = "";
-            bp_url_encode(html_path, e_html, sizeof(e_html));
+            bp_file_uri_encode(html_path, e_html, sizeof(e_html));
             bp_url_encode(host->model_path, e_file, sizeof(e_file));
             bp_url_encode(fname, e_name, sizeof(e_name));
 
