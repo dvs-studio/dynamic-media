@@ -1,3 +1,14 @@
+# Current handover — 2026-12-13
+
+## Current handover — 2026-12-13
+
+- Latest Windows run #114 fails before C17 compilation because vcpkg's pinned `kubazip 0.3.7` source archive no longer matches its expected hash.
+- A candidate targeted dependency repair is now in `vcpkg.json`: corrected registry baseline `504152f3f2a9fc3290c4214d05ff641be2c9b4c1`, `kubazip 0.3.15#1), and explicit overrides preserving the currently used direct library versions.
+- The dependency change is not verified until a new Windows run passes configure, compile, six CTest tests, runtime self-check and packaging.
+- Do not claim a Dynamic Media source regression from run #114; the compiler was never reached. Keep all work in this repository separate from Seamless-Cam.
+
+---
+
 ## Final AI Studio execution handoff — Dynamic Media closeout
 
 The authoritative coding and release contract is [AI_STUDIO_FINAL_EXECUTION_PLAN.md](AI_STUDIO_FINAL_EXECUTION_PLAN.md). It consolidates all outstanding Dynamic Media work into ordered work packages and release gates. Read it before making further changes.
