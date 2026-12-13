@@ -768,6 +768,17 @@ static bool load_gltf_geometry(
         if (ext_name && strcmp(ext_name, "EXT_meshopt_compression") == 0) has_meshopt_req = true;
     }
 
+    if (diag) {
+        diag->mesh_count = (uint32_t)data->meshes_count;
+        diag->node_count = (uint32_t)data->nodes_count;
+        diag->has_mesh = data->meshes_count > 0;
+        diag->has_skeleton = data->skins_count > 0;
+        diag->clip_count = (uint32_t)data->animations_count;
+        for (cgltf_size si = 0; si < data->skins_count; ++si) {
+            diag->bone_count += (uint32_t)data->skins[si].joints_count;
+        }
+    }
+
     /*
      * A required compression extension must be decoded to obtain the real
      * primitive geometry. Never render an uncompressed fallback accessor (if
@@ -785,17 +796,6 @@ static bool load_gltf_geometry(
         }
         cgltf_free(data);
         return false;
-    }
-
-    if (diag) {
-        diag->mesh_count = (uint32_t)data->meshes_count;
-        diag->node_count = (uint32_t)data->nodes_count;
-        diag->has_mesh = data->meshes_count > 0;
-        diag->has_skeleton = data->skins_count > 0;
-        diag->clip_count = (uint32_t)data->animations_count;
-        for (cgltf_size si = 0; si < data->skins_count; ++si) {
-            diag->bone_count += (uint32_t)data->skins[si].joints_count;
-        }
     }
 
     for (cgltf_size bi = 0; bi < data->buffers_count; ++bi) {
