@@ -1,3 +1,59 @@
+# Latest Windows source/test troubleshooting — 2026-12-13
+
+## Current diagnosis
+
+The dependency chain is now resolving far enough to compile the native project. The Minizip compatibility pin in `vcpkg.json` is confirmed by [run #124](https://github.com/dvs-studio/dynamic-media/actions/runs/49059669445): CMake/vcpkg configuration succeeded and the full native build completed. The next failures were source/test defects, not dependency installation.
+
+### Failure A — MSVC C2039 in theme cache hash
+
+[Run #125](https://github.com/dvs-studio/dynamic-media/actions/runs/49062837171), commit `07ba995a01ec98da146018fcfb48e6251404c76b`, failed while compiling `native/src/dm_theme.c`:
+
+```text
+native/src/dm_theme.c(465): error C2039:
+'selection_border' is not a member of 'DmThemePalette'
+native/include/dm_theme.h(11): note: see declaration of 'DmThemePalette'
+```
+
+Root cause: a cache-hash update referenced `pal->selection_border`, but `DmThemePalette` has no such member and the rest of the theme implementation does not consume it. This was an incomplete struct/API change, not a missing external dependency.
+
+**Repair:** commit `7a3e4b6dfb2838d23af630074a78669a6d0affb5` removes only the stale hash reference. The valid cache-key components (`selection_bg`, `focus_ring`, `overlay_scrim`, fonts, font size and compact metrics) remain included. No unsupported or unused palette field was invented merely to silence the compiler.
+
+### Failure B — invalid Draco test fixture / unsupported required extension policy
+
+[Run #124](https://github.com/dvs-studio/dynamic-media/actions/runs/49059669445), commit `649c4416a8cd7abb5b29c7c66dcd3d5a6ff66466`, compiled and linked successfully, then failed only CTest 6/6:
+
+```text
+6/6 Test #6: test_model_geometry ... Failed
+CHECK FAILED (tests/test_model_geometry.c:306): !render_fixture_ex(gltf_draco, &d_draco)
+83% tests passed, 1 tests failed out of 6
+```
+
+The previous fixture set top-level `extensionsUsed` and `extensionsRequired` to `KHR_draco_mesh_compression`, but the primitive itself contained an ordinary `POSITION` accessor and no `primitive.extensions.KHR_draco_mesh_compression` object. The built-in reader correctly found ordinary renderable geometry, so the test's expected failure was not justified by the fixture.
+
+There was also a real policy gap: the built-in reader only emitted the unsupported-Draco/meshopt diagnostic if no geometry was rendered. A file declaring a compression extension as **required** must not be silently treated as supported by rendering an ordinary fallback accessor.
+
+**Repairs:**
+- Commit `17cb0d5d5a2b024fdb5d4d4aec0e35f84474ca53` makes `load_gltf_geometry()` reject a required `KHR_draco_mesh_compression` or `EXT_meshopt_compression` immediately, with a specific actionable error, before loading buffers or attempting ordinary fallback geometry. This accurately reflects the built-in reader's capabilities.
+- Commit `0ebc56d3eca37ffd8cbdf71e7288310fe23c6f69` changes the test to a compressed-only primitive: required extension declaration, primitive-level extension object, bufferView and no ordinary POSITION accessor. It checks both the Draco failure text and the recorded `extensions_required` diagnostic. The opaque one-byte payload is intentional: this is a rejection/diagnostics test, not a Draco decoder test.
+
+### Dependency chain history
+
+- Run #114: registry's pinned kubazip 0.3.7 archive SHA-512 mismatch.
+- Run #115: kubazip 0.3.15 source hash fixed; newer Minizip target broke Assimp 6.0.4 configuration.
+- Manifest pins corrected kubazip 0.3.15#1 and compatible Minizip 1.3.1#1, while preserving the project's direct dependency versions.
+- Run #124 proves the current manifest can configure and compile the entire native project; only the invalid Draco test expectation failed.
+
+## Current repair verification
+
+- Theme hash repair: source committed; Windows CI verification pending.
+- Required compression handling and fixture repair: source/test committed; Windows CI verification pending.
+- Latest combined workflow: [run #128](https://github.com/dvs-studio/dynamic-media/actions/runs/49097958363), commit `0ebc56d3eca37ffd8cbdf71e7288310fe23c6f69` (queued at time of this update).
+- Earlier theme-only workflow [#126](https://github.com/dvs-studio/dynamic-media/actions/runs/49097927333) was still running configuration; intermediate workflow #127 was cancelled. Do not treat either as the final combined validation.
+
+**Required green gate:** configure/vcpkg; full MSVC C17 build; all six CTest suites; install; packaged DLL verification including Assimp; `DynamicMedia.exe --self-check`; packaged docs/gallery defaults; portable ZIP and artifact upload. The 5/6 CTest result from run #124 is not a release pass.
+
+---
+
 # Windows CI Build Diagnostics — Dynamic Media
 
 **Current status:** Prior native baseline passed Windows CI in [Run #48714096519](https://github.com/dvs-studio/dynamic-media/actions/runs/48714096519) (`ff18baef1814eaabdca2f463538432005b6452be`, 6/6 CTest; Run #78 earlier on `59874bde`). Later Run #114 failed in vcpkg dependency installation (`kubazip 0.3.7` hash mismatch) and Run #115 failed configuring `assimp 6.0.4#2` against Minizip 1.4; manifest fixes (`504152f3f2a9fc3290c4214d05ff641be2c9b4c1` + `kubazip 0.3.15#1` + `minizip 1.3.1#1` + explicit port overrides) were queued in Run #119, followed by local native C17 bug fixes (theme GDI hash invalidation, Bone Presenter DPI/frame-step/file URI resolution, glTF 8-corner AABB & ufbx >44-vertex n-gons, Explorer COM variant lookup, mouse-leave hover-audio stop, click model info load, font-change refresh, sort-safe worker lookup, overlay dblclick guard, WASAPI dead retry removal, and Settings focus/DPI preservation). Pure-C17 Linux ASan/UBSan + `-O2` suites pass; **Windows MSVC x64 CI (`assimp`, 6/6 CTest, `--self-check`, ZIP) remains pending**.  
