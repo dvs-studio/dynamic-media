@@ -1,3 +1,13 @@
+## Latest repair handover — 2026-12-13
+
+- vcpkg/Assimp/Minizip configuration now succeeds and native build completed in run #124. The prior remaining issues were two independent source/test defects.
+- MSVC C2039: `dm_theme.c` referenced missing `DmThemePalette.selection_border`; removed the stale hash reference in `7a3e4b6`.
+- CTest 6/6: Draco test fixture declared a required extension but still provided ordinary uncompressed POSITION geometry and no primitive-level Draco extension. Added early rejection of required Draco/meshopt in `dm_model_thumb.c` (`17cb0d5`) and a compressed-only extension fixture with explicit diagnostic assertions (`0ebc56d`).
+- Current combined Windows verification is run [#128](https://github.com/dvs-studio/dynamic-media/actions/runs/49097958363). Await all six CTest suites, install/runtime/self-check, portable archive and artifact upload before marking green.
+- Do not claim that a compile-only success proves model import coverage. Keep the Draco rejection test distinct from actual Draco decoding; actual decoding remains unsupported by the built-in cgltf reader and should route users to the Blender renderer.
+
+---
+
 ## Follow-up to dependency repair — 2026-12-13
 
 The first manifest repair commit `16dd04044c9d9679eb662fc65e49b82d3333e8a7` corrected the `kubazip 0.3.7` archive-hash failure by moving to the registry commit that updated kubazip to `0.3.15#1`. Its Windows run [#115](https://github.com/dvs-studio/dynamic-media/actions/runs/49054134495) passed kubazip installation but then failed while configuring the pinned Assimp 6.0.4 port: Assimp expected CMake target `unofficial::minizip::minizip`, while the newer baseline had resolved Minizip 1.4 with a changed target contract.
