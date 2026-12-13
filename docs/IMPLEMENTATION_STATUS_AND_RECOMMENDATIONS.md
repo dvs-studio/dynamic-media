@@ -1,3 +1,21 @@
+# Dynamic Media current CI gate — 2026-12-13
+
+## Current Windows CI dependency repair — 2026-12-13
+
+Latest Windows workflow: [run #114](https://github.com/dvs-studio/dynamic-media/actions/runs/48813786971), commit `4616a46d900c140a3cc2d46695c0d36b8d28e43f). MSVC/CMake/vcpkg setup reached project configuration, then vcpkg failed while downloading `kubazip:x64-windows@0.3.7`: the archive at `https://github.com/kuba--/zip/archive/v0.3.7.tar.gz` no longer matches the SHA-512 pinned by that registry port. Application compilation, CTest, install, self-check and packaging were not reached.
+
+**Candidate repair committed to `vcpkg.json`:**
+- Move the built-in registry baseline to `504152f3f2a9fc3290c4214d05ff641be2c9b4c1`, the vcpkg registry update that corrected the kubazip source hash.
+- Pin `kubazip 0.3.15#1`, which uses the corrected source hash.
+- Add overrides for the project's existing direct packages (Assimp 6.0.4#2, FFmpeg 8.1.1#1, giflib 6.1.3, libpng 1.6.58, libwebp 1.6.0#2 and SQLite 3.53.1#2) so this repair does not silently upgrade those direct library APIs.
+- No native C17 source or CMake target was changed for this dependency repair.
+
+This is **source-configured, not yet Windows-CI-verified**. The next workflow must prove manifest resolution, dependency installation, MSVC compile, all six CTest targets, install/runtime DLL checks, `DynamicMedia.exe --self-check`, portable ZIP creation and artifact upload. If the new baseline changes a transitive dependency incompatibly, resolve it with explicit version pins or a project overlay port; do not simply replace an expected hash with an unverified downloaded hash.
+
+The previous passing run #113 predates the Assimp dependency update. Run #114 remains the last completed Windows evidence until the workflow triggered by this repair completes.
+
+---
+
 # Final Dynamic Media closeout scope — 2026-12-11
 
 The authoritative implementation sequence is [AI_STUDIO_FINAL_EXECUTION_PLAN.md](AI_STUDIO_FINAL_EXECUTION_PLAN.md). It consolidates the two detailed handoffs and is the active AI Studio coding contract.
