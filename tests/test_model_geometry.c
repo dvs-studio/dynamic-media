@@ -132,7 +132,25 @@ static bool write_gltf_fixture(const char *path, int mode, const char *req_ext) 
         "{\n"
         "  \"asset\": { \"version\": \"2.0\" },\n");
     if (req_ext) {
-        fprintf(fp, "  \"extensionsUsed\": [ \"%s\" ],\n  \"extensionsRequired\": [ \"%s\" ],\n", req_ext, req_ext);
+        /*
+         * Compressed-only primitive: no ordinary POSITION accessor exists.
+         * The one-byte payload is intentionally opaque because this test
+         * verifies the built-in reader's unsupported-required-extension
+         * diagnostic, not Draco decoding itself.
+         */
+        fprintf(fp,
+            "  \"extensionsUsed\": [ \"%s\" ],\n"
+            "  \"extensionsRequired\": [ \"%s\" ],\n"
+            "  \"buffers\": [ { \"byteLength\": 1, \"uri\": \"data:application/octet-stream;base64,AA==\" } ],\n"
+            "  \"bufferViews\": [ { \"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 1 } ],\n"
+            "  \"meshes\": [ { \"primitives\": [ { \"mode\": 4, \"extensions\": { \"%s\": { \"bufferView\": 0, \"attributes\": { \"POSITION\": 0 } } } } ] } ],\n"
+            "  \"nodes\": [ { \"mesh\": 0 } ],\n"
+            "  \"scenes\": [ { \"nodes\": [ 0 ] } ],\n"
+            "  \"scene\": 0\n"
+            "}\n",
+            req_ext, req_ext, req_ext);
+        fclose(fp);
+        return true;
     }
     fprintf(fp,
         "  \"buffers\": [ { \"byteLength\": 48, \"uri\": \"data:application/octet-stream;base64,%s\" } ],\n"
@@ -292,7 +310,7 @@ int main(void) {
     DM_CHECK(render_fixture_ex(pts_ply, &pts_diag));
     DM_CHECK(pts_diag.fallback_tier == DM_MODEL_FALLBACK_POINTS);
 
-    /* 3. glTF primitive modes (STRIP=5, FAN=6, LINES=1, POINTS=0) + Draco failure diagnostics */
+    /* 3. glTF primitive modes + required Draco-only primitive rejection diagnostics */
     DM_CHECK(write_gltf_fixture(gltf_strip, 5, NULL));
     DM_CHECK(write_gltf_fixture(gltf_fan, 6, NULL));
     DM_CHECK(write_gltf_fixture(gltf_lines, 1, NULL));
@@ -305,6 +323,7 @@ int main(void) {
     DM_CHECK(render_fixture_ex(gltf_points, &d_points) && d_points.fallback_tier == DM_MODEL_FALLBACK_POINTS);
     DM_CHECK(!render_fixture_ex(gltf_draco, &d_draco));
     DM_CHECK(strstr(d_draco.failure_reason, "Draco") != NULL);
+    DM_CHECK(strstr(d_draco.extensions_required, "KHR_draco_mesh_compression") != NULL);
 
     /* 4. BVH single-root & multi-root skeleton inspection, FK pose movement, and rasterizer */
     fp = fopen(bvh_single, "wb");
