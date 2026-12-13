@@ -768,6 +768,25 @@ static bool load_gltf_geometry(
         if (ext_name && strcmp(ext_name, "EXT_meshopt_compression") == 0) has_meshopt_req = true;
     }
 
+    /*
+     * A required compression extension must be decoded to obtain the real
+     * primitive geometry. Never render an uncompressed fallback accessor (if
+     * one happens to be present) as though it satisfied a required extension.
+     */
+    if (has_draco_req || has_meshopt_req) {
+        if (err) {
+            dm_copy_str(
+                err,
+                err_cap,
+                has_draco_req
+                    ? "glTF requires KHR_draco_mesh_compression (unsupported by built-in reader; switch renderer to Blender)"
+                    : "glTF requires EXT_meshopt_compression (unsupported by built-in reader; switch renderer to Blender)"
+            );
+        }
+        cgltf_free(data);
+        return false;
+    }
+
     if (diag) {
         diag->mesh_count = (uint32_t)data->meshes_count;
         diag->node_count = (uint32_t)data->nodes_count;
