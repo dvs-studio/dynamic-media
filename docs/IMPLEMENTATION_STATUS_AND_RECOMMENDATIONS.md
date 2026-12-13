@@ -1,3 +1,13 @@
+## Follow-up to dependency repair — 2026-12-13
+
+The first manifest repair commit `16dd04044c9d9679eb662fc65e49b82d3333e8a7` corrected the `kubazip 0.3.7` archive-hash failure by moving to the registry commit that updated kubazip to `0.3.15#1`. Its Windows run [#115](https://github.com/dvs-studio/dynamic-media/actions/runs/49054134495) passed kubazip installation but then failed while configuring the pinned Assimp 6.0.4 port: Assimp expected CMake target `unofficial::minizip::minizip`, while the newer baseline had resolved Minizip 1.4 with a changed target contract.
+
+The manifest was therefore refined in commit `09a0d7ccca8cbfaef0ff397810142371c3a28705` to add explicit override `minizip 1.3.1#1`, retaining compatibility with the current Assimp 6.0.4#2 pin. It continues to pin the existing direct FFmpeg, WebP, GIF, PNG and SQLite versions rather than taking an uncontrolled upgrade. No native application source has been changed in this dependency repair.
+
+**Current verification:** Windows run [#119](https://github.com/dvs-studio/dynamic-media/actions/runs/49054416327), commit `09a0d7ccca8cbfaef0ff397810142371c3a28705`, is the workflow for the Minizip override. It was still in progress at the time of this document update. Do not mark the dependency repair verified until this run reaches a terminal result and its configure, build, six CTest tests, install/self-check, portable archive and artifact upload steps are inspected. If another vcpkg target/version incompatibility appears, continue pinning the incompatible transitive dependency rather than removing checksum verification or weakening Assimp integration.
+
+---
+
 # Dynamic Media current CI gate — 2026-12-13
 
 ## Current Windows CI dependency repair — 2026-12-13
