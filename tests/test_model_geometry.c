@@ -133,22 +133,30 @@ static bool write_gltf_fixture(const char *path, int mode, const char *req_ext) 
         "  \"asset\": { \"version\": \"2.0\" },\n");
     if (req_ext) {
         /*
-         * Compressed-only primitive: no ordinary POSITION accessor exists.
-         * The one-byte payload is intentionally opaque because this test
-         * verifies the built-in reader's unsupported-required-extension
-         * diagnostic, not Draco decoding itself.
+         * Keep a valid ordinary POSITION accessor so cgltf can parse the
+         * fixture, while also attaching the required compression extension
+         * to the primitive. The opaque extension payload is never decoded:
+         * the built-in reader must reject the required extension first.
          */
+        uint8_t fixture_bytes[49] = {0};
+        char fixture_b64[128];
+        memcpy(fixture_bytes, verts, sizeof(verts));
+        b64_encode(fixture_bytes, sizeof(fixture_bytes), fixture_b64, sizeof(fixture_b64));
         fprintf(fp,
             "  \"extensionsUsed\": [ \"%s\" ],\n"
             "  \"extensionsRequired\": [ \"%s\" ],\n"
-            "  \"buffers\": [ { \"byteLength\": 1, \"uri\": \"data:application/octet-stream;base64,AA==\" } ],\n"
-            "  \"bufferViews\": [ { \"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 1 } ],\n"
-            "  \"meshes\": [ { \"primitives\": [ { \"mode\": 4, \"extensions\": { \"%s\": { \"bufferView\": 0, \"attributes\": { \"POSITION\": 0 } } } } ] } ],\n"
+            "  \"buffers\": [ { \"byteLength\": 49, \"uri\": \"data:application/octet-stream;base64,%s\" } ],\n"
+            "  \"bufferViews\": ["
+            "{ \"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 48 },"
+            "{ \"buffer\": 0, \"byteOffset\": 48, \"byteLength\": 1 } ],\n"
+            "  \"accessors\": [ { \"bufferView\": 0, \"componentType\": 5126, \"count\": 4, \"type\": \"VEC3\" } ],\n"
+            "  \"meshes\": [ { \"primitives\": [ { \"mode\": 4, \"attributes\": { \"POSITION\": 0 },"
+            "\"extensions\": { \"%s\": { \"bufferView\": 1, \"attributes\": { \"POSITION\": 0 } } } } ] } ],\n"
             "  \"nodes\": [ { \"mesh\": 0 } ],\n"
             "  \"scenes\": [ { \"nodes\": [ 0 ] } ],\n"
             "  \"scene\": 0\n"
             "}\n",
-            req_ext, req_ext, req_ext);
+            req_ext, req_ext, fixture_b64, req_ext);
         fclose(fp);
         return true;
     }
