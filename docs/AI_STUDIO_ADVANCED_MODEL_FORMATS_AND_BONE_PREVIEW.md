@@ -1,3 +1,7 @@
+## Final verification update — 2026-12-14
+
+Final source commit [`6e51ea66c56bdfd4eae91e3e0afe784060af4269`](https://github.com/dvs-studio/dynamic-media/commit/6e51ea66c56bdfd4eae91e3e0afe784060af4269) passed Windows Actions [run #142](https://github.com/dvs-studio/dynamic-media/actions/runs/49321850334). MSVC/Ninja build, 6/6 CTest, install, runtime DLL checks, packaged self-check, embedded viewer package checks, Node JavaScript syntax validation, portable ZIP and artifact upload all passed. Viewport drag/drop remains enabled after load; native Edge launch uses an isolated temporary profile for local file permission. Manual Edge/WebGL interactive model validation remains outstanding.
+
 ## 2026-12-14 — Standalone offline 3D animation viewer
 
 The former `resources/viewer/index.html` contained only a 2D placeholder canvas and metadata; it was not a parser or 3D preview. Replaced it with a single HTML bundle embedding Three.js r128 and matching FBXLoader, BVHLoader, GLTFLoader, OrbitControls, NURBSUtils and NURBSCurve.

@@ -1,3 +1,18 @@
+## Final standalone viewer verification — 2026-12-14
+
+<badge not included> **Windows CI green:** [Run #142](https://github.com/dvs-studio/dynamic-media/actions/runs/49321850334) on final source commit [`6e51ea66c56bdfd4eae91e3e0afe784060af4269`](https://github.com/dvs-studio/dynamic-media/commit/6e51ea66c56bdfd4eae91e3e0afe784060af4269).
+
+- Full MSVC x64 + Ninja configure/build: passed.
+- CTest: 6/6 passed.
+- Install, runtime DLL checks and packaged `DynamicMedia.exe --self-check`: passed.
+- Installed standalone viewer checks: file exists, complete embedded bundle, loader identifiers present, no CDN includes and inline JavaScript passes `node --check`.
+- Portable Windows ZIP and diagnostics artifacts uploaded.
+- Final hardening: viewport remains a drag/drop target after a model is loaded; native Edge uses an isolated temporary profile with `--allow-file-access-from-files`, ensuring local model/companion-buffer reads are enabled even when the user's regular Edge session is already running.
+- Intermediate run #140 exposed an incomplete brace edit in the Edge profile launch block; final source corrected the scope and duplicate startup declarations. Run #142 verifies the corrected revision end-to-end.
+- **Manual GPU/WebGL interaction is still required.** CI validates JS syntax/package integrity and native pipeline, not live interactive rendering across exporter variants.
+
+Artifact: [Dynamic-Media-Windows-x64.zip](https://github.com/dvs-studio/dynamic-media/actions/runs/49321850334/artifacts/16774426149). Viewer: [`resources/viewer/index.html`](https://github.com/dvs-studio/dynamic-media/blob/main/resources/viewer/index.html). Standalone guide: [`VIEWER_STANDALONE.md`](VIEWER_STANDALONE.md).
+
 ## Standalone 3D viewer repair — 2026-12-14
 
 - Replaced the old metadata-only placeholder at `resources/viewer/index.html` with a single-file offline WebGL viewer. The former file drew a decorative 2D grid/ellipse and had no model parser, 3D scene, skeleton display or animation player.

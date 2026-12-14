@@ -1,3 +1,11 @@
+## 2026-12-14 — Standalone viewer final integration and Windows CI pass
+
+- Kept viewport drag/drop active after the splash card disappears, allowing replacement model files to be dropped at any time.
+- Isolated Edge full-preview launch in a dedicated temporary profile so `--allow-file-access-from-files` is applied even when the user's normal Edge browser is already running.
+- Fixed the intermediate brace/scope and duplicate startup declaration issues in the new Edge profile launch code; Blender fallback remains reachable when Edge setup/launch is unavailable.
+- Final commit [`6e51ea66c56bdfd4eae91e3e0afe784060af4269`](https://github.com/dvs-studio/dynamic-media/commit/6e51ea66c56bdfd4eae91e3e0afe784060af4269), Actions [run #142](https://github.com/dvs-studio/dynamic-media/actions/runs/49321850334): MSVC build, 6/6 CTest, install, runtime/self-check, viewer/package checks, JS syntax, portable ZIP and artifact upload all passed.
+- Manual Edge/WebGL interactive testing is not represented by the CI result.
+
 ## 2026-12-14 — Replace decorative model lightbox with standalone 3D animation viewer
 
 - Audited `resources/viewer/index.html`: it was a 2D canvas placeholder showing metadata only, not a 3D viewer.

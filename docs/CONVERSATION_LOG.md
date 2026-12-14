@@ -100,3 +100,12 @@ The existing HTML was a decorative metadata lightbox, not a 3D parser. It had no
 - Added fit/reset camera, orbit/pan/zoom, wireframe, grid/axes and intentional neutral texture fallback.
 - Updated native Edge launch for local model/buffer reads and added workflow checks for package completeness, loader markers, no CDN references and JavaScript syntax.
 - Commit: https://github.com/dvs-studio/dynamic-media/commit/478f1fec10a17802a7a0f26a56bb74a887960ddd. First full Actions validation run #138 is pending; manual browser/WebGL verification remains open.
+
+## Final viewer integration verification (2026-12-14)
+
+- Final source commit: https://github.com/dvs-studio/dynamic-media/commit/6e51ea66c56bdfd4eae91e3e0afe784060af4269
+- Final Windows workflow: https://github.com/dvs-studio/dynamic-media/actions/runs/49321850334 — **success**.
+- Verified: CMake/MSVC x64 build; all 6 CTest suites; install; runtime DLL verification; packaged executable self-check; viewer presence/size; embedded FBX/BVH/glTF/OrbitControls markers; no CDN includes; inline JS `node --check`; portable ZIP and artifact uploads.
+- Final integration hardening keeps the viewport as a drag/drop target after initial load and launches Edge with a dedicated temporary profile to reliably apply local-file access permission. Corrected an intermediate missing brace and duplicate startup declaration before final run #142 passed.
+- Artifact: https://github.com/dvs-studio/dynamic-media/actions/runs/49321850334/artifacts/16774426149
+- **Limit remaining:** no interactive physical Windows Edge/WebGL acceptance was run. The viewer is ready for user testing, but visual/model-exporter runtime behavior should still be checked against real test files.
