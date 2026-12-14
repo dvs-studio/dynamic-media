@@ -990,11 +990,6 @@ bool dm_launch_full_model_preview(
                          edge_exe, profile_utf8, e_html, e_file, e_name, ext, skel.bone_count, skel.clip_count);
                 wchar_t wcmd[4096];
                 bp_utf8_to_wide(cmd_utf8, wcmd, 4096);
-            STARTUPINFOW si;
-            PROCESS_INFORMATION pi;
-            memset(&si, 0, sizeof(si));
-            memset(&pi, 0, sizeof(pi));
-            si.cb = sizeof(si);
                 STARTUPINFOW si;
                 PROCESS_INFORMATION pi;
                 memset(&si, 0, sizeof(si));
