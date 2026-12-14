@@ -240,6 +240,20 @@ jobs:
             }
           }
 
+          $viewerPath = Join-Path $pkgRoot "resources\viewer\index.html"
+          if (-not (Test-Path $viewerPath)) { throw "Offline 3D viewer is missing from package." }
+          $viewerHtml = Get-Content $viewerPath -Raw
+          if ($viewerHtml.Length -lt 700000) { throw "Offline 3D viewer bundle is incomplete." }
+          foreach ($required in @("THREE.FBXLoader","THREE.BVHLoader","THREE.GLTFLoader","THREE.OrbitControls","Dynamic Media Skeleton Overlay")) {
+            if ($viewerHtml -notmatch [regex]::Escape($required)) { throw "Viewer is missing $required" }
+          }
+          if ($viewerHtml -match '(?i)<script[^>]+src\s*=\s*["'']https?://|<link[^>]+href\s*=\s*["'']https?://') { throw "Viewer must not reference a CDN." }
+          $scripts = [regex]::Matches($viewerHtml,'(?is)<script\b[^>]*>(.*?)</script\s*>')
+          if ($scripts.Count -ne 1) { throw "Viewer must have one embedded script bundle." }
+          $checkFile = Join-Path $env:RUNNER_TEMP "dynamic-media-viewer-check.js"
+          [System.IO.File]::WriteAllText($checkFile,$scripts[0].Groups[1].Value,[System.Text.UTF8Encoding]::new($false))
+          node --check $checkFile
+          if ($LASTEXITCODE -ne 0) { throw "Viewer JavaScript syntax validation failed." }
           $defaultsIni = Join-Path $pkgRoot "resources\defaults.ini"
           $iniRaw = Get-Content $defaultsIni -Raw
           if ($iniRaw -notmatch "(?m)^gallery_preview_seconds=5\s*$") {

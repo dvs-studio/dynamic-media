@@ -960,7 +960,7 @@ bool dm_launch_full_model_preview(
 
             char cmd_utf8[4096];
             snprintf(cmd_utf8, sizeof(cmd_utf8),
-                     "\"%s\" --app=\"file:///%s?file=%s&name=%s&ext=%s&bones=%u&clips=%u\" --window-size=1280,820",
+                     "\"%s\" --allow-file-access-from-files --no-first-run --app=\"file:///%s?file=%s&name=%s&ext=%s&bones=%u&clips=%u\" --window-size=1280,820",
                      edge_exe, e_html, e_file, e_name, ext, skel.bone_count, skel.clip_count);
             wchar_t wcmd[4096];
             bp_utf8_to_wide(cmd_utf8, wcmd, 4096);
