@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -958,12 +959,37 @@ bool dm_launch_full_model_preview(
             bp_url_encode(host->model_path, e_file, sizeof(e_file));
             bp_url_encode(fname, e_name, sizeof(e_name));
 
-            char cmd_utf8[4096];
-            snprintf(cmd_utf8, sizeof(cmd_utf8),
-                     "\"%s\" --allow-file-access-from-files --no-first-run --app=\"file:///%s?file=%s&name=%s&ext=%s&bones=%u&clips=%u\" --window-size=1280,820",
-                     edge_exe, e_html, e_file, e_name, ext, skel.bone_count, skel.clip_count);
-            wchar_t wcmd[4096];
-            bp_utf8_to_wide(cmd_utf8, wcmd, 4096);
+            /* Isolate this Edge instance so the local-file access flag is applied
+               even when the user's normal Edge profile is already running. */
+            wchar_t wprofile[DM_MAX_PATH] = L"";
+            DWORD temp_len = GetTempPathW(DM_MAX_PATH, wprofile);
+            if (temp_len > 0 && temp_len < DM_MAX_PATH) {
+                size_t plen = wcslen(wprofile);
+                static const wchar_t suffix[] = L"DynamicMedia3DPreview";
+                if (plen > 0 && wprofile[plen - 1] != L'\\' && wprofile[plen - 1] != L'/') {
+                    wprofile[plen++] = L'\\';
+                    wprofile[plen] = L'\0';
+                }
+                if (plen + (sizeof(suffix) / sizeof(suffix[0])) <= DM_MAX_PATH) {
+                    wcscpy(wprofile + plen, suffix);
+                    if (!CreateDirectoryW(wprofile, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
+                        wprofile[0] = L'\0';
+                    }
+                } else {
+                    wprofile[0] = L'\0';
+                }
+            }
+            char profile_utf8[DM_MAX_PATH] = "";
+            if (wprofile[0]) bp_wide_to_utf8(wprofile, profile_utf8, sizeof(profile_utf8));
+
+            if (profile_utf8[0]) {
+                char cmd_utf8[4096];
+                snprintf(cmd_utf8, sizeof(cmd_utf8),
+                         "\"%s\" --user-data-dir=\"%s\" --allow-file-access-from-files --no-first-run "
+                         "--app=\"file:///%s?file=%s&name=%s&ext=%s&bones=%u&clips=%u\" --window-size=1280,820",
+                         edge_exe, profile_utf8, e_html, e_file, e_name, ext, skel.bone_count, skel.clip_count);
+                wchar_t wcmd[4096];
+                bp_utf8_to_wide(cmd_utf8, wcmd, 4096);
             STARTUPINFOW si;
             PROCESS_INFORMATION pi;
             memset(&si, 0, sizeof(si));
