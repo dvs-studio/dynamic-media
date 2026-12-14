@@ -1,3 +1,22 @@
+## Latest verified Windows build handover — 2026-12-14
+
+<badge not included> Latest main commit: `32fcae7663f147cceff36029db46daad88584d99`.
+
+- **Windows Actions run #136 passed completely:** https://github.com/dvs-studio/dynamic-media/actions/runs/49276524129
+- MSVC x64/Ninja configure + full build/link: passed.
+- CTest: 6/6 passed.
+- Install, Assimp/runtime DLL checks, packaged executable self-check, docs/defaults checks, portable ZIP and artifact uploads: all passed.
+- Previous run #135 built successfully but failed one `test_model_geometry` assertion due to case-sensitive diagnostic wording. Commit `32fcae7663f147cceff36029db46daad88584d99` corrected the text to name “the Draco extension” and “the Meshopt extension”; run #136 verified it.
+- Required Draco/Meshopt compression is still not decoded by the built-in reader. It is rejected explicitly; Blender is the documented fallback.
+- Run history and cancellations are classified in [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
+- Current user/assistant troubleshooting exchange and result are preserved in [CONVERSATION_LOG.md](CONVERSATION_LOG.md).
+- Local clone was attempted but GitHub DNS resolution was unavailable in the execution environment; source/workflow/diff were reviewed through GitHub APIs. Do not claim local Windows compilation.
+- Manual Windows desktop interaction/DPI testing remains outstanding.
+
+Continue with product/UI work only after reading [AGENTS.md](../AGENTS.md), [BUILD_AND_RELEASE.md](BUILD_AND_RELEASE.md), [DEPENDENCIES.md](DEPENDENCIES.md), [GUI_RETOUCHING.md](GUI_RETOUCHING.md), and [BUILD_DIAGNOSTICS.md](BUILD_DIAGNOSTICS.md).
+
+---
+
 ## Latest repair handover — 2026-12-13
 
 - vcpkg/Assimp/Minizip configuration now succeeds and native build completed in run #124. The prior remaining issues were two independent source/test defects.

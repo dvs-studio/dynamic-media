@@ -1,3 +1,12 @@
+## 2026-12-14 — Final Windows CI repair and verified release pipeline
+
+- **Run #135 diagnosis:** CMake configure and MSVC/Ninja build/link succeeded. One CTest case failed because `test_model_geometry` asserted the literal case-sensitive substring `Draco`, while the failure diagnostic only contained the extension token `KHR_draco_mesh_compression`.
+- **Source correction:** Updated the required-compression diagnostics in `native/src/dm_model_thumb.c` to explicitly identify the “Draco extension” and “Meshopt extension”. Commit [`32fcae7663f147cceff36029db46daad88584d99`](https://github.com/dvs-studio/dynamic-media/commit/32fcae7663f147cceff36029db46daad88584d99).
+- **Run #136 verification:** full MSVC x64 build/link passed; all six CTest suites passed; install, runtime DLL checks (including Assimp), packaged executable self-check, packaged docs/defaults checks, portable ZIP and artifact upload passed.
+- The built-in reader still does not decode required Draco/Meshopt compressed geometry; it rejects it with actionable text and recommends the Blender renderer.
+- Preserved the troubleshooting conversation in `docs/CONVERSATION_LOG.md` and synchronized `BUILD_DIAGNOSTICS.md` / `AI_HANDOVER.md`.
+- Local clone attempt was blocked by DNS resolution for github.com; source and commit diff were inspected through GitHub repository APIs. No fresh local Windows build is claimed.
+
 ## 2026-12-12 — Post-Audit Native C17 Bug Fixes, Regression Tests & Doc Synchronization
 
 - **Theme GDI Cache & Fonts (`dm_theme.c`, `dm_main.c`):** Included the existing `focus_ring`, `overlay_scrim`, and `compact_metrics` values in `compute_palette_hash()` so GDI caches rebuild reliably on palette/density edits. The subsequent MSVC audit found and removed a stale `selection_border` reference because `DmThemePalette` has no such field. Expanded `font_changed` in `host_apply_settings()` to recreate main-window fonts on preset, density, and custom font-name edits.

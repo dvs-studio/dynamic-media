@@ -1,0 +1,87 @@
+# Dynamic Media troubleshooting conversation log
+
+**Scope:** Windows x64 build/compile/test repair for `dvs-studio/dynamic-media`.
+**Branch:** `main`.
+**Recorded:** 2026-12-14.
+**Current verified head:** `32fcae7663f147cceff36029db46daad88584d99`.
+
+This log preserves the user requests and assistant findings/results from the current troubleshooting sequence. It records the technical outcome, not just the final green status.
+
+## Conversation
+
+### User request 1
+> Troubleshoot dynamic-media compile errors thoroughly then once you're done attempt manually repairing and fixing the programme.
+
+### Assistant response 1 — diagnosis and source repairs
+- Identified vcpkg source hash and Assimp/Minizip target compatibility issues.
+- Pinned compatible kubazip and Minizip versions in the manifest.
+- Fixed an MSVC C2039 caused by a stale `DmThemePalette.selection_border` reference in the theme cache hash.
+- Corrected required glTF compression handling: the built-in reader must reject required Draco/Meshopt extensions rather than render fallback geometry as though the required extension were supported.
+- Replaced the malformed Draco test fixture with a compressed-only primitive carrying the primitive-level extension object.
+- Updated build diagnostics and AI handover records.
+- At that point, the combined Windows validation was still pending; no full green claim was made.
+
+### User request 2
+> Make the test run all at once, troubleshoot and fix dynamic-media.
+
+### Assistant response 2 — combined CI test run
+- Updated the Windows workflow to run the full CTest suite in the main Windows job, using parallel test execution.
+- Added a custom-font test correction and refined the Draco fixture.
+- The initial combined run was not green; run #135 completed with a failing `test_model_geometry` assertion. Its compile and link stages had succeeded.
+- The assistant explicitly left the repair open pending the complete workflow.
+
+### User request 3
+> compile failed in the dynamic-media, check all concurrent failed build and troubleshoot all of it, then attempt fixing the errors, check the codes locally first in case of discrepancies or errors in the program and then fix in github afterward and monitor for build success
+
+### User request 4
+> can i get a status update on the fix, if you have not completed the correction please do, additionally write the entire conversations so far and result in the relevant md files or create where needed
+
+### Investigation and final result
+- Inspected the recent Actions run history, classifying failed runs separately from runs cancelled by the workflow concurrency policy.
+- Inspected job steps and the full log for run #135. CMake configuration and MSVC/Ninja application compilation passed; CTest failed only in `test_model_geometry`.
+- Exact run #135 failure: the application diagnostic said `glTF requires KHR_draco_mesh_compression ...`, while the test used a case-sensitive substring assertion for `Draco`. The semantic rejection was correct; the diagnostic wording did not satisfy the test contract.
+- Compared run #135's commit `d32a29a` with the successful commit `32fcae7`. The only source change was to make the diagnostic explicit and human-readable:
+  - `glTF requires the Draco extension KHR_draco_mesh_compression ...`
+  - `glTF requires the Meshopt extension EXT_meshopt_compression ...`
+- The correction was committed as `32fcae7663f147cceff36029db46daad88584d99`.
+- Windows run #136 then passed every job step:
+  - CMake configure and vcpkg setup
+  - full MSVC x64/Ninja build
+  - all 6/6 CTest suites (100%)
+  - install
+  - runtime DLL presence and dependency checks
+  - packaged `DynamicMedia.exe --self-check`
+  - packaged docs and gallery-default checks
+  - portable ZIP creation and artifact upload
+  - CI diagnostics artifact upload
+
+## Relevant Actions history
+
+| Run | Result | Finding |
+|---|---|---|
+| #114 | Failed | kubazip 0.3.7 archive SHA-512 mismatch |
+| #115 | Failed | Assimp 6.0.4 expected Minizip target incompatible with newer registry port |
+| #119 | Failed | CTest model-geometry issue after dependency configuration/build |
+| #124 | Failed | CMake and full build passed; 5/6 tests passed; Draco fixture/policy issue remained |
+| #125 | Failed | MSVC C2039: stale `selection_border` member reference |
+| #126 | Failed | Older theme-fix baseline still failed model geometry tests |
+| #132 | Failed | Intermediate Draco fixture/diagnostic baseline still failed CTest |
+| #133 | Failed | Intermediate custom-font baseline still failed CTest |
+| #134 | Cancelled | Superseded by the next push; not a source failure |
+| #135 | Failed | Build passed; one CTest assertion failed because diagnostic wording lacked the literal `Draco` |
+| #136 | **Success** | Full Windows build, 6/6 tests, install, runtime checks, package checks, ZIP and artifact upload all passed |
+
+Runs #127–#131 and #134 were cancelled/superseded by later pushes under the Actions concurrency policy; cancellation is not classified as a compiler or test failure.
+
+## Links
+- Successful run #136: https://github.com/dvs-studio/dynamic-media/actions/runs/49276524129
+- Failed combined run #135: https://github.com/dvs-studio/dynamic-media/actions/runs/49193912549
+- Successful source correction: https://github.com/dvs-studio/dynamic-media/commit/32fcae7663f147cceff36029db46daad88584d99
+- Portable Windows build artifact: https://github.com/dvs-studio/dynamic-media/actions/runs/49276524129/artifacts/16747528166
+- CI diagnostics artifact: https://github.com/dvs-studio/dynamic-media/actions/runs/49276524129/artifacts/16748404713
+
+## Local inspection limitation
+A fresh local clone was attempted before any further source edits, but the execution environment could not resolve `github.com` (`Could not resolve host: github.com`). Therefore no claim is made that a fresh local Windows/MSVC build was run in this session. Source and workflow files were inspected through the repository's current GitHub file/commit APIs, and the authoritative full Windows verification is Actions run #136.
+
+## Final status
+**Windows CI verified green at commit `32fcae7663f147cceff36029db46daad88584d99`.** This confirms the automated build/test/install/package pipeline. It does not substitute for manual interactive testing on a Windows desktop.

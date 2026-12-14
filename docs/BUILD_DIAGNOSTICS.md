@@ -1,3 +1,64 @@
+# Windows CI verification update — 2026-12-14
+
+## Current status: GREEN — full Windows release pipeline passed
+
+Latest `main` commit: [`32fcae7663f147cceff36029db46daad88584d99`](https://github.com/dvs-studio/dynamic-media/commit/32fcae7663f147cceff36029db46daad88584d99).
+
+- Workflow: [Run #136](https://github.com/dvs-studio/dynamic-media/actions/runs/49276524129)
+- Result: **success**
+- CMake/vcpkg configure: passed
+- MSVC x64 + Ninja full application build/link: passed
+- CTest: **6/6 passed (100%)**
+- Install: passed
+- Runtime DLL/dependency checks: passed, including Assimp
+- Packaged `DynamicMedia.exe --self-check`: passed
+- Packaged docs/gallery defaults: passed
+- Portable Windows ZIP: created and uploaded
+- CI diagnostics artifact: uploaded
+
+CTest results from the run log:
+```text
+test_paths_and_formats       Passed
+test_navigation_quicklook    Passed
+test_settings_and_layout     Passed
+test_decoder_smoke           Passed
+test_model_geometry          Passed
+test_db_and_xcache           Passed
+100% tests passed, 0 tests failed out of 6
+```
+
+### Run #135 failure and exact correction
+
+Run [#135](https://github.com/dvs-studio/dynamic-media/actions/runs/49193912549) configured and built successfully, but one assertion in `test_model_geometry` failed. The reader correctly rejected a required Draco extension, but the error string did not contain the exact case-sensitive substring `Draco` required by the test:
+
+```text
+glTF requires KHR_draco_mesh_compression (unsupported by built-in reader; switch renderer to Blender)
+CHECK FAILED: strstr(d_draco.failure_reason, "Draco") != NULL
+```
+
+Commit [`32fcae7663f147cceff36029db46daad88584d99`](https://github.com/dvs-studio/dynamic-media/commit/32fcae7663f147cceff36029db46daad88584d99) changed the diagnostic to explicitly say “the Draco extension” and “the Meshopt extension”. This is a diagnostic-contract correction; it does not claim that the built-in reader gained Draco or Meshopt decoding.
+
+### Concurrent run classification
+
+- #114/#115: genuine vcpkg dependency failures; corrected by compatible source/version pins.
+- #119/#124: CTest/model-geometry failures after configuration/build; fixed in subsequent source and fixture changes.
+- #125: genuine MSVC compile failure from stale palette member; corrected.
+- #126/#132/#133/#135: genuine failures on intermediate source/test revisions; #135's remaining case-sensitive diagnostic mismatch was corrected in #136.
+- #127–#131 and #134: cancelled/superseded by newer pushes; not independent failures.
+- #136: latest complete run; every required step passed.
+
+### Local source inspection note
+
+A fresh local clone was attempted, but the local execution environment could not resolve GitHub DNS. The current source, test, workflow, and commit diff were therefore reviewed via GitHub repository file/commit APIs rather than claiming an unavailable local build. The full Windows CI run is the verified build evidence.
+
+### Remaining distinction
+
+The built-in model reader still does not decode required Draco/Meshopt compressed geometry; it now rejects those files with explicit diagnostics and directs users to the Blender renderer. Manual Windows UI interaction/DPI acceptance remains a separate task.
+
+The detailed troubleshooting sequence and conversation transcript are in [CONVERSATION_LOG.md](CONVERSATION_LOG.md).
+
+---
+
 # Latest Windows source/test troubleshooting — 2026-12-13
 
 ## Current diagnosis
