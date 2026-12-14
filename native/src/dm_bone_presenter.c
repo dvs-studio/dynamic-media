@@ -995,11 +995,17 @@ bool dm_launch_full_model_preview(
             memset(&si, 0, sizeof(si));
             memset(&pi, 0, sizeof(pi));
             si.cb = sizeof(si);
-            if (CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
-                CloseHandle(pi.hThread);
-                CloseHandle(pi.hProcess);
-                if (out_status) snprintf(out_status, status_cap, "Opened offline WebView2 Full Preview (Edge %s).", wv_ver);
-                return true;
+                STARTUPINFOW si;
+                PROCESS_INFORMATION pi;
+                memset(&si, 0, sizeof(si));
+                memset(&pi, 0, sizeof(pi));
+                si.cb = sizeof(si);
+                if (CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                    if (out_status) snprintf(out_status, status_cap, "Opened offline WebView2 Full Preview (Edge %s).", wv_ver);
+                    return true;
+                }
             }
         }
 
