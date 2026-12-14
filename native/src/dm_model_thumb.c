@@ -790,8 +790,8 @@ static bool load_gltf_geometry(
                 err,
                 err_cap,
                 has_draco_req
-                    ? "glTF requires KHR_draco_mesh_compression (unsupported by built-in reader; switch renderer to Blender)"
-                    : "glTF requires EXT_meshopt_compression (unsupported by built-in reader; switch renderer to Blender)"
+                    ? "glTF requires the Draco extension KHR_draco_mesh_compression (unsupported by built-in reader; switch renderer to Blender)"
+                    : "glTF requires the Meshopt extension EXT_meshopt_compression (unsupported by built-in reader; switch renderer to Blender)"
             );
         }
         cgltf_free(data);
