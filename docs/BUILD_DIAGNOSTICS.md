@@ -1,3 +1,28 @@
+# Standalone 3D viewer repair — 2026-12-14
+
+## Previous behavior and root cause
+The old `resources/viewer/index.html` was not a functioning 3D parser/viewer. It only drew a grid/ellipse animation, displayed URL-supplied model metadata and pointed users to the separate native Bone Presenter.
+
+## Implemented repair
+- Single-file HTML bundle containing Three.js r128 plus matching FBXLoader, BVHLoader, GLTFLoader, OrbitControls, NURBSUtils and NURBSCurve.
+- Local file chooser/drag-drop: FBX, BVH, GLB and glTF 2.0. glTF external buffers can be selected with the main glTF file.
+- Actual WebGL scene rendering, fit camera, orbit/pan/zoom, mesh/vertex/bone/clip stats, skeleton overlay, wireframe/grid, clip selector, Play/Pause, loop, speed and timeline scrub. Playback starts paused.
+- BVH displays a bones-only hierarchy; FBX/glTF show model geometry and skeletal animation when the file contains them.
+- Textures intentionally replaced with a neutral swatch; no external images or PBR dependencies.
+- Native Edge launch adds `--allow-file-access-from-files` for local model and companion buffer reads.
+- CI package checks validate viewer file presence and size, loader markers, no remote script/style includes and JavaScript syntax with Node.
+
+## Known limitations / validation
+- Required glTF Draco/Meshopt compression is not decoded.
+- Three.js r128 BVHLoader supports a single-root hierarchy.
+- Texture/PBR appearance is intentionally out of scope.
+- A green CI run verifies the C17 build, tests, packaging and inline JS syntax, not interactive WebGL on a user's machine. Test representative FBX rigged clips, BVH, GLB/glTF skinned animation, clip switching/scrubbing/looping, large files and local Unicode/space paths in Edge.
+
+## Links
+- Implementation commit: https://github.com/dvs-studio/dynamic-media/commit/478f1fec10a17802a7a0f26a56bb74a887960ddd
+- Viewer path: `resources/viewer/index.html`
+- Workflow with bundle validation: `.github/workflows/windows-build.yml`
+
 # Windows CI verification update — 2026-12-14
 
 ## Current status: GREEN — full Windows release pipeline passed

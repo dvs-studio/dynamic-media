@@ -85,3 +85,18 @@ A fresh local clone was attempted before any further source edits, but the execu
 
 ## Final status
 **Windows CI verified green at commit `32fcae7663f147cceff36029db46daad88584d99`.** This confirms the automated build/test/install/package pipeline. It does not substitute for manual interactive testing on a Windows desktop.
+
+## User request — repair standalone 3D viewer (2026-12-14)
+
+> the resource/viewer/index.html file is returning blank, can you try to fix it, the html itself, i think it was a standalone to parse the 3d models for preview purpose, right? if there are dependencies needed, please try embedding it into the html file itself so everything occurs inside the standalone file, so i can use it to test out 3d model animation and bone representation animation
+
+### Audit
+The existing HTML was a decorative metadata lightbox, not a 3D parser. It had no WebGL renderer, geometry loader, bone helper or clip player. The native C17 Bone Presenter was a separate component.
+
+### Implementation committed
+- Embedded Three.js r128, FBXLoader, BVHLoader, GLTFLoader, OrbitControls and NURBS helper code directly in `resources/viewer/index.html`.
+- Added direct local file picker/drag-drop for FBX, BVH, GLB and glTF 2.0, plus geometry/bone/clip stats and rig display.
+- Added animation clip selection, Play/Pause, Loop, speed and timeline scrubbing; playback starts paused.
+- Added fit/reset camera, orbit/pan/zoom, wireframe, grid/axes and intentional neutral texture fallback.
+- Updated native Edge launch for local model/buffer reads and added workflow checks for package completeness, loader markers, no CDN references and JavaScript syntax.
+- Commit: https://github.com/dvs-studio/dynamic-media/commit/478f1fec10a17802a7a0f26a56bb74a887960ddd. First full Actions validation run #138 is pending; manual browser/WebGL verification remains open.

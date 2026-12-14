@@ -1,3 +1,12 @@
+## 2026-12-14 — Replace decorative model lightbox with standalone 3D animation viewer
+
+- Audited `resources/viewer/index.html`: it was a 2D canvas placeholder showing metadata only, not a 3D viewer.
+- Embedded Three.js r128 and matching FBXLoader, BVHLoader, GLTFLoader, OrbitControls and NURBS utilities directly in the standalone HTML.
+- Added local picker/drag-drop for FBX, BVH, GLB and glTF 2.0; model geometry, bones and animation clips; skeleton overlay, wireframe, orbit/pan/zoom, fit view, clip selector, paused-by-default playback, loop, speed and timeline scrub.
+- Neutral texture placeholders are intentional; required Draco/Meshopt compression is not decoded, and the bundled BVH loader is single-root.
+- Native Edge launch enables local file reads for FBX/BVH. Workflow validates viewer packaging, no CDN references and inline JS syntax. CI run #138 and manual desktop WebGL validation are pending.
+- Commit: [`478f1fec`](https://github.com/dvs-studio/dynamic-media/commit/478f1fec10a17802a7a0f26a56bb74a887960ddd).
+
 ## 2026-12-14 — Final Windows CI repair and verified release pipeline
 
 - **Run #135 diagnosis:** CMake configure and MSVC/Ninja build/link succeeded. One CTest case failed because `test_model_geometry` asserted the literal case-sensitive substring `Draco`, while the failure diagnostic only contained the extension token `KHR_draco_mesh_compression`.

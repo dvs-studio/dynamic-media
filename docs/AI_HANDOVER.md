@@ -1,3 +1,13 @@
+## Standalone 3D viewer repair — 2026-12-14
+
+- Replaced the old metadata-only placeholder at `resources/viewer/index.html` with a single-file offline WebGL viewer. The former file drew a decorative 2D grid/ellipse and had no model parser, 3D scene, skeleton display or animation player.
+- Embedded Three.js r128 and matching FBXLoader, BVHLoader, GLTFLoader, OrbitControls, NURBSUtils and NURBSCurve scripts. No CDN, separate JS file, npm install or runtime network access is required.
+- Supports local open/drop for FBX, BVH, GLB and glTF 2.0; multi-select glTF companion files for external buffers. Dynamic Media's FBX/BVH launch now includes Edge's `--allow-file-access-from-files` flag for local model/sibling buffer reads.
+- Added a WebGL viewport, orbit/pan/zoom, fit view, mesh/vertex/bone/clip counters, skeleton overlay, wireframe, grid/axes, clip selection, paused-by-default Play/Pause, loop, speed and timeline scrubbing.
+- Textures are intentionally replaced with neutral pixels; this viewer is for geometry/rig/motion testing, not PBR. Required Draco/Meshopt compressed glTF is not decoded; bundled BVHLoader is single-root.
+- Windows package CI now validates viewer presence/size, embedded loader identifiers, no remote CDN includes and inline JS syntax via Node `--check`.
+- Source commit: [`478f1fec`](https://github.com/dvs-studio/dynamic-media/commit/478f1fec10a17802a7a0f26a56bb74a887960ddd). Windows run #138 is the first full build/test/package verification of this change; manual Edge/WebGL runtime checks remain necessary.
+
 ## Latest verified Windows build handover — 2026-12-14
 
 <badge not included> Latest main commit: `32fcae7663f147cceff36029db46daad88584d99`.

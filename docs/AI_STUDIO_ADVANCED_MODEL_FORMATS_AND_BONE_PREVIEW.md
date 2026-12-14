@@ -1,3 +1,14 @@
+## 2026-12-14 — Standalone offline 3D animation viewer
+
+The former `resources/viewer/index.html` contained only a 2D placeholder canvas and metadata; it was not a parser or 3D preview. Replaced it with a single HTML bundle embedding Three.js r128 and matching FBXLoader, BVHLoader, GLTFLoader, OrbitControls, NURBSUtils and NURBSCurve.
+
+- Inputs: FBX, BVH, GLB and glTF 2.0 through local picker/drag-drop. Select glTF companion resources together when needed.
+- Rig view: hierarchy/bone count and SkeletonHelper overlay; BVH is skeleton-only.
+- Animation: clip selection, Play/Pause, Loop, speed and timeline seek; playback starts paused.
+- Viewport: WebGL geometry render, orbit/pan/zoom, fit bounds, wireframe, grid/axes.
+- Offline policy: no CDN or additional file. Textures replaced with neutral pixels; Draco/Meshopt not decoded; BVHLoader is single-root.
+- CI validates packaging and embedded JS syntax; manual Windows Edge/WebGL runtime testing remains required.
+
 # AI Studio Recommendation — Expanded 3D Formats, Bone Animation & Full Preview
 
 > **Combined execution order:** The authoritative combined work-package order, repository boundary and final release gates are in [`AI_STUDIO_FINAL_EXECUTION_PLAN.md`](AI_STUDIO_FINAL_EXECUTION_PLAN.md). Use this document for the detailed technical decisions within its relevant work packages.
