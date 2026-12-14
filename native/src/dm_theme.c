@@ -287,9 +287,21 @@ static void resolve_font_triplet(const DmSettings *s, DmThemePalette *pal) {
     }
 
 #ifdef _WIN32
-    dm_copy_str(pal->ui_font, sizeof(pal->ui_font), font_family_available(ui_pref) ? ui_pref : "Segoe UI");
-    dm_copy_str(pal->heading_font, sizeof(pal->heading_font), font_family_available(hd_pref) ? hd_pref : "Segoe UI Semibold");
-    dm_copy_str(pal->mono_font, sizeof(pal->mono_font), font_family_available(mo_pref) ? mo_pref : "Consolas");
+    /*
+     * A custom profile is an explicit user choice: preserve the requested
+     * family names even when they are not installed on this machine. GDI
+     * performs its normal font substitution at creation time; rewriting the
+     * saved choice here would make custom profiles machine-dependent and
+     * prevents settings/tests from round-tripping accurately.
+     * Built-in profiles still select an installed fallback when necessary.
+     */
+    const bool custom_profile = s && s->font_profile == DM_FONT_CUSTOM;
+    dm_copy_str(pal->ui_font, sizeof(pal->ui_font),
+                (custom_profile || font_family_available(ui_pref)) ? ui_pref : "Segoe UI");
+    dm_copy_str(pal->heading_font, sizeof(pal->heading_font),
+                (custom_profile || font_family_available(hd_pref)) ? hd_pref : "Segoe UI Semibold");
+    dm_copy_str(pal->mono_font, sizeof(pal->mono_font),
+                (custom_profile || font_family_available(mo_pref)) ? mo_pref : "Consolas");
 #else
     dm_copy_str(pal->ui_font, sizeof(pal->ui_font), ui_pref);
     dm_copy_str(pal->heading_font, sizeof(pal->heading_font), hd_pref);
