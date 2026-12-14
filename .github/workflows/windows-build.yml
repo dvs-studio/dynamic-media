@@ -139,7 +139,7 @@ jobs:
             $env:PATH = "$vcpkgBin;$env:PATH"
           }
 
-          ctest --test-dir build --output-on-failure 2>&1 |
+          ctest --test-dir build --output-on-failure --parallel 2 2>&1 |
             Tee-Object -FilePath "$env:RUNNER_TEMP\ctest.log"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
