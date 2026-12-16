@@ -40971,8 +40971,8 @@ async function parseFile(name,buf,text,base,path,files){
    activate(r.skeleton.bones[0],r.clip?[r.clip]:[],name,"BVH motion");return;
   }
   if(ext==="fbx"){
-   activate(new THREE.FBXLoader(m).parse(buf,base||""),[],name,"FBX scene");
-   root.animations= root.animations || [];
+   const fbxRoot=new THREE.FBXLoader(m).parse(buf,base||"");
+   activate(fbxRoot,fbxRoot.animations||[],name,"FBX scene");
    return;
   }
   if(ext==="glb"||ext==="gltf"){

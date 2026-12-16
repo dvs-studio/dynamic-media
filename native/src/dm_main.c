@@ -747,6 +747,8 @@ static void append_child_folders_tree(DmAppState *app, const char *parent_path, 
 }
 
 
+static bool dir_exists_utf8(const char *path);
+
 static void append_known_folder_tree_row(
     DmAppState *app,
     REFKNOWNFOLDERID folder_id,
