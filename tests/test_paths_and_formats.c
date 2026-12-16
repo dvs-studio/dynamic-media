@@ -242,7 +242,7 @@ int main(void) {
     static const char *const kModelFiles[] = {
         "prop.glb", "scene.glTF", "rig.FBX", "mesh.obj",
         "cad.stl", "scan.ply", "legacy.3ds", "print.3mf",
-        "collada.dae", "stage.usd", "bundle.usdz", "mocap.bvh", "scene.ma"
+        "collada.dae", "stage.usd", "bundle.usdz", "mocap.bvh", "scene.ma", "scene.lwo"
     };
     for (size_t i = 0; i < sizeof(kModelFiles) / sizeof(kModelFiles[0]); ++i) {
         DM_CHECK(dm_is_model_ext(kModelFiles[i]));

@@ -2267,7 +2267,8 @@ bool dm_model_parse_and_render_ex(
         parsed = load_ply_geometry(model_path, &geom, &local_diag, internal_err, sizeof(internal_err));
     } else if (dm_strcasecmp_ascii(ext, ".3ds") == 0 ||
                dm_strcasecmp_ascii(ext, ".3mf") == 0 ||
-               dm_strcasecmp_ascii(ext, ".dae") == 0) {
+               dm_strcasecmp_ascii(ext, ".dae") == 0 ||
+               dm_strcasecmp_ascii(ext, ".lwo") == 0) {
         parsed = load_assimp_geometry(model_path, &geom, &local_diag, internal_err, sizeof(internal_err));
     } else if (dm_strcasecmp_ascii(ext, ".ma") == 0) {
         parsed = load_maya_ascii_approx_geometry(model_path, &geom, &local_diag, internal_err, sizeof(internal_err));

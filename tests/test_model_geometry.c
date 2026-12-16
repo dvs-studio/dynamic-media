@@ -205,6 +205,7 @@ int main(void) {
     DM_CHECK(dm_is_model_ext("sample.usdz"));
     DM_CHECK(dm_is_model_ext("sample.bvh"));
     DM_CHECK(dm_is_model_ext("sample.ma"));
+    DM_CHECK(dm_is_model_ext("sample.LWO"));
 
     /* Cache key separation + URI traversal rejection */
     char key_a[128], key_b[128], key_pose1[128], key_pose2[128];
