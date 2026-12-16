@@ -244,12 +244,18 @@ jobs:
           if (-not (Test-Path $viewerPath)) { throw "Offline 3D viewer is missing from package." }
           $viewerHtml = Get-Content $viewerPath -Raw
           if ($viewerHtml.Length -lt 700000) { throw "Offline 3D viewer bundle is incomplete." }
-          foreach ($required in @("THREE.FBXLoader","THREE.BVHLoader","THREE.GLTFLoader","THREE.OrbitControls","Dynamic Media Skeleton Overlay")) {
+          foreach ($required in @(
+              "THREE.FBXLoader","THREE.BVHLoader","THREE.GLTFLoader","THREE.OrbitControls",
+              "THREE.OBJLoader","THREE.MTLLoader","THREE.STLLoader","THREE.PLYLoader",
+              "THREE.TDSLoader","THREE.LWOLoader","THREE.DRACOLoader",
+              "Turntable","Action Framing","Dynamic Media Skeleton Overlay"
+          )) {
             if ($viewerHtml -notmatch [regex]::Escape($required)) { throw "Viewer is missing $required" }
           }
           if ($viewerHtml -match '(?i)<script[^>]+src\s*=\s*["'']https?://|<link[^>]+href\s*=\s*["'']https?://') { throw "Viewer must not reference a CDN." }
-          $scripts = [regex]::Matches($viewerHtml,'(?is)<script\b[^>]*>(.*?)</script\s*>')
-          if ($scripts.Count -ne 1) { throw "Viewer must have one embedded script bundle." }
+          # The vendor script tags are inert Base64 data; syntax-check the single executable app script.
+          $scripts = [regex]::Matches($viewerHtml,'(?is)<script(?![^>]*type=["'']application/x-dm-vendor["''])\b[^>]*>(.*?)</script\s*>')
+          if ($scripts.Count -ne 1) { throw "Viewer must have exactly one executable application script." }
           $checkFile = Join-Path $env:RUNNER_TEMP "dynamic-media-viewer-check.js"
           [System.IO.File]::WriteAllText($checkFile,$scripts[0].Groups[1].Value,[System.Text.UTF8Encoding]::new($false))
           node --check $checkFile

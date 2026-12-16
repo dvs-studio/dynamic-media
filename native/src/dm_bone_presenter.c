@@ -928,22 +928,20 @@ bool dm_launch_full_model_preview(
     char ext[16] = "";
     dm_path_extension(host->model_path, ext, sizeof(ext));
 
-    /* glTF/GLB -> Windows Open With / default associated viewer */
-    if (dm_strcasecmp_ascii(ext, ".glb") == 0 || dm_strcasecmp_ascii(ext, ".gltf") == 0) {
-        wchar_t wfile[DM_MAX_PATH] = L"";
-        bp_utf8_to_wide(host->model_path, wfile, DM_MAX_PATH);
-        HINSTANCE res = ShellExecuteW(host->owner, L"openas", wfile, NULL, NULL, SW_SHOWNORMAL);
-        if ((INT_PTR)res <= 32) {
-            res = ShellExecuteW(host->owner, L"open", wfile, NULL, NULL, SW_SHOWNORMAL);
-        }
-        if ((INT_PTR)res > 32) {
-            if (out_status) snprintf(out_status, status_cap, "Opened %s in external Windows viewer.", ext);
-            return true;
-        }
-    }
+    /* Supported model formats open in the offline HTML presenter before external viewers. */
+    bool html_viewer_supported =
+        dm_strcasecmp_ascii(ext, ".fbx") == 0 ||
+        dm_strcasecmp_ascii(ext, ".bvh") == 0 ||
+        dm_strcasecmp_ascii(ext, ".glb") == 0 ||
+        dm_strcasecmp_ascii(ext, ".gltf") == 0 ||
+        dm_strcasecmp_ascii(ext, ".obj") == 0 ||
+        dm_strcasecmp_ascii(ext, ".stl") == 0 ||
+        dm_strcasecmp_ascii(ext, ".ply") == 0 ||
+        dm_strcasecmp_ascii(ext, ".3ds") == 0 ||
+        dm_strcasecmp_ascii(ext, ".lwo") == 0;
 
-    /* FBX/BVH -> try Evergreen WebView2/Edge offline lightbox -> Blender GUI -> Bone Presenter modal fallback */
-    if (dm_strcasecmp_ascii(ext, ".fbx") == 0 || dm_strcasecmp_ascii(ext, ".bvh") == 0) {
+    /* Try Evergreen WebView2/Edge with the self-contained presenter first. */
+    if (html_viewer_supported) {
         char wv_ver[64] = "", html_path[DM_MAX_PATH] = "", edge_exe[DM_MAX_PATH] = "";
         if (dm_probe_webview2_evergreen(wv_ver, sizeof(wv_ver)) &&
             dm_resolve_offline_viewer_html(html_path, sizeof(html_path)) &&

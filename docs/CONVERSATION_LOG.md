@@ -109,3 +109,11 @@ The existing HTML was a decorative metadata lightbox, not a 3D parser. It had no
 - Final integration hardening keeps the viewport as a drag/drop target after initial load and launches Edge with a dedicated temporary profile to reliably apply local-file access permission. Corrected an intermediate missing brace and duplicate startup declaration before final run #142 passed.
 - Artifact: https://github.com/dvs-studio/dynamic-media/actions/runs/49321850334/artifacts/16774426149
 - **Limit remaining:** no interactive physical Windows Edge/WebGL acceptance was run. The viewer is ready for user testing, but visual/model-exporter runtime behavior should still be checked against real test files.
+
+## 2026-12-16 — Built-in presenter and Windows Quick Access
+
+Requested: keep the HTML presenter camera fixed during ordinary clip playback; add separate turntable and action-framing triggers; reuse Replay's 3D viewer capabilities; restyle the scrollbar; and mirror Windows Known Folders and bookmarks in collapsible groups.
+
+Implemented in this change: the HTML preview now uses the matching Replay Three.js r149 runtime and loaders for FBX, BVH, GLB/glTF, OBJ/MTL, STL, PLY, 3DS and LWO with embedded Draco support. It displays locally available imported material textures. Clip selection and playback no longer trigger camera re-framing. Turntable and 48-sample Action Framing are opt-in. The native Full Preview route sends these model formats to the HTML presenter first. The navigation tree provides collapsible Windows Places and Pinned Folders groups, with Desktop, Documents, Downloads, Pictures, Music and Videos resolved through Windows Known Folders. HTML inspector scrollbars are themed.
+
+Not yet implemented: capture and export of animation frames into a persistent animated XCache entry, confirmation-based cache replacement, and a directory-wide batch bake queue. Action Framing is only the camera-analysis behavior that a later bake pipeline can reuse. CI will verify compilation and bundle syntax; hands-on WebGL and format compatibility testing remains separate.

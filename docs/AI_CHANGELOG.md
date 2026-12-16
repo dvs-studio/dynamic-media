@@ -376,3 +376,13 @@ Run [#78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349),
 - Made Dynamic Media release verification a prerequisite before moving to the separate Seamless-Cam project. FTP remains a separately assigned integration.
 - Updated `AGENTS.md`, `docs/AI_HANDOVER.md` and `docs/IMPLEMENTATION_STATUS_AND_RECOMMENDATIONS.md` to point to the final plan and keep all remaining work explicitly open.
 - **Documentation only:** no native source, dependency manifest, tests, CI workflow or runtime behavior changed in this update.
+
+## 2026-12-16 — Presenter and Quick Access integration
+
+- Expanded the standalone HTML presenter with the Replay project's Three.js r149 loader stack: FBX, BVH, GLB/glTF, OBJ/MTL, STL, PLY, 3DS, LWO and embedded Draco decoding.
+- Preserved local/offline packaging and companion-file loading; restored imported materials/textures rather than globally replacing texture requests.
+- Added explicit Turntable and Action Framing camera actions. Ordinary animation playback no longer changes camera framing.
+- Routed the expanded format set through the HTML presenter in the native Full Preview launcher.
+- Added collapsible Windows Places and Pinned Folders groups, with Windows Known Folder paths for Desktop, Documents, Downloads, Pictures, Music and Videos.
+- Added themed HTML inspector scrollbars and updated CI checks for the executable application script and embedded loader presence.
+- The manual animated XCache bake dialogue and batch queue remain unimplemented; Action Framing is the future bake-camera analysis facility only.

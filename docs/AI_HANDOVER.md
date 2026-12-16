@@ -348,3 +348,11 @@ The latest Windows workflow [#68](https://github.com/dvs-studio/dynamic-media/ac
 ## Verified Windows CI — Run #78 (2026-12-03)
 
 The current Windows x64 build pipeline is green for commit `59874bde9dcd90f09d3f71a1d492ad8d1422126e`: [Run #78](https://github.com/dvs-studio/dynamic-media/actions/runs/47100764349). CMake/vcpkg configuration, native MSVC compile/link, all five CTest suites, install, runtime dependency verification, executable self-check, packaged docs/defaults, portable ZIP and artifact upload all passed. The repairs include synchronizing shared preview/media structs with active code, using `DmModelThumbRecord.cache_file`, removing the const settings mutation, heap-allocating the large test scheduler, correcting the LRU test's expected victim, and escaping backslashes in FFmpeg concat paths. Artifact: `Dynamic-Media-Windows-x64`. Manual desktop visual/DPI and interaction validation remains separate.
+
+## 2026-12-16 Presenter integration update
+
+The HTML 3D presenter was expanded using the matching Three.js r149 runtime and UMD loaders reused from dvs-studio/replay. It supports FBX, BVH, GLB/glTF, OBJ/MTL, STL, PLY, 3DS and LWO in an offline one-file bundle, including the bundled Draco decoder. Normal animation playback and clip switching leave the camera where the user placed it. Turntable camera rotation and explicit 48-sample Action Framing analysis are separate manual controls. Action Framing computes animated pose bounds and follows them smoothly; it is not itself an XCache bake.
+
+Native Full Preview routes the newly supported formats through the HTML presenter before external fallbacks. The navigation tree mirrors Windows Known Folders (Desktop, Documents, Downloads, Pictures, Music and Videos) under a collapsible Windows Places group; pinned user bookmarks are grouped separately and can be collapsed.
+
+Remaining follow-on: implement the planned manual Animated Preview/XCache bake dialogue and batch directory queue with safe replacement semantics, then connect completed frame captures to the gallery cache. Validate interactive GPU rendering and representative files manually in addition to CI.

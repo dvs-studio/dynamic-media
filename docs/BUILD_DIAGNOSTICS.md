@@ -616,3 +616,7 @@ Run #69 (commit `22dc658`) proved the missing-structure/member and const-assignm
 
 - Applied targeted C17 reliability and Win32 interaction fixes across `dm_theme.c`, `dm_bone_presenter.c`, `dm_model_thumb.c`, `dm_thumb_provider.c`, `dm_audio_preview.c`, `dm_dialogs.c`, and `dm_main.c` plus regression tests in `tests/test_settings_and_layout.c` and `tests/test_model_geometry.c`.
 - Verified pure-C17 suites (`test_paths_and_formats`, `test_navigation_quicklook`, `test_settings_and_layout`) and standalone C17 compilation of pure modules on Linux with GCC `-std=c17 -Wall -Wextra -Werror -Wshadow -pedantic-errors` under both `-fsanitize=address,undefined` and `-O2 -DNDEBUG`. Full Windows MSVC x64 + vcpkg + 6/6 CTest + `--self-check` + portable ZIP verification remains pending GitHub push CI.
+
+## 2026-12-16 presenter build checks
+
+The offline viewer package check now verifies the bundled Three.js r149 loader family (FBX, BVH, glTF, OBJ/MTL, STL, PLY, 3DS, LWO and Draco), Turntable and Action Framing controls, no CDN references, and the single executable application script. The other script tags are inert Base64 dependency containers and are excluded from JavaScript syntax checking. Interactive GPU/WebGL rendering and real-world texture/animation-file coverage still require manual validation after the Windows build.

@@ -50,6 +50,7 @@
 #include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <KnownFolders.h>
 #include <windowsx.h>
 
 #define IDI_APP_ICON 101
@@ -745,6 +746,25 @@ static void append_child_folders_tree(DmAppState *app, const char *parent_path, 
     FindClose(h);
 }
 
+
+static void append_known_folder_tree_row(
+    DmAppState *app,
+    REFKNOWNFOLDERID folder_id,
+    const char *label
+) {
+    if (!app || !folder_id || !label) return;
+    PWSTR known_path = NULL;
+    HRESULT hr = SHGetKnownFolderPath(folder_id, KF_FLAG_DEFAULT, NULL, &known_path);
+    if (SUCCEEDED(hr) && known_path) {
+        char path[DM_MAX_PATH] = "";
+        wide_to_utf8(known_path, path, (int)sizeof(path));
+        if (path[0] && dir_exists_utf8(path)) {
+            append_tree_row(app, 2, false, false, false, false, label, path);
+        }
+    }
+    if (known_path) CoTaskMemFree(known_path);
+}
+
 static void rebuild_tree(DmAppState *app) {
     if (!app->tree_rows) {
         app->tree_rows = (DmTreeRow *)calloc(256, sizeof(DmTreeRow));
@@ -754,18 +774,33 @@ static void rebuild_tree(DmAppState *app) {
 
     append_tree_row(app, 0, true, false, false, false, "Quick Access", NULL);
     append_tree_row(app, 1, false, false, false, false, "Windows Quick Access", "__WINDOWS_QUICK_ACCESS__");
+
+    /* Mirror Windows Known Folders inside the app rather than merely opening Explorer. */
+    bool places_expanded = is_path_expanded(app, "__WINDOWS_PLACES__");
+    append_tree_row(app, 1, false, true, places_expanded, false, "Windows Places", "__WINDOWS_PLACES__");
+    if (places_expanded) {
+        append_known_folder_tree_row(app, &FOLDERID_Desktop, "Desktop");
+        append_known_folder_tree_row(app, &FOLDERID_Documents, "Documents");
+        append_known_folder_tree_row(app, &FOLDERID_Downloads, "Downloads");
+        append_known_folder_tree_row(app, &FOLDERID_Pictures, "Pictures");
+        append_known_folder_tree_row(app, &FOLDERID_Music, "Music");
+        append_known_folder_tree_row(app, &FOLDERID_Videos, "Videos");
+    }
+
     append_tree_row(app, 1, false, false, false, true, "Bookmarks Homepage", "__HOME__");
-    for (size_t i = 0; i < app->bookmark_count && i < 24; ++i) {
-        append_tree_row(
-            app,
-            1,
-            false,
-            false,
-            false,
-            true,
-            app->bookmarks[i].display_name,
-            app->bookmarks[i].folder_path
-        );
+    if (app->bookmark_count > 0) {
+        bool pins_expanded = is_path_expanded(app, "__PINNED_FOLDERS__");
+        char pins_label[64];
+        snprintf(pins_label, sizeof(pins_label), "Pinned Folders (%zu)", app->bookmark_count);
+        append_tree_row(app, 1, false, true, pins_expanded, false, pins_label, "__PINNED_FOLDERS__");
+        if (pins_expanded) {
+            for (size_t i = 0; i < app->bookmark_count && i < 24; ++i) {
+                append_tree_row(
+                    app, 2, false, false, false, true,
+                    app->bookmarks[i].display_name, app->bookmarks[i].folder_path
+                );
+            }
+        }
     }
 
     if (app->settings.show_drives) {
@@ -2961,7 +2996,9 @@ static void drop_context_resolve_cb(
             }
             if (!r->is_section && r->full_path[0] &&
                 strcmp(r->full_path, "__HOME__") != 0 &&
-                strcmp(r->full_path, "__WINDOWS_QUICK_ACCESS__") != 0) {
+                strcmp(r->full_path, "__WINDOWS_QUICK_ACCESS__") != 0 &&
+                strcmp(r->full_path, "__WINDOWS_PLACES__") != 0 &&
+                strcmp(r->full_path, "__PINNED_FOLDERS__") != 0) {
                 out_ctx->zone = DM_DROP_ZONE_TREE;
                 out_ctx->dest_is_folder = true;
                 dm_copy_str(out_ctx->dest_folder, sizeof(out_ctx->dest_folder), r->full_path);
@@ -5921,7 +5958,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     if (!r.is_section && r.full_path[0]) {
                         int indent = r.depth * dm_ui_scale_px(14, (int32_t)app->dpi, app->settings.ui_scale_pct);
                         int arrow_right = app->layout.nav_rect.left + 8 + indent + dm_ui_scale_px(20, (int32_t)app->dpi, app->settings.ui_scale_pct);
-                        if (r.is_expandable && mx <= arrow_right) {
+                        bool is_group_row =
+                            strcmp(r.full_path, "__WINDOWS_PLACES__") == 0 ||
+                            strcmp(r.full_path, "__PINNED_FOLDERS__") == 0;
+                        if (r.is_expandable && (mx <= arrow_right || is_group_row)) {
                             toggle_path_expanded(app, r.full_path);
                             rebuild_tree(app);
                             invalidate_dm_rect(hwnd, app->layout.nav_rect);
