@@ -260,6 +260,22 @@ jobs:
           [System.IO.File]::WriteAllText($checkFile,$scripts[0].Groups[1].Value,[System.Text.UTF8Encoding]::new($false))
           node --check $checkFile
           if ($LASTEXITCODE -ne 0) { throw "Viewer JavaScript syntax validation failed." }
+
+          # Validate every embedded dependency payload too; the Draco WASM remains binary.
+          $vendorNodes = [regex]::Matches($viewerHtml,'(?is)<script\s+type="application/x-dm-vendor"\s+id="([^"]+)">(.*?)</script\s*>')
+          if ($vendorNodes.Count -ne 15) { throw "Viewer must contain all 15 embedded vendor assets." }
+          foreach ($vendorNode in $vendorNodes) {
+            $vendorId = $vendorNode.Groups[1].Value
+            $vendorBytes = [Convert]::FromBase64String($vendorNode.Groups[2].Value.Trim())
+            if ($vendorId -eq "dm-draco-wasm") {
+              if ($vendorBytes.Length -lt 100000) { throw "Embedded Draco WASM decoder is incomplete." }
+              continue
+            }
+            $vendorFile = Join-Path $env:RUNNER_TEMP ("dynamic-media-vendor-" + $vendorId + ".js")
+            [System.IO.File]::WriteAllBytes($vendorFile,$vendorBytes)
+            node --check $vendorFile
+            if ($LASTEXITCODE -ne 0) { throw "Embedded vendor JavaScript failed syntax validation: $vendorId" }
+          }
           $defaultsIni = Join-Path $pkgRoot "resources\defaults.ini"
           $iniRaw = Get-Content $defaultsIni -Raw
           if ($iniRaw -notmatch "(?m)^gallery_preview_seconds=5\s*$") {
